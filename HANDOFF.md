@@ -8,11 +8,11 @@ branch `claude/awesome-euler-r7x45r`, whose rounds are described further down). 
 round was written down: Wasit 7adfba4, Wasl fef0b92, Marsad d929132 plus this note. All three
 branches are pushed; nothing of this round is merged to `main` (the owner has not asked for it), and
 its commits are authored as `Claude <noreply@anthropic.com>` by the owner's instruction.
-Marsad's `Cargo.toml` names `branch = "session-flows"` for every Wasit and Wasl git dependency
+Marsad's `Cargo.toml` names `branch = "main"` for every Wasit and Wasl git dependency
 (Wasl's manifests do the same for Wasit). The two Marsad `Cargo.lock` files pin the revisions of
 that branch (git sources), in the root lock and in the shell's `apps/desktop/src-tauri/Cargo.lock`
 (which also has `wasl-proto`: re-pin both crates' families in both locks); they are pinned to
-Wasit aec36e4 / Wasl 3de6c15. Local builds use the untracked,
+Wasit aec36e4 / Wasl e73263c. Local builds use the untracked,
 git-ignored `.cargo/config.toml` path patches (they must list every Wasit crate Marsad uses,
 including the new `wasit-diag`), which rewrite the locks to path sources — never commit those.
 Re-pin after pushing Wasit or Wasl with: move `.cargo/config.toml` aside, `cargo update -p <crate>`
