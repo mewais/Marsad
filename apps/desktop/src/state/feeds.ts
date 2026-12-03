@@ -24,6 +24,8 @@ export interface Feeds {
   retry(): void;
   /** Start again the ended subscriptions of `host` only; the others are not touched. */
   retryHost(host: HostId): void;
+  /** Close and forget the subscriptions of `host` and clear their feed errors (called when the host is removed). */
+  dropHost(host: HostId): void;
 }
 
 export function createFeeds(store: AppStore): Feeds {
@@ -77,6 +79,14 @@ export function createFeeds(store: AppStore): Feeds {
     },
     retryHost(host) {
       for (const [name, rec] of [...feeds]) if (rec.ended && rec.host === host) restart(name, rec);
+    },
+    dropHost(host) {
+      for (const [name, rec] of [...feeds]) {
+        if (rec.host !== host) continue;
+        rec.off();
+        feeds.delete(name);
+        setError(name, null);
+      }
     },
   };
 }

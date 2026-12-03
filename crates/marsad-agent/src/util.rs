@@ -27,6 +27,20 @@ pub fn ok<T: Serialize>(v: T) -> Result<Value, RpcError> {
     serde_json::to_value(v).map_err(|e| RpcError::internal(format!("cannot encode result: {e}")))
 }
 
+/// A byte count for a person: `KB` below one MB, `MB` above, one decimal, rounded half up
+/// (`3145728` is `3.0 MB`, `1500` is `1.5 KB`). Integer arithmetic, so the rounding is exact; a
+/// value that rounds up to `1024.0 KB` is shown in `MB` rather than as `1024.0 KB`.
+pub fn human_bytes(n: u64) -> String {
+    let n = u128::from(n);
+    // Tenths of a KB, rounded half up.
+    let kb_tenths = (n * 10 + 512) / 1024;
+    if kb_tenths < 1024 * 10 {
+        return format!("{}.{} KB", kb_tenths / 10, kb_tenths % 10);
+    }
+    let mb_tenths = (n * 10 + 512 * 1024) / (1024 * 1024);
+    format!("{}.{} MB", mb_tenths / 10, mb_tenths % 10)
+}
+
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -186,6 +200,28 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn human_bytes_shows_kb_below_a_mb_and_mb_above_with_one_decimal() {
+        let cases = [
+            (0, "0.0 KB"),
+            (1, "0.0 KB"),
+            (512, "0.5 KB"),
+            (1024, "1.0 KB"),
+            (1500, "1.5 KB"),
+            // 1023.96 KB rounds to 1024.0 KB: shown as MB, not as "1024.0 KB".
+            (1024 * 1024 - 40, "1.0 MB"),
+            (1024 * 1024 - 1, "1.0 MB"),
+            (1024 * 1024, "1.0 MB"),
+            (3_145_728, "3.0 MB"),
+            (9_437_184, "9.0 MB"),
+            (1_572_864, "1.5 MB"),
+            (u64::MAX, "17592186044416.0 MB"),
+        ];
+        for (n, want) in cases {
+            assert_eq!(human_bytes(n), want, "for {n} bytes");
+        }
+    }
 
     /// A child that writes far more than the stderr cap before its stdout line: it only finishes
     /// if stderr keeps being drained past the cap.

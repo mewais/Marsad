@@ -58,7 +58,10 @@ export function applyFleet(s: AppState, e: FleetEvent): AppState {
       delete hosts[e.id];
       const sessions = { ...s.sessions };
       for (const k of Object.keys(sessions)) if (k.startsWith(e.id + "/")) delete sessions[k];
-      return { ...s, hosts, sessions, hostOrder: s.hostOrder.filter((x) => x !== e.id) };
+      const feedErrors = { ...s.feedErrors };
+      delete feedErrors[`inventory:${e.id}`];
+      delete feedErrors[`events:${e.id}`];
+      return { ...s, hosts, sessions, feedErrors, hostOrder: s.hostOrder.filter((x) => x !== e.id) };
     }
     case "link": {
       const cur = s.hosts[e.host];
@@ -221,6 +224,10 @@ export function connectStore(store: AppStore, api: Api, feeds: Feeds): Controlle
       const before = e?.kind === "link" ? store.get().hosts[e.host] : undefined;
       store.set((s) => applyFleet(s, e));
       if (before && e?.kind === "link" && e.state.state === "connected" && !linkView(before.link).connected) feeds.retryHost(e.host);
+      if (e?.kind === "host_removed") {
+        // The host's inventory and session-event subscriptions are gone with it; clear their errors so the banner does not stay.
+        feeds.dropHost(e.id);
+      }
       if (e?.kind === "reset" || e?.kind === "link" || e?.kind === "host_upserted" || e?.kind === "host_removed") syncInventory();
     }, onEnd),
   );

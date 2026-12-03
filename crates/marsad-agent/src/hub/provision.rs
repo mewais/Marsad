@@ -644,6 +644,16 @@ where
     }
 }
 
+/// The link state's words while the helper is sent: how much the host has taken, out of the
+/// whole, in sizes a person reads (`sending the Marsad helper to the host (3.0 of 9.0 MB)`).
+fn upload_progress(sent: u64, len: u64) -> String {
+    format!(
+        "sending the Marsad helper to the host ({} of {})",
+        crate::util::human_bytes(sent),
+        crate::util::human_bytes(len)
+    )
+}
+
 /// Which binary to upload (see the module docs).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Helper {
@@ -1773,9 +1783,7 @@ impl BootstrapConnector {
         let mut sent = 0u64;
         let mut from = f.take(len);
         let r = send_file(&mut from, io, &mut sent, |sent| {
-            trail.tell(format!(
-                "sending the Marsad helper to the host ({sent} of {len} bytes)"
-            ))
+            trail.tell(upload_progress(sent, len))
         })
         .await;
         let r = match r {
@@ -2055,6 +2063,23 @@ mod tests {
             ConnectError::Command { kind, .. } => *kind,
             other => panic!("not a command failure: {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_upload_stage_text_shows_sizes_a_person_reads() {
+        // The 3 MB of a 9 MB helper, as the link state shows it while it is sent.
+        assert_eq!(
+            upload_progress(3_145_728, 9_437_184),
+            "sending the Marsad helper to the host (3.0 MB of 9.0 MB)"
+        );
+        assert_eq!(
+            upload_progress(0, 9_437_184),
+            "sending the Marsad helper to the host (0.0 KB of 9.0 MB)"
+        );
+        assert_eq!(
+            upload_progress(1500, 1500),
+            "sending the Marsad helper to the host (1.5 KB of 1.5 KB)"
+        );
     }
 
     #[test]
