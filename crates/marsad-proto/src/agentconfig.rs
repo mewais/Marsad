@@ -145,4 +145,3 @@ pub struct LaunchReply {
     #[serde(default)]
     pub unsupported: Vec<Unsupported>,
 }
-
