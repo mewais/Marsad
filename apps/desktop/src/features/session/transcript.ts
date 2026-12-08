@@ -120,6 +120,8 @@ interface State {
   scope: TranscriptScope;
   /** Which list of the transcript: the session's own events, or the conversation's earlier history (items wrapped in `history`). */
   part: Part;
+  /** The index of the latest `lost` notice, when present. */
+  lost?: number;
 }
 
 /** The two lists a transcript is made of; each is folded by its own fold, never together. */
@@ -137,7 +139,7 @@ interface TaskFacts {
   background: boolean;
 }
 
-const blank = (scope: TranscriptScope, part: Part): State => ({ items: [], tools: new Map(), users: new Map(), commands: new Map(), gates: new Map(), tasks: new Map(), runs: new Map(), selfTurn: undefined, lastMsg: undefined, turnStart: undefined, cur: 0, count: 0, dirty: false, scope, part });
+const blank = (scope: TranscriptScope, part: Part): State => ({ items: [], tools: new Map(), users: new Map(), commands: new Map(), gates: new Map(), tasks: new Map(), runs: new Map(), selfTurn: undefined, lastMsg: undefined, turnStart: undefined, cur: 0, count: 0, dirty: false, scope, part, lost: undefined });
 
 /** A new item, folded from the event being processed. */
 const push = (st: State, item: Body) => {
@@ -148,6 +150,28 @@ const push = (st: State, item: Body) => {
 const replace = (st: State, i: number, item: Body | Item) => {
   st.items[i] = { ...item, span: { from: st.items[i].span.from, to: st.cur } } as Item;
   st.dirty = true;
+};
+
+/** Drop the item at `i`, shifting stored indices back. */
+const drop = (st: State, i: number) => {
+  st.items.splice(i, 1);
+  const shift = (m: Map<unknown, number>) => {
+    for (const [k, v] of m) {
+      if (v === i) m.delete(k);
+      else if (v > i) m.set(k, v - 1);
+    }
+  };
+  shift(st.tools);
+  shift(st.users);
+  if (st.selfTurn != null) st.selfTurn = st.selfTurn === i ? undefined : st.selfTurn > i ? st.selfTurn - 1 : st.selfTurn;
+  if (st.lost != null) st.lost = st.lost === i ? undefined : st.lost > i ? st.lost - 1 : st.lost;
+  st.dirty = true;
+};
+
+const clearLost = (st: State) => {
+  if (st.lost == null) return;
+  if (st.lost < st.items.length) drop(st, st.lost);
+  st.lost = undefined;
 };
 
 /** A real input id (`0` means "unknown", an event from a peer that predates ids). */
@@ -180,6 +204,7 @@ function apply(st: State, e: SessionEvent) {
   st.cur = e.cursor;
   // The earlier list holds history items only (agent events); the live list holds none of them.
   if (st.part === "earlier" && e.kind !== "agent") return;
+  clearLost(st);
   switch (e.kind) {
     case "input": {
       const c = e.command;
@@ -200,7 +225,9 @@ function apply(st: State, e: SessionEvent) {
       notice(st, key, e.message, "info");
       return;
     case "lost":
+      clearLost(st);
       notice(st, key, `Session lost: ${e.reason}`, "err");
+      st.lost = st.items.length - 1;
       return;
     case "phase":
       if (e.phase.state === "failed") notice(st, key, `Failed: ${e.phase.reason}`, "err");
@@ -315,9 +342,11 @@ function apply(st: State, e: SessionEvent) {
       return;
     }
     case "gate_requested":
+      if (e.replayed) return;
       st.gates.set(a.gate.request_id, a.gate);
       return;
     case "gate_resolved": {
+      if (e.replayed) return;
       // A reason means the request was taken down by its owner (or ended with the process): say why. Without one the CLI or
       // its protocol resolved it, or it was answered, and there is nothing to add.
       if (!a.reason) return;

@@ -27,6 +27,7 @@ export function endedWhy(state: AppState, key: SessionKey, requestId: string): {
     if (r) return { code: r.end.code, detail: r.detail };
   }
   for (const e of state.transcripts[key]?.events ?? []) {
+    if (e.replayed) continue;
     if (e.kind === "agent" && e.event.type === "gate_resolved" && e.event.request_id === requestId && e.event.reason) return e.event.reason;
   }
   return null;

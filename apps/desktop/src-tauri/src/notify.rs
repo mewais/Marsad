@@ -866,6 +866,30 @@ mod tests {
     }
 
     #[test]
+    fn replayed_continue_never_notifies() {
+        // A continue that only replays history sends the same snapshot again: no transition, no note.
+        let (mut t, h) = tracker(working_turn("input"));
+        let notes = feed(&mut t, &h, working_turn("input"));
+        assert!(notes.is_empty());
+        assert_eq!(t.attention().sessions, 0);
+    }
+
+    #[test]
+    fn live_gate_still_notifies() {
+        let (mut t, h) = tracker(working_turn("input"));
+        // A replay-only update keeps the same state: still quiet.
+        feed(&mut t, &h, working_turn("input"));
+        let notes = feed(
+            &mut t,
+            &h,
+            snap_with(Phase::NeedsYou, serde_json::json!({})),
+        );
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].kind, Kind::NeedsYou);
+        assert_eq!(t.attention().sessions, 1);
+    }
+
+    #[test]
     fn the_tray_line_says_what_waits() {
         let words = |sessions, hosts| Attention { sessions, hosts }.words();
         assert_eq!(words(0, 0), "Nothing needs you");
