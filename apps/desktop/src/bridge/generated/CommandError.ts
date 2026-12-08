@@ -5,7 +5,7 @@ import type { NotContinuable } from "./NotContinuable";
 /**
  * Why a command was not accepted.
  */
-export type CommandError = { "error": "unsupported", operation: string, } | { "error": "not_running", reason: string, } | { "error": "rejected", reason: string, } | { "error": "timeout" } | { "error": "busy" } | { "error": "session_not_found", id: string, } | { "error": "gate_withdrawn", request_id: string, reason?: GateReason | null, } | { "error": "continue_failed", reason: string, 
+export type CommandError = { "error": "unsupported", operation: string, } | { "error": "not_running", reason: string, } | { "error": "rejected", reason: string, } | { "error": "invalid", reason: string, } | { "error": "timeout" } | { "error": "busy" } | { "error": "session_not_found", id: string, } | { "error": "gate_withdrawn", request_id: string, reason?: GateReason | null, } | { "error": "continue_failed", reason: string, 
 /**
  * The rule that forbids continuing, when that is why (see
  * [`SessionSnapshot::not_continuable`]).

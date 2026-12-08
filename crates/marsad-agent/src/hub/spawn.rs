@@ -820,7 +820,7 @@ mod tests {
                     "plan_gate": false, "usage": false, "cost": false, "resume": false,
                     "continue_latest": false, "streaming_output": false,
                     "prompt_while_busy": "queued_by_cli", "earlier_history": "none",
-                    "fork": false, "compact": false, "run_shell": false, "subagents": {},
+                    "fork": false, "compact": false, "run_shell_mode": "runtime", "subagents": {},
                 },
                 "installed": installed,
                 "refreshing": !installed,

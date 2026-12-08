@@ -6,6 +6,9 @@ import type { SubagentSupport } from "./SubagentSupport";
 
 /**
  * Honest capability report. A `false` is honest; a rounded-up `true` is a bug.
+ *
+ * `Deserialize` is written by hand (around the derived `DriverCapabilities::deserialize`) to
+ * read the legacy `run_shell` flag; see [`RunShellMode`].
  */
 export type DriverCapabilities = { 
 /**

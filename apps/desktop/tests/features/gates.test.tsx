@@ -141,6 +141,23 @@ describe("gate components", () => {
     expect(sent()[0].params).toMatchObject({ command: { command: "answer_question", request_id: "q-cookies", answer: { answers: { "How should legacy session cookies be handled during rollout?": ["Migrate on first request"] } } } });
   });
 
+  it("answers are keyed by QuestionPrompt.id (Kilo's position ids), not by the question text", async () => {
+    const user = userEvent.setup();
+    const gate: GateRequest = {
+      gate_type: "question", request_id: "q-positions",
+      questions: [
+        { id: "0", header: "Plan", multi_select: false, allow_other: false, question: "Which plan?", options: [{ label: "Old", description: "" }, { label: "New", description: "" }] },
+        { id: "1", header: "Scope", multi_select: true, allow_other: false, question: "Which modules?", options: [{ label: "auth", description: "" }, { label: "billing", description: "" }] },
+      ],
+    };
+    const { sent } = await setup("release-notes-1-4", "full", gate);
+    await user.click(screen.getByRole("radio", { name: /^New/ }));
+    await user.click(screen.getByRole("checkbox", { name: /^billing/ }));
+    await user.click(screen.getByRole("button", { name: /Send answer/ }));
+    await waitFor(() => expect(sent().length).toBe(1));
+    expect(sent()[0].params).toMatchObject({ command: { command: "answer_question", request_id: "q-positions", answer: { answers: { "0": ["New"], "1": ["billing"] } } } });
+  });
+
   it("question with free-text Other sends what was typed", async () => {
     const user = userEvent.setup();
     const { sent } = await setup("migrate-auth-middleware");

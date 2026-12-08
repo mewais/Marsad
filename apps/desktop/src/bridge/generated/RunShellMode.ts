@@ -2,5 +2,9 @@
 
 /**
  * Whether a driver runs `Command::RunShell` itself or the runtime runs it on the host.
+ *
+ * Older payloads carry the boolean `run_shell` instead: `true` (the CLI ran `!` itself) reads as
+ * `Native`, and `false` or no field at all (the CLI could not, which is what the runtime now
+ * covers) as `Runtime`. When both are present, `run_shell_mode` wins.
  */
 export type RunShellMode = "native" | "runtime";
