@@ -10,13 +10,21 @@ import { batchProblem, fromFile, fromPicked, handling, promptFiles, type Pending
 import { appendQuote, clearDraft, onQuote, peekDraft } from "./draft";
 import { usePromptRecall } from "./usePromptRecall";
 import { inShell } from "../../lib/shell";
-import { ShellRunPanel, shellRunsFor, useShellRun } from "./ShellRun";
 
 /** Why a reported slash command cannot be sent with attachments: a command takes text only, so the files or the "/" must go. */
 const COMMAND_WITH_FILES = "Commands can't take attachments. Remove the files, or remove the /.";
 
 /** Why a `!` shell command cannot be sent with attachments: a command takes text only, so the files or the "!" must go. */
 const SHELL_WITH_FILES = "Shell commands can't take attachments. Remove the files, or remove the !.";
+
+/**
+ * The hint under a `!` line, from the agent's run_shell mode: native runs it in the agent's own shell; runtime runs it on the
+ * session's host, and the output reaches the agent with the next message.
+ */
+function shellHintFor(mode: SessionSnapshot["capabilities"]["run_shell_mode"], host: string, cwd: string | null): string {
+  return mode === "native" ? "Runs in the agent's shell" : `Runs on ${host} in ${cwd ?? "the session folder"}; the output goes to the agent with your next message`;
+}
+
 /** What the composer says when files are pasted or dropped into a `!` command: they are not taken. */
 const SHELL_NO_FILES = "Shell commands can't take attachments.";
 
@@ -119,25 +127,10 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   const noSend = cont.kind === "blocked" ? notContinuableWords(cont.why) : null;
   // Mode and model are set on a running agent.
   const setupBlock = cont.kind === "running" ? null : "The session has ended; set this once it is continued.";
-  // A shell command: in the agent's own shell when the agent can run one (only while it is running), else on the
-  // session's host in its folder, one run at a time and streamed into the panel above the box.
-  const runningNow = cont.kind === "running";
-  // Read when a run ends, which can be after this render: the latest value is kept here.
-  const runningRef = useRef(runningNow);
-  runningRef.current = runningNow;
-  const agentShell = snap.capabilities.run_shell_mode === "native";
-  const runs = shellRunsFor(api);
-  const shellRun = useShellRun(runs, sessionKey);
+  // A shell command always goes to Wasit (`run_shell`), which decides who runs it: the agent's own shell (native) or
+  // the host, whose output then goes to the agent with the next message (runtime). Marsad only shows the refusal.
   const hostName = useHost(splitKey(sessionKey).host)?.name ?? splitKey(sessionKey).host;
-  const shellBusy = shellRun?.status === "starting" || shellRun?.status === "running";
-  const shellBlock: string | null = !shell || !shellLine || files.length
-    ? null
-    : agentShell
-      ? runningNow ? null : "The agent is not running, so its shell is not available. Continue the session first."
-      : shellBusy ? "A command is still running here. Cancel it, or wait for it to finish."
-      : !snap.cwd ? "This session has no folder to run a command in."
-      : null;
-  const shellHint = agentShell ? "Runs in the agent's shell (full access)" : `Runs on ${hostName} in ${snap.cwd ?? "the session folder"}`;
+  const shellHint = shellHintFor(snap.capabilities.run_shell_mode, hostName, snap.cwd ?? null);
   const [failure, setFailure] = useState<string | null>(null);
   // The slash menu belongs to typing a command; a recalled prompt is not being typed. Esc closes it, and nothing else.
   const [menuClosed, setMenuClosed] = useState(false);
@@ -146,17 +139,12 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   useEscape(menuOpen, () => setMenuClosed(true));
   const items = useMemo(() => (slash ? snap.slash_commands.filter((c) => c.name.toLowerCase().startsWith(text.slice(1).toLowerCase())) : []), [slash, text, snap.slash_commands]);
 
-  // A shell command: the agent's own shell takes it as a command (its output comes back as the agent's tool row); otherwise
-  // the host runs it and the panel shows it, and the run is recorded to the conversation when it ends.
+  // What is typed stays until Wasit has taken the command; a refusal (busy, not running, invalid) is shown here, with its reason.
   const submitShell = async () => {
-    if (!shellLine || shellBlock || blocked || sending) return;
+    if (!shellLine || blocked || sending) return;
     setFailure(null);
-    if (agentShell) {
-      const ok = await actions.command(sessionKey, { command: "run_shell", line: shellLine }, { failTitle: "Could not run the command", onError: (e) => (setFailure(errorMessage(e)), true) });
-      if (!ok) return;
-    } else {
-      runs.start(sessionKey, snap.cwd ?? "", shellLine, { running: () => runningRef.current, actions });
-    }
+    const ok = await actions.command(sessionKey, { command: "run_shell", line: shellLine }, { failTitle: "Could not run the command", onError: (e) => (setFailure(errorMessage(e)), true) });
+    if (!ok) return;
     recall.reset();
     setText("");
   };
@@ -193,7 +181,6 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
 
   return (
     <div className="composer-wrap">
-      {shellRun ? <ShellRunPanel run={shellRun} onCancel={() => runs.cancel(sessionKey)} onDismiss={() => runs.dismiss(sessionKey)} /> : null}
       <div
         className={`composer${drag ? " drop" : ""}`}
         onDragOver={(e) => {
@@ -225,7 +212,6 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
         <PendingList files={files} input={input} onRemove={remove} />
         {problem ? <div className="comp-msg" role="alert">{problem}</div> : null}
         {refused ? <div className="comp-msg" role="alert" data-testid="shell-refused">{refused}</div> : null}
-        {shellBlock ? <div className="comp-msg" role="status" data-testid="shell-blocked">{shellBlock}</div> : null}
         {blocked ? <div className="comp-msg" role="status" data-testid="composer-blocked">Cannot send now. {blocked}</div> : null}
         {noSend ? <div className="comp-msg" role="status" data-testid="composer-ended">Cannot send: {noSend}</div> : null}
         {failure ? <div className="comp-msg" role="alert" data-testid="composer-failure">Not sent. {failure} Your message is still here.</div> : null}
@@ -287,7 +273,7 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
                 <span className="comp-hint-p"><Kbd>↑</Kbd> earlier prompts</span>
               </span>
             )}
-            <Button variant="primary" size="sm" icon="send" pending={sending} blocked={blocked} disabled={(!text.trim() && !files.length) || !!problem || !!noSend || (shell && (!shellLine || !!shellBlock))} onClick={() => void submit()}>Send</Button>
+            <Button variant="primary" size="sm" icon="send" pending={sending} blocked={blocked} disabled={(!text.trim() && !files.length) || !!problem || !!noSend || (shell && !shellLine)} onClick={() => void submit()}>Send</Button>
           </div>
         </div>
       </div>

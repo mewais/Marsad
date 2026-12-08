@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { FixtureBackend } from "../../src/bridge/fixture/FixtureBackend";
@@ -30,107 +30,67 @@ describe("composer: ! shell mode", () => {
     expect(screen.queryByTestId("shell-mode")).toBeNull();
     await user.type(box, "!");
     expect(screen.getByTestId("shell-mode")).toHaveTextContent("Shell");
-    expect(screen.getByTestId("shell-hint")).toHaveTextContent("Runs in the agent's shell (full access)");
+    expect(screen.getByTestId("shell-hint")).toHaveTextContent("Runs in the agent's shell");
     await user.clear(box);
     await user.type(box, "/");
     expect(screen.queryByTestId("shell-mode")).toBeNull();
   });
 
-  it("without the agent's shell the hint names the host and the session's folder", async () => {
+  it("hint_follows_run_shell_mode: native says the agent's shell runs it; runtime names the host, the folder and where the output goes", async () => {
     const user = userEvent.setup();
-    const { box, s } = await openSession("migrate-auth-middleware");
-    await user.type(box, "!");
-    expect(screen.getByTestId("shell-hint")).toHaveTextContent(`Runs on thinkpad-x1 in ${s.snap.cwd}`);
+    const native = await openSession("ws-reconnect-backoff");
+    await user.type(native.box, "!");
+    expect(screen.getByTestId("shell-hint")).toHaveTextContent(/^Runs in the agent's shell$/);
+    cleanup();
+
+    const runtime = await openSession("migrate-auth-middleware");
+    await user.type(runtime.box, "!");
+    expect(screen.getByTestId("shell-hint")).toHaveTextContent(`Runs on thinkpad-x1 in ${runtime.s.snap.cwd}; the output goes to the agent with your next message`);
     expect(screen.queryByText(/full access/)).toBeNull();
   });
 
-  it("with an agent that runs its own shell, the command is sent as RunShell and the host runs nothing", async () => {
+  it("bang_sends_run_shell_for_every_mode: a native and a runtime agent both get the command as RunShell, and the host runs nothing", async () => {
     const user = userEvent.setup();
-    const { backend, box } = await openSession("ws-reconnect-backoff");
-    await user.type(box, "!git status");
+    const native = await openSession("ws-reconnect-backoff");
+    await user.type(native.box, "!git status");
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(calls(backend, "session.command")).toHaveLength(1));
-    expect(calls(backend, "session.command")[0].params).toEqual({ id: expect.any(String), command: { command: "run_shell", line: "git status" } });
-    expect(calls(backend, "host.exec.start")).toEqual([]);
-    expect(box).toHaveValue("");
+    await waitFor(() => expect(calls(native.backend, "session.command")).toHaveLength(1));
+    expect(calls(native.backend, "session.command")[0].params).toEqual({ id: expect.any(String), command: { command: "run_shell", line: "git status" } });
+    expect(native.box).toHaveValue("");
+    cleanup();
+
+    const runtime = await openSession("migrate-auth-middleware");
+    await user.type(runtime.box, "!make test");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(calls(runtime.backend, "session.command")).toHaveLength(1));
+    expect(calls(runtime.backend, "session.command")[0].params).toEqual({ id: expect.any(String), command: { command: "run_shell", line: "make test" } });
+    expect(runtime.box).toHaveValue("");
+    // Wasit journals the host's output as the session's own event (origin host), shown in the conversation.
+    expect(await screen.findByText("make test")).toBeInTheDocument();
   });
 
-  it("without it, the command runs on the session's host in its folder, streams, and cancelling it is recorded", async () => {
-    const user = userEvent.setup();
-    const { backend, box, s } = await openSession("migrate-auth-middleware");
-    await user.type(box, "!make test");
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(calls(backend, "host.exec.start")).toHaveLength(1));
-    expect(calls(backend, "host.exec.start")[0]).toMatchObject({ host: "x1", params: { cwd: s.snap.cwd, line: "make test" } });
-    expect(calls(backend, "session.command")).toEqual([]);
-    expect(box).toHaveValue("");
-
-    const panel = await screen.findByTestId("shell-run");
-    expect(within(panel).getByTestId("shell-run-state")).toHaveTextContent("Running…");
-    await waitFor(() => expect(backend.subscriptions.map((x) => x.topic)).toContain("host.exec:ex1"));
-
-    act(() => backend.execs.output("ex1", "building\n"));
-    act(() => backend.execs.output("ex1", "3 tests\n", "stderr"));
-    expect(await screen.findByTestId("shell-output")).toHaveTextContent("building 3 tests");
-
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(calls(backend, "host.exec.cancel")).toEqual([expect.objectContaining({ host: "x1", params: { exec_id: "ex1" } })]));
-    expect(await screen.findByText("Cancelled")).toBeInTheDocument();
-    expect(backend.subscriptions.map((x) => x.topic)).not.toContain("host.exec:ex1");
-
-    // The run is in the conversation: the host journals it as the session's own event.
-    await waitFor(() => expect(screen.getByTestId("shell-run-record")).toHaveTextContent("Saved to the conversation"));
-    expect(calls(backend, "session.local_shell")).toEqual([
-      expect.objectContaining({
-        host: "x1",
-        params: { session: s.id, command: "make test", cwd: s.snap.cwd, exit_code: null, output: "building\n3 tests\n", output_truncated: false },
-      }),
-    ]);
-  });
-
-  it("a finished command shows its exit code and is recorded with it; the time limit says so", async () => {
-    const user = userEvent.setup();
-    const { backend, box, s } = await openSession("migrate-auth-middleware");
-    await user.type(box, "!npm test");
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(calls(backend, "host.exec.start")).toHaveLength(1));
-    act(() => backend.execs.output("ex1", "ok\n"));
-    act(() => backend.execs.exit("ex1", { code: 3 }));
-    expect(await screen.findByText("Exit code 3")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("shell-run-record")).toHaveTextContent("Saved to the conversation"));
-    expect(calls(backend, "session.local_shell")[0].params).toMatchObject({ session: s.id, command: "npm test", exit_code: 3, output: "ok\n" });
-
-    await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    await user.type(box, "!long-job");
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(calls(backend, "host.exec.start")).toHaveLength(2));
-    act(() => backend.execs.exit("ex2", { code: null, signal: 9, reason: "time_limit" }));
-    expect(await screen.findByText("Stopped at the 1-hour limit")).toBeInTheDocument();
-  });
-
-  it("while a command runs here, another one is not started", async () => {
+  it("no_host_exec_for_bang: a ! command never starts a host.exec, in any mode", async () => {
     const user = userEvent.setup();
     const { backend, box } = await openSession("migrate-auth-middleware");
-    await user.type(box, "!sleep 100");
+    await user.type(box, "!npm test");
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(calls(backend, "host.exec.start")).toHaveLength(1));
-    await user.type(box, "!ls");
-    expect(await screen.findByTestId("shell-blocked")).toHaveTextContent("A command is still running here");
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-    expect(calls(backend, "host.exec.start")).toHaveLength(1);
+    await waitFor(() => expect(calls(backend, "session.command")).toHaveLength(1));
+    expect(calls(backend, "host.exec.start")).toEqual([]);
+    expect(calls(backend, "session.local_shell")).toEqual([]);
+    expect(screen.queryByTestId("shell-run")).toBeNull();
   });
 
-  it("a session that has ended shows the command's end and does not save it to the conversation", async () => {
+  it("refusal_reason_is_shown: a refused command stays in the box with the reason inline", async () => {
     const user = userEvent.setup();
     const { backend, box, s } = await openSession("upgrade-tauri-2-5");
     await backend.request("sessions.stop", { id: s.id }, { host: s.host });
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("placeholder", expect.stringContaining("ended")));
     await user.type(box, "!ls");
     await user.keyboard("{Enter}");
-    await waitFor(() => expect(calls(backend, "host.exec.start")).toHaveLength(1));
-    act(() => backend.execs.exit("ex1", { code: 0 }));
-    expect(await screen.findByTestId("shell-run-record")).toHaveTextContent("Not saved to the conversation (the session has ended)");
-    expect(calls(backend, "session.local_shell")).toEqual([]);
+    expect(await screen.findByTestId("composer-failure")).toHaveTextContent(/the session is not running: the session is \w+/);
+    expect(box).toHaveValue("!ls");
+    expect(calls(backend, "session.command")).toHaveLength(1);
+    expect(calls(backend, "host.exec.start")).toEqual([]);
   });
 
   it("attachments are refused in shell mode, both pasted into a command and added before the !", async () => {

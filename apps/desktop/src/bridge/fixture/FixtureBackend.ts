@@ -1,5 +1,5 @@
 import type { Backend, HubLinkInfo, RequestOptions, SubscribeOptions, SubscriptionEnd, Unsubscribe } from "../backend";
-import { EXEC_CANCEL, EXEC_START, SESSION_LOCAL_SHELL, SESSIONS_FORK, type ExecStartRequest, type ExportSaved, type ForkSession, type LocalShellRequest } from "../api";
+import { EXEC_CANCEL, EXEC_START, SESSIONS_FORK, type ExecStartRequest, type ExportSaved, type ForkSession } from "../api";
 import type {
   AttachmentPut,
   FileReadRequest,
@@ -581,10 +581,6 @@ export class FixtureBackend implements Backend {
       case EXEC_CANCEL:
         this.execs.cancel((p as { exec_id: string }).exec_id);
         return {};
-      case SESSION_LOCAL_SHELL: {
-        const r = p as LocalShellRequest;
-        return this.sim.localShell(this.entry(host, { id: r.session }), r);
-      }
       default:
         throw err("method_not_found", `Fixture does not implement ${method}`);
     }

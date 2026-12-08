@@ -1,4 +1,4 @@
-import type { Api, LocalShellRecord } from "../bridge/api";
+import type { Api } from "../bridge/api";
 import { errorMessage } from "../bridge/api";
 import type { Attachment, Command, CreateSessionReply, GateDecision, HostId, LaunchReply, LaunchRequest, QuestionAnswer, SessionKey, UiEvent } from "../bridge/wire";
 import { splitKey } from "../bridge/wire";
@@ -34,12 +34,6 @@ export interface Actions {
    * `continue_failed` (reason attached) when it cannot, and nothing was sent.
    */
   sendPrompt(key: SessionKey, text: string, files?: PromptFiles, opts?: { onError?: (e: unknown) => boolean | void }): Promise<boolean>;
-  /**
-   * Journal a command the user ran on the session's host, so it shows in the session's conversation (`session.local_shell`;
-   * pending under `localShellPendingKey`). Resolves true when the host took it. A refusal goes to `onError` when given (the
-   * caller shows it where the user is looking); without it, a toast.
-   */
-  recordLocalShell(key: SessionKey, record: LocalShellRecord, opts?: { onError?: (e: unknown) => boolean | void }): Promise<boolean>;
   /** Launch a session (hub): pending flag under `pk`, toast on failure. Resolves to its reply, or undefined when it did not start. */
   launch(pk: string, request: LaunchRequest, opts?: { onError?: (e: unknown) => boolean | void }): Promise<LaunchReply | undefined>;
   /** Begin a user action that takes several calls (a launch that uploads files): its trace id and `ui.*` events. */
@@ -109,7 +103,6 @@ export const continuePendingKey = (key: SessionKey) => `continue:${key}`;
 export const reconnectPendingKey = (host: HostId) => `reconnect:${host}`;
 export const signOutPendingKey = (host: HostId) => `signout:${host}`;
 export const gatePendingKey = (key: SessionKey, requestId: string) => `gate:${key}:${requestId}`;
-export const localShellPendingKey = (key: SessionKey) => `shell:${key}:record`;
 
 /**
  * Every action is fire, pending state, result: the UI is never blocked on the backend.
@@ -193,10 +186,6 @@ export function createActions(store: AppStore, api: Api, controller: Controller,
           return true;
         }, { host, onError: opts?.onError }),
       );
-    },
-    recordLocalShell: (key, record, opts) => {
-      const { host, id } = splitKey(key);
-      return ok(run(localShellPendingKey(key), "Could not save the command to the conversation", () => api.localShell(host, { session: id, ...record }), { host, onError: opts?.onError }));
     },
     launch: (pk, request, opts) =>
       run(pk, "Could not start the session", () => {

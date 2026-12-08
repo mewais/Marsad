@@ -17,13 +17,12 @@ export function newTraceId(): string {
 export type ExportSaved = { path: string } | { saved: false };
 
 /*
- * `host.exec.*`, `session.local_shell` and `sessions.fork` payloads and names: generated from the Rust
+ * `host.exec.*` and `sessions.fork` payloads and names: generated from the Rust
  * definitions (`./generated`, via `wire`). Re-exported here so the callers of this module keep their imports.
  */
-export type { ExecEvent, ExecStarted, ExecStartRequest, ForkSession, LocalShellRecord, LocalShellRequest } from "./wire";
+export type { ExecEvent, ExecStarted, ExecStartRequest, ForkSession } from "./wire";
 export const EXEC_START = M.EXEC_START;
 export const EXEC_CANCEL = M.EXEC_CANCEL;
-export const SESSION_LOCAL_SHELL = M.SESSION_LOCAL_SHELL;
 export const SESSIONS_FORK = M.SESSIONS_FORK;
 /** The output topic of one `host.exec` execution (`topicPrefixes.EXEC_OUTPUT`, generated). */
 export const execOutputTopic = (execId: string) => `${topicPrefixes.EXEC_OUTPUT}${execId}`;
@@ -210,8 +209,6 @@ export function createApi(b: Backend) {
       output: (host: W.HostId, execId: string, cb: (e: W.ExecEvent) => void, onEnd?: End): Unsubscribe =>
         b.subscribe(execOutputTopic(execId), { host, from: 0 }, (e) => cb(e as W.ExecEvent), onEnd),
     },
-    /** Journal a command the user ran on the session's host, so it appears in the session's conversation. */
-    localShell: (host: W.HostId, r: W.LocalShellRequest) => b.request<W.Ack>(M.SESSION_LOCAL_SHELL, r, { host }),
     /** Record events in the app's diagnostics log (see `Backend.diagLog`). */
     diagLog: (events: readonly W.UiEvent[]) => b.diagLog(events),
     /** Desktop shell: solid or translucent window background (native backdrop where the OS has one). */
