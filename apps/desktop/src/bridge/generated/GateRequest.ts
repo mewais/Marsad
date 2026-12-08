@@ -2,6 +2,7 @@
 import type { GateChoice } from "./GateChoice";
 import type { GateOwner } from "./GateOwner";
 import type { QuestionPrompt } from "./QuestionPrompt";
+import type { ToolKind } from "./ToolKind";
 import type { JsonValue } from "./serde_json/JsonValue";
 
 /**
@@ -16,6 +17,10 @@ export type GateRequest = { "gate_type": "permission", request_id: string,
  * Tool name (claude `Bash`, codex `shell`/`apply_patch`, ACP kind).
  */
 tool_name: string, 
+/**
+ * Kind of tool.
+ */
+kind?: ToolKind | null, 
 /**
  * One-line summary of the action.
  */

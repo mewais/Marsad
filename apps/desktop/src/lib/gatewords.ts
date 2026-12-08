@@ -1,23 +1,16 @@
 import type { GateRequest } from "../bridge/wire";
 
 /**
- * How a permission gate reads. Agents raise three different things as "permission":
- * a command execution (`raw_input.command`, or the CLI's shell tool), a question with options
- * (ACP permission-with-options whose input carries `questions` and no command: the "command" is
- * the question text), and any other tool call (edit a file, fetch a URL…).
+ * How a permission gate reads, from the driver's typed `kind` of the tool call (no tool-name table, no look into
+ * `raw_input`): an execution is a command, a question with options is a question (its "command" is the question text),
+ * and any other tool call (edit a file, fetch a URL…) is a tool.
  */
 type Perm = Extract<GateRequest, { gate_type: "permission" }>;
 export type PermissionKind = "command" | "question" | "tool";
 
-const SHELL_TOOLS = new Set(["Bash", "shell", "execute", "bash"]);
-const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
 export function permissionKind(g: Perm): PermissionKind {
-  const raw = obj(g.raw_input);
-  const hasCommand = raw ? typeof raw.command === "string" || Array.isArray(raw.command) : false;
-  if (hasCommand || (SHELL_TOOLS.has(g.tool_name) && !Array.isArray(raw?.questions))) return "command";
-  if (Array.isArray(raw?.questions) || g.tool_name === "question") return "question";
-  return "tool";
+  return g.kind === "execute" ? "command" : g.kind === "question" ? "question" : "tool";
 }
 
 /** Headline: "Run a shell command" / "Question" / "Use <tool>". */

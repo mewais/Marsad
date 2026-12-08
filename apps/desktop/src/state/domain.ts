@@ -207,65 +207,33 @@ export function modelOptions(models: ModelInfo[]): SelectOption[] {
 }
 
 /**
- * The model picker's options and value for a session. CLIs may list aliases ("haiku") and
- * report the resolved model ("claude-haiku-5-5"): the alias it resolves to is selected, and a
- * reported model that matches nothing is still offered rather than shown as unselected.
+ * The model picker's options and value, exactly as the CLI reports them: the reported current model is selected, and
+ * a current model that the list does not name is still offered under its reported id. Nothing is matched, mapped or
+ * renamed here; an alias or a resolved id is shown as the agent reports it.
  */
 export function modelChoice(s: SessionSnapshot): { value: string | undefined; options: SelectOption[] } {
   const options = modelOptions(s.available_models);
   const cur = s.model ?? undefined;
   if (!cur || options.some((o) => o.value === cur)) return { value: cur, options };
-  const alias = options.filter((o) => o.value !== "default" && cur.toLowerCase().includes(o.value.toLowerCase())).sort((a, b) => b.value.length - a.value.length)[0];
-  if (alias) return { value: alias.value, options };
   return { value: cur, options: [{ value: cur, label: cur, mono: true }, ...options] };
 }
 
-export type FieldAvailability = "ready" | "loading" | "not_reported";
-
-/** Whether the session process is live (may still deliver async init/model/mode data). */
-export const sessionLive = (s: Pick<SessionSnapshot, "phase">): boolean =>
-  s.phase.state === "starting" || s.phase.state === "idle" || s.phase.state === "working" || s.phase.state === "needs_you";
-
 /**
- * Whether `available_models` has arrived, is still expected while the session is live, or is not
- * reported by this agent (`!capabilities.set_model`, ended session, or disconnected host).
+ * Whether the snapshot reports a field. The snapshot carries no "still arriving" signal, so an absent value is
+ * `not_reported` (shown as such), never a guess that it is loading.
  */
-export function sessionModelsState(
-  s: Pick<SessionSnapshot, "phase" | "capabilities" | "available_models">,
-  stale = false,
-): FieldAvailability {
-  if (s.available_models.length > 0) return "ready";
-  if (sessionLive(s) && !stale && s.capabilities.set_model) return "loading";
-  return "not_reported";
-}
+export type FieldAvailability = "ready" | "not_reported";
 
-/**
- * Whether `available_modes` has arrived, is still expected while the session is live, or is not
- * reported by this agent (`!capabilities.set_mode`, ended session, or disconnected host).
- */
-export function sessionModesState(
-  s: Pick<SessionSnapshot, "phase" | "capabilities" | "available_modes">,
-  stale = false,
-): FieldAvailability {
-  if (s.available_modes.length > 0) return "ready";
-  if (sessionLive(s) && !stale && s.capabilities.set_mode) return "loading";
-  return "not_reported";
-}
+/** Whether the agent has reported any selectable model. */
+export const sessionModelsState = (s: Pick<SessionSnapshot, "available_models">): FieldAvailability =>
+  s.available_models.length > 0 ? "ready" : "not_reported";
 
-/**
- * Whether the session's `cli_version` has arrived, is still awaited during startup on a live
- * connected session, or was not reported by the agent.
- */
-export function sessionVersionState(
-  s: Pick<SessionSnapshot, "phase" | "cli_version" | "native_session_id" | "model" | "turns_completed" | "turn">,
-  stale = false,
-): FieldAvailability {
-  if (s.cli_version) return "ready";
-  if (sessionLive(s) && !stale && (s.phase.state === "starting" || (!s.native_session_id && !s.model && s.turns_completed === 0 && !s.turn))) {
-    return "loading";
-  }
-  return "not_reported";
-}
+/** Whether the agent has reported any mode. */
+export const sessionModesState = (s: Pick<SessionSnapshot, "available_modes">): FieldAvailability =>
+  s.available_modes.length > 0 ? "ready" : "not_reported";
+
+/** Whether the agent has reported its CLI version. */
+export const sessionVersionState = (s: Pick<SessionSnapshot, "cli_version">): FieldAvailability => (s.cli_version ? "ready" : "not_reported");
 
 export type DriverVersionState =
   | { kind: "ready"; version: string }

@@ -119,10 +119,9 @@ function syncSubagents(subagents: readonly SubagentInfo[], tasks: readonly TaskI
   });
 }
 
-const subagentOf = (a: Extract<AgentEvent, { type: "tool_call_started" }>, t: number): SubagentInfo => {
-  const input = (a.input ?? {}) as { description?: string; subagent_type?: string };
-  return { call_id: a.call_id, name: a.name, model: a.subagent_model, description: input.description ?? "", started_at_ms: t, running: true, subagent_type: input.subagent_type, tool_calls: 0 };
-};
+const subagentOf = (a: Extract<AgentEvent, { type: "tool_call_started" }>, t: number): SubagentInfo => ({
+  call_id: a.call_id, name: a.name, model: a.subagent_model, description: a.description ?? "", started_at_ms: t, running: true, subagent_type: a.subagent_type ?? undefined, tool_calls: 0,
+});
 
 /** What the tool call that started a subagent returning means: its end only for a subagent the agent reports no task for. */
 function finishCall(subagents: readonly SubagentInfo[], callId: string, ok: boolean, t: number): SubagentInfo[] {

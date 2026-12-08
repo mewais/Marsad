@@ -81,15 +81,16 @@ describe("diff parts of a tool result", () => {
 
 describe("files a tool call changed", () => {
   it("the file chips take their paths from the diff parts", () => {
-    expect(toolFileRefs("Edit", {}, [{ type: "diff", path: "src/app.ts", new_text: "x" }])).toEqual(["src/app.ts"]);
+    expect(toolFileRefs({ toolKind: "edit", parts: [{ type: "diff", path: "src/app.ts", new_text: "x" }] })).toEqual(["src/app.ts"]);
   });
 
-  it("a write-like tool without a diff part still names its file_path, and a string pair names nothing", () => {
-    expect(toolFileRefs("Edit", { file_path: "src/app.ts", old_string: "a", new_string: "b" })).toEqual(["src/app.ts"]);
-    expect(toolFileRefs("Edit", { old_string: "a", new_string: "b" }, [])).toEqual([]);
+  it("a call the driver says edits or writes names its locations without a diff part; a call of another kind names none", () => {
+    expect(toolFileRefs({ toolKind: "edit", locations: ["src/app.ts"], parts: [] })).toEqual(["src/app.ts"]);
+    expect(toolFileRefs({ toolKind: "read", locations: ["src/app.ts"], parts: [] })).toEqual([]);
+    expect(toolFileRefs({ parts: [] })).toEqual([]);
   });
 
   it("a path named by a diff part and by the input is listed once", () => {
-    expect(toolFileRefs("Write", { file_path: "a.ts" }, [{ type: "diff", path: "a.ts", new_text: "x" }])).toEqual(["a.ts"]);
+    expect(toolFileRefs({ toolKind: "write", locations: ["a.ts"], parts: [{ type: "diff", path: "a.ts", new_text: "x" }] })).toEqual(["a.ts"]);
   });
 });

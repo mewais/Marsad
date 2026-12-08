@@ -4,6 +4,7 @@ import { projectEvent } from "./diagnostics";
 import type { BuiltEarlier } from "./earlier";
 import type { SessionEventKind } from "./transcripts";
 import { endAllWork, reduceWork } from "./work";
+import { withToolFields } from "./toolFields";
 
 /** Fixture-only: one scripted session per entry; reacts to commands like an agent would. */
 
@@ -346,7 +347,7 @@ export class SessionSim {
 
   fakeTool(e: Entry, name: string, input: unknown, ok: boolean, result: unknown) {
     const id = `t${this.h.now()}${Math.floor(Math.random() * 1e4)}`;
-    this.emit(e, { kind: "agent", event: { type: "tool_call_started", name, call_id: id, input: input as never, is_subagent: false } });
+    this.emit(e, { kind: "agent", event: withToolFields({ type: "tool_call_started", name, call_id: id, input: input as never, is_subagent: false }) });
     this.emit(e, { kind: "agent", event: { type: "tool_call_finished", name, call_id: id, ok, result: result as never } });
     e.snap = { ...e.snap, turn: e.snap.turn ? { ...e.snap.turn, tool_calls: e.snap.turn.tool_calls + 1, last_tool: name } : e.snap.turn };
     this.h.publish(e);

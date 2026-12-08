@@ -17,6 +17,7 @@ import type { Scope } from "./Scope";
 import type { SessionMode } from "./SessionMode";
 import type { SlashCommandInfo } from "./SlashCommandInfo";
 import type { TaskUsage } from "./TaskUsage";
+import type { ToolKind } from "./ToolKind";
 import type { TurnOrigin } from "./TurnOrigin";
 import type { TurnTrigger } from "./TurnTrigger";
 import type { Usage } from "./Usage";
@@ -132,11 +133,43 @@ origin?: TurnOrigin | null, } | { "type": "assistant_delta", text: string, messa
 /**
  * Milliseconds since the Unix epoch, when the agent's storage records when it happened.
  */
-at_ms?: number | null, event: AgentEvent, } | { "type": "thinking_delta", text: string, message_id?: string | null, } | { "type": "tool_call_started", name: string, call_id: string, input: JsonValue, 
+at_ms?: number | null, event: AgentEvent, } | { "type": "thinking_delta", text: string, message_id?: string | null, } | { "type": "tool_call_started", name: string, call_id: string, 
+/**
+ * One-line account of what the tool is about to do (a command line, a path, …).
+ */
+summary?: string | null, 
+/**
+ * Kind of tool.
+ */
+kind?: ToolKind | null, 
+/**
+ * Paths the call touches.
+ */
+locations?: Array<string>, input: JsonValue, 
 /**
  * The call starts a subagent (claude `Task`/`Agent`, ACP `task`).
  */
-is_subagent: boolean, subagent_model?: string | null, } | { "type": "tool_call_updated", call_id: string, name: string, content?: Array<JsonValue>, status?: string | null, 
+is_subagent: boolean, subagent_model?: string | null, 
+/**
+ * The kind of subagent (when the agent names it).
+ */
+subagent_type?: string | null, 
+/**
+ * Human-facing description of the subagent's work.
+ */
+description?: string | null, } | { "type": "tool_call_updated", call_id: string, name: string, 
+/**
+ * One-line account of what the tool is doing now (a command line, a path, …).
+ */
+summary?: string | null, 
+/**
+ * Kind of tool.
+ */
+kind?: ToolKind | null, 
+/**
+ * Paths the call touches.
+ */
+locations?: Array<string>, content?: Array<JsonValue>, status?: string | null, 
 /**
  * The call's complete input when it arrives after the start (ACP agents announce a
  * call first and send its arguments in an update); replaces the started input.

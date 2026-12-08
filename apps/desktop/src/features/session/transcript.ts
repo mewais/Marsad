@@ -1,4 +1,4 @@
-import type { Attachment, Command, CommandStatus, CompactionInfo, ContentPart, GateRequest, InputDropReason, InputId, LocalShellOrigin, RateLimitInfo, SessionEvent, Usage } from "../../bridge/wire";
+import type { Attachment, Command, CommandStatus, CompactionInfo, ContentPart, GateRequest, InputDropReason, InputId, LocalShellOrigin, RateLimitInfo, SessionEvent, ToolKind, Usage } from "../../bridge/wire";
 import { endedSentence } from "../../lib/endWords";
 import { clockTime, compactNumber } from "../../lib/format";
 import { gateWhat } from "../../lib/gatewords";
@@ -29,7 +29,14 @@ export interface Span {
  */
 export type UserItem = { kind: "user"; key: string; input?: InputId; text: string; delivery: Delivery; attachments: Attachment[]; at?: number; span: Span };
 export type ThinkingItem = { kind: "thinking"; key: string; text: string; span: Span };
-export type ToolItem = { kind: "tool"; key: string; callId: string; name: string; input: unknown; subagent: boolean; done: boolean; ok?: boolean; result?: unknown; status?: string; parts: ContentPart[]; at?: number; span: Span };
+/**
+ * A tool call. `summary`, `kind`, `locations` are what the driver sent on the call's start or updates (typed, never read from
+ * `input`); `subagentType` and `description` are a subagent call's own typed fields.
+ */
+export type ToolItem = {
+  kind: "tool"; key: string; callId: string; name: string; input: unknown; subagent: boolean; done: boolean; ok?: boolean; result?: unknown; status?: string; parts: ContentPart[]; at?: number; span: Span;
+  summary?: string; toolKind?: ToolKind; locations?: string[]; subagentType?: string; description?: string;
+};
 /** `warn`: the agent or its provider says something to watch (a rate limit), not a failure. */
 export type NoticeItem = { kind: "notice"; key: string; text: string; tone: "info" | "warn" | "err"; span: Span };
 /**
@@ -265,7 +272,10 @@ function apply(st: State, e: SessionEvent) {
     }
     case "tool_call_started":
       st.tools.set(a.call_id, items.length);
-      push(st, { kind: "tool", key, callId: a.call_id, name: a.name, input: a.input, subagent: a.is_subagent, done: false, parts: [], at: when });
+      push(st, {
+        kind: "tool", key, callId: a.call_id, name: a.name, input: a.input, subagent: a.is_subagent, done: false, parts: [], at: when,
+        summary: a.summary ?? undefined, toolKind: a.kind ?? undefined, locations: a.locations ?? [], subagentType: a.subagent_type ?? undefined, description: a.description ?? undefined,
+      });
       st.lastMsg = undefined;
       return;
     case "tool_call_updated": {
@@ -276,7 +286,12 @@ function apply(st: State, e: SessionEvent) {
       // ACP agents send the arguments after announcing the call.
       const input = a.input != null ? a.input : t.input;
       const parts = a.parts?.length ? [...t.parts, ...a.parts] : t.parts;
-      if (status !== t.status || input !== t.input || parts !== t.parts) replace(st, i, { ...t, status, input, parts });
+      const summary = a.summary ?? t.summary;
+      const toolKind = a.kind ?? t.toolKind;
+      const locations = a.locations?.length ? a.locations : t.locations;
+      if (status !== t.status || input !== t.input || parts !== t.parts || summary !== t.summary || toolKind !== t.toolKind || locations !== t.locations) {
+        replace(st, i, { ...t, status, input, parts, summary, toolKind, locations });
+      }
       return;
     }
     case "tool_call_finished": {
@@ -500,13 +515,22 @@ export function buildItems(events: readonly SessionEvent[], scope: TranscriptSco
   return createTranscriptFold(scope, part).update(events);
 }
 
-/** Short one-line summary of a tool's input (file, command, pattern ...). */
-export function toolArg(input: unknown): string {
-  if (!input || typeof input !== "object") return input == null ? "" : String(input);
-  const o = input as Record<string, unknown>;
-  for (const k of ["command", "file_path", "path", "pattern", "question", "instruction", "description", "url", "query"]) {
-    if (typeof o[k] === "string") return k === "pattern" && typeof o.path === "string" ? `"${o[k]}" in ${o.path}` : (o[k] as string);
-  }
+/** The first of some paths, and how many more there are. */
+const firstOf = (paths: readonly string[]): string => (paths.length > 1 ? `${paths[0]} (+${paths.length - 1} more)` : paths[0]);
+
+/**
+ * One-line summary of a tool call, from what the driver reported: its `summary`, else the first path the call touches
+ * (`locations`), else the file a diff part changed. Only when the driver gave none of these is the raw input shown, cut
+ * short; nothing is read out of `input` by key.
+ */
+export function toolSummary(item: Pick<ToolItem, "input" | "parts" | "summary" | "locations">): string {
+  if (item.summary) return item.summary;
+  if (item.locations?.length) return firstOf(item.locations);
+  const diffs = item.parts.filter((p): p is Extract<ContentPart, { type: "diff" }> => p.type === "diff");
+  if (diffs.length) return firstOf(diffs.map((d) => d.path));
+  const input = item.input;
+  if (input == null) return "";
+  if (typeof input === "string") return input.slice(0, 120);
   return JSON.stringify(input).slice(0, 120);
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildItems, resultText, toolArg } from "../../src/features/session/transcript";
+import { buildItems, resultText, toolSummary } from "../../src/features/session/transcript";
 import { endedWhy } from "../../src/features/gates/useGate";
 import { MAIN } from "../../src/state/scope";
 import type { SessionEvent, SessionKey } from "../../src/bridge/wire";
@@ -10,11 +10,29 @@ describe("transcript", () => {
   it("takes a tool's arguments from an update when the start had none", () => {
     const items = buildItems([
       ev(1, { type: "tool_call_started", name: "bash", call_id: "b", input: { cwd: "/w" }, is_subagent: false }),
-      ev(2, { type: "tool_call_updated", name: "bash", call_id: "b", status: "in_progress", input: { command: "ls -la", cwd: "/w" } }),
+      ev(2, { type: "tool_call_updated", name: "bash", call_id: "b", status: "in_progress", input: { command: "ls -la", cwd: "/w" }, summary: "ls -la", kind: "execute" }),
       ev(3, { type: "tool_call_updated", name: "bash", call_id: "b", status: "in_progress" }),
     ]);
     const tool = items.find((i) => i.kind === "tool");
-    expect(tool && tool.kind === "tool" && toolArg(tool.input)).toBe("ls -la");
+    expect(tool && tool.kind === "tool" && toolSummary(tool)).toBe("ls -la");
+  });
+
+  it("tool_summary_from_typed_fields: the driver's summary, then its first location, then a diff part's path; input keys are never read", () => {
+    const items = buildItems([
+      ev(1, { type: "tool_call_started", name: "Edit", call_id: "e", input: { file_path: "ignored-input-key.ts" }, is_subagent: false, summary: "src/app.ts", kind: "edit", locations: ["src/app.ts"] }),
+      ev(2, { type: "tool_call_finished", name: "Edit", call_id: "e", ok: true, result: "done", parts: [{ type: "diff", path: "src/app.ts", new_text: "x" }] }),
+      ev(3, { type: "tool_call_started", name: "Write", call_id: "w", input: {}, is_subagent: false }),
+      ev(4, { type: "tool_call_finished", name: "Write", call_id: "w", ok: true, parts: [{ type: "diff", path: "a.ts", new_text: "x" }, { type: "diff", path: "b.ts", new_text: "y" }] }),
+    ]);
+    const [edit, write] = items.filter((i) => i.kind === "tool");
+    expect(edit.kind === "tool" && toolSummary(edit)).toBe("src/app.ts");
+    expect(write.kind === "tool" && toolSummary(write)).toBe("a.ts (+1 more)");
+    expect(toolSummary({ input: {}, parts: [], locations: ["a.ts", "b.ts", "c.ts"] })).toBe("a.ts (+2 more)");
+    expect(toolSummary({ input: {}, parts: [], summary: "run tests", locations: ["a.ts"] })).toBe("run tests");
+    // Only when the driver gave nothing is the raw input shown, cut to 120 characters; a string input is shown as it is.
+    expect(toolSummary({ input: "plain text", parts: [] })).toBe("plain text");
+    expect(toolSummary({ input: { q: "x".repeat(300) }, parts: [] }).length).toBe(120);
+    expect(toolSummary({ input: undefined, parts: [] })).toBe("");
   });
 
   it("shows the text of ACP tool content", () => {

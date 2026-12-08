@@ -18,7 +18,7 @@ import { TranscriptCtx, type TranscriptScopeInfo } from "./transcriptContext";
 import { MessageMenu } from "./MessageMenu";
 import { diffPartsOf, turnWords, type DiffPart } from "./itemText";
 import { useOpenRow } from "./expansion";
-import { deliveryNote, resultText, toolArg, type Item, type Part, type ShellItem, type ThinkingItem, type ToolItem, type TurnItem } from "./transcript";
+import { deliveryNote, resultText, toolSummary, type Item, type Part, type ShellItem, type ThinkingItem, type ToolItem, type TurnItem } from "./transcript";
 import type { RowItem, ToolRunItem } from "./toolRuns";
 
 const DIFF_CAP = 2000;
@@ -101,7 +101,7 @@ const isJson = (t: string) => {
 
 /** What a tool call shows without being opened: the images and files it produced, and the files it wrote. */
 function ToolOutputs({ item }: { item: ToolItem }) {
-  const files = useMemo(() => (item.done && item.ok !== false ? toolFileRefs(item.name, item.input, item.parts) : []), [item.done, item.ok, item.name, item.input, item.parts]);
+  const files = useMemo(() => (item.done && item.ok !== false ? toolFileRefs(item) : []), [item.done, item.ok, item]);
   return (
     <>
       <PartsView parts={withoutDiffs(item.parts)} />
@@ -120,7 +120,7 @@ const Tool = memo(function Tool({ item }: { item: ToolItem }) {
       <button type="button" className="tool-h plainbtn wfull" aria-expanded={open} onClick={toggle}>
         <Icon name={icon} size="sm" className={tone} spin={!item.done} />
         <span className="nm">{item.name}</span>
-        <span className="arg">{toolArg(item.input)}</span>
+        <span className="arg">{toolSummary(item)}</span>
         <span className="res">{item.done ? (item.ok === false ? "failed · " : "") + first : item.status ?? "running"}</span>
         <Icon name={open ? "chev" : "chevr"} size="xs" className="faint" />
       </button>
@@ -147,7 +147,7 @@ const ToolRun = memo(function ToolRun({ item }: { item: ToolRunItem }) {
       <button type="button" className="tool-h plainbtn wfull" aria-expanded={open} onClick={toggle}>
         <Icon name={icon} size="sm" className={tone} spin={running} />
         <span className="nm">{item.calls.length} tool calls</span>
-        <span className="arg" data-testid="tool-run-latest">{latest.name} {toolArg(latest.input)}</span>
+        <span className="arg" data-testid="tool-run-latest">{latest.name} {toolSummary(latest)}</span>
         <span className="res">{running ? latest.status ?? "running" : failed ? `${failed} failed` : "done"}</span>
         <Icon name={open ? "chev" : "chevr"} size="xs" className="faint" />
       </button>
@@ -182,14 +182,13 @@ function LiveSubagent({ item, scope }: { item: ToolItem; scope: TranscriptScopeI
 }
 
 function SubagentCard({ item, info, caps, scope }: { item: ToolItem; info?: SubagentInfo; caps?: SubagentSupport; scope?: TranscriptScopeInfo }) {
-  const i = (item.input ?? {}) as { description?: string; subagent_type?: string };
   const st = info ? subagentState(info) : undefined;
-  const label = i.description ?? toolArg(item.input);
+  const label = info?.description || item.description || toolSummary(item);
   return (
     <div className="subag" data-testid="subagent" data-running={info?.running ? "" : undefined}>
       <div className="subag-h">
         <Icon name="sub" size="sm" />
-        <b>Subagent · {info?.subagent_type ?? i.subagent_type ?? item.name}</b>
+        <b>Subagent · {info?.subagent_type ?? item.subagentType ?? item.name}</b>
         <span className="muted">“{label}”</span>
         <span className="flex1" />
         {st ? <span title={st.why}><StatusPill status={st.status} label={st.word} /></span> : null}

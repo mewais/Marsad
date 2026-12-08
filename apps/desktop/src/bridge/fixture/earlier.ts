@@ -1,6 +1,7 @@
 import type { AgentEvent, EarlierGaps, EarlierHistory, EarlierSource, EarlierUnavailable, JsonValue, SessionEvent } from "../wire";
 import type { Entry, SessionSim } from "./runtime";
 import { SPECS, type Spec } from "./sessions";
+import { withToolFields } from "./toolFields";
 
 /**
  * Fixture-only: a resumed conversation's earlier history, as the engine delivers it (`wasit-runtime` `wire.rs` `EarlierHistory`,
@@ -35,7 +36,7 @@ export function historyRounds(rounds: number, end: number, first = 0): HistoryIt
   let at = end - rounds * 1.5 * MIN;
   const item = (event: AgentEvent, dt = 12_000): void => {
     at += dt;
-    out.push({ at, event });
+    out.push({ at, event: withToolFields(event) });
   };
   for (let i = first; i < first + rounds; i++) {
     item({ type: "user_message", text: i % 4 === 0 ? `Round ${i + 1}: please look at module ${i} and tidy the **imports**.` : `Round ${i + 1}: now check the tests for module ${i}.` });
@@ -53,7 +54,7 @@ export function historyTail(end: number): HistoryItem[] {
   let at = end - 12 * MIN;
   const item = (event: AgentEvent, dt = 9_000): void => {
     at += dt;
-    out.push({ at, event });
+    out.push({ at, event: withToolFields(event) });
   };
   const sub = { call_id: "h-sub", agent_id: "agent-history-1" };
   item({ type: "user_message", text: "The invoice totals are off by a cent on multi-currency invoices. Find where we round and fix it." });

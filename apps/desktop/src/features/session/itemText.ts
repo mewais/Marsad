@@ -1,7 +1,7 @@
 import type { ContentPart, Usage } from "../../bridge/wire";
 import { elapsed, money } from "../../lib/format";
 import type { RowItem } from "./toolRuns";
-import { resultText, toolArg, type ShellItem, type ToolItem, type TurnItem } from "./transcript";
+import { resultText, toolSummary, type ShellItem, type ToolItem, type TurnItem } from "./transcript";
 
 export type DiffPart = Extract<ContentPart, { type: "diff" }>;
 
@@ -53,7 +53,7 @@ function fenceFor(text: string): string {
 }
 
 function toolMarkdown(item: ToolItem): string {
-  const arg = toolArg(item.input);
+  const arg = toolSummary(item);
   const head = `**${item.name}**${arg ? ` ${arg}` : ""}`;
   const out = toolOutputText(item);
   if (!out) return head;

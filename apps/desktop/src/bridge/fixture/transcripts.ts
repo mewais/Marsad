@@ -1,6 +1,7 @@
 import type { AgentEvent, Attachment, Scope, Command, ContentPart, JsonValue, ModelUsage, PendingGate, PlanEntry, SessionEvent, Usage } from "../wire";
 import { BACKGROUND_SPEC } from "./background";
 import { BLOB_CHART, chartPng, MEDIA_SPEC, SKETCH_ATTACHMENT } from "./media";
+import { withToolFields } from "./toolFields";
 
 /** A session event without its cursor and time (distributes over the kinds). */
 export type SessionEventKind = SessionEvent extends infer E ? (E extends unknown ? Omit<E, "cursor" | "t"> : never) : never;
@@ -22,7 +23,7 @@ class Builder {
     return e;
   }
   agent(event: AgentEvent, dt?: number) {
-    return this.push({ kind: "agent", event }, dt);
+    return this.push({ kind: "agent", event: withToolFields(event) }, dt);
   }
   /** A line of a subagent's own conversation. */
   scoped(scope: Scope, event: AgentEvent, dt?: number) {

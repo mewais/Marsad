@@ -25,7 +25,7 @@ const prompt = (text: string, input = 1) => ev({ kind: "input", input, command: 
 const rowsOf = (events: SessionEvent[]): RowItem[] => groupToolRuns(createTranscriptFold(MAIN).update(events));
 
 const bash = (id: string, command: string, result: string) => [
-  agent({ type: "tool_call_started", name: "Bash", call_id: id, input: { command }, is_subagent: false }),
+  agent({ type: "tool_call_started", name: "Bash", call_id: id, input: { command }, is_subagent: false, summary: command, kind: "execute" }),
   agent({ type: "tool_call_finished", name: "Bash", call_id: id, ok: true, result }),
 ];
 

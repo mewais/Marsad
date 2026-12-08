@@ -31,10 +31,13 @@ const SHELL_NO_FILES = "Shell commands can't take attachments.";
 /** The command in a `!` line: what follows the leading "!", trimmed. */
 const shellLineOf = (text: string) => text.slice(1).trim();
 
-/** Whether `text` starts with a slash command the agent reported. An unreported `/foo` is ordinary prompt text, sent as it is. */
-function isReportedCommand(text: string, commands: readonly { name: string }[]): boolean {
-  const m = /^\/(\S+)/.exec(text);
-  return !!m && commands.some((c) => c.name === m[1]);
+/**
+ * The slash command a line runs: `/name args`, only when `name` is among the commands the agent reported. Anything else,
+ * an unreported `/foo` included, is ordinary prompt text and is sent as it is.
+ */
+function reportedCommandOf(text: string, commands: readonly { name: string }[]): { name: string; args: string } | null {
+  const m = /^\/(\S+)\s*(.*)$/s.exec(text);
+  return m && commands.some((c) => c.name === m[1]) ? { name: m[1], args: m[2] } : null;
 }
 
 /** Pending attachments: thumbnails or chips, each with its tooltip and a remove button. */
@@ -63,9 +66,8 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   const api = useApi();
   const view = useSessionView(sessionKey);
   const blocked = useSessionReach(view);
-  const stale = !!view?.stale;
-  const modesState = sessionModesState(snap, stale);
-  const modelsState = sessionModelsState(snap, stale);
+  const modesState = sessionModesState(snap);
+  const modelsState = sessionModelsState(snap);
   // A launch that created this session but could not send the first message leaves it as a draft.
   const draft = useRef(peekDraft(sessionKey));
   useEffect(() => clearDraft(sessionKey), [sessionKey]);
@@ -83,7 +85,7 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   const problem = useMemo(() => {
     if (!files.length) return null;
     if (shell) return SHELL_WITH_FILES;
-    return batchProblem(files, input) ?? (isReportedCommand(text.trim(), snap.slash_commands) ? COMMAND_WITH_FILES : null);
+    return batchProblem(files, input) ?? (reportedCommandOf(text.trim(), snap.slash_commands) ? COMMAND_WITH_FILES : null);
   }, [files, input, text, snap.slash_commands, shell]);
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -163,9 +165,8 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
       ok = await actions.sendPrompt(sessionKey, t, promptFiles(api, host, id, sent), { onError });
       if (ok) sent.forEach((f) => f.thumb && URL.revokeObjectURL(f.thumb));
     } else {
-      const m = /^\/(\S+)\s*(.*)$/s.exec(t);
-      const cmd = m && snap.slash_commands.some((c) => c.name === m[1]) ? m : null;
-      ok = cmd ? await actions.command(sessionKey, { command: "run_slash", name: cmd[1], args: cmd[2] }, { failTitle: "Could not run the command", onError }) : await actions.sendPrompt(sessionKey, t, undefined, { onError });
+      const cmd = reportedCommandOf(t, snap.slash_commands);
+      ok = cmd ? await actions.command(sessionKey, { command: "run_slash", name: cmd.name, args: cmd.args }, { failTitle: "Could not run the command", onError }) : await actions.sendPrompt(sessionKey, t, undefined, { onError });
     }
     if (!ok) return;
     if (files.length) setFiles([]);
@@ -249,14 +250,10 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
             {modesState === "ready" ? (
               <Select compact up label="Mode" blocked={blocked ?? setupBlock} leading={<Icon name="shield" size="xs" />} value={snap.mode ?? undefined} options={snap.available_modes.map((m) => ({ value: m.id, label: m.label, description: m.description }))}
                 onChange={(v) => void actions.command(sessionKey, { command: "set_mode", mode: v }, { failTitle: "Could not change the mode" })} />
-            ) : modesState === "loading" ? (
-              <span className="comp-loading" role="status" data-testid="composer-modes-loading"><Icon name="working" size="xs" spin />Mode: loading…</span>
             ) : null}
             {modelsState === "ready" ? (
               <Select compact up label="Model" blocked={blocked ?? setupBlock} leading={<Icon name="sparkle" size="xs" />} value={modelChoice(snap).value} options={modelChoice(snap).options}
                 onChange={(v) => void actions.command(sessionKey, { command: "set_model", model: v }, { failTitle: "Could not change the model" })} />
-            ) : modelsState === "loading" ? (
-              <span className="comp-loading" role="status" data-testid="composer-models-loading"><Icon name="working" size="xs" spin />Model: loading…</span>
             ) : null}
           </div>
           <div className="comp-tail">

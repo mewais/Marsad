@@ -1,8 +1,9 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { DriverInventory, SessionSnapshot } from "../../src/bridge/wire";
 import { driverVersionState, sessionModesState, sessionModelsState, sessionVersionState } from "../../src/state";
+import { modelChoice } from "../../src/state/domain";
 import { hold, renderApp, sessionByName, quietBackend } from "../helpers";
 
 async function open(name: string, backend = quietBackend()) {
@@ -69,7 +70,7 @@ describe("Session view", () => {
     void s;
   });
 
-  it("shows loading… while live session models, modes, and version arrive asynchronously, and Not reported when unsupported or ended", async () => {
+  it("reports only what the snapshot carries: an absent model list, mode or version is Not reported, never loading", async () => {
     const snap = (over: Partial<SessionSnapshot> = {}): SessionSnapshot =>
       ({
         phase: { state: "starting" },
@@ -84,24 +85,12 @@ describe("Session view", () => {
         ...over,
       }) as SessionSnapshot;
 
-    // Live + capable + empty -> loading
-    expect(sessionModelsState(snap())).toBe("loading");
-    expect(sessionModesState(snap())).toBe("loading");
-    expect(sessionVersionState(snap())).toBe("loading");
-
-    // Stale (disconnected host) -> not_reported (nothing arriving over SSH right now)
-    expect(sessionModelsState(snap(), true)).toBe("not_reported");
-    expect(sessionModesState(snap(), true)).toBe("not_reported");
-    expect(sessionVersionState(snap(), true)).toBe("not_reported");
-
-    // Capability false -> not_reported even while live
-    expect(sessionModelsState(snap({ capabilities: { set_model: false, set_mode: false } as SessionSnapshot["capabilities"] }))).toBe("not_reported");
-    expect(sessionModesState(snap({ capabilities: { set_model: false, set_mode: false } as SessionSnapshot["capabilities"] }))).toBe("not_reported");
-
-    // Version after init arrived (idle + model/native_session_id reported without cli_version) -> not_reported
-    expect(sessionVersionState(snap({ phase: { state: "idle" }, model: "m1" }))).toBe("not_reported");
-    // Session ended -> not_reported
-    expect(sessionModelsState(snap({ phase: { state: "exited", code: 0 } }))).toBe("not_reported");
+    // The snapshot has no "still arriving" signal: a live, capable session with nothing yet is not_reported, not loading.
+    expect(sessionModelsState(snap())).toBe("not_reported");
+    expect(sessionModesState(snap())).toBe("not_reported");
+    expect(sessionVersionState(snap())).toBe("not_reported");
+    expect(sessionModelsState(snap({ available_models: [{ id: "m1", display_name: "m1", description: "", is_default: true }] }))).toBe("ready");
+    expect(sessionVersionState(snap({ cli_version: "2.1.4" }))).toBe("ready");
 
     // Driver inventory version state
     const drv = (over: Partial<DriverInventory> = {}): DriverInventory =>
@@ -112,28 +101,34 @@ describe("Session view", () => {
     expect(driverVersionState(drv({ installed: true, version: "2.1.4" }), true)).toEqual({ kind: "ready", version: "2.1.4" });
     expect(driverVersionState(drv({ refreshing: false, refreshed_at_ms: 100 }), true)).toEqual({ kind: "not_installed" });
 
-    // Rendered UI: live session with empty lists + capable -> Composer and ConfigTab show loading… instead of hiding/Not reported
+    // Rendered UI: no loading chips in the composer, and Config says Not reported for what the snapshot lacks.
     const backend = quietBackend();
     const s = sessionByName(backend, "docs-search-index");
     backend.patchSession(s.host, s.id, { phase: { state: "starting" }, available_models: [], available_modes: [], cli_version: null, model: null, mode: null, native_session_id: null, turns_completed: 0 });
     const user = userEvent.setup();
     await open("docs-search-index", backend);
-    expect(screen.getByTestId("composer-modes-loading")).toHaveTextContent("loading…");
-    expect(screen.getByTestId("composer-models-loading")).toHaveTextContent("loading…");
-    expect(screen.getByTestId("session-version-loading")).toHaveTextContent("loading…");
-
-    await user.click(screen.getByRole("tab", { name: "Config" }));
-    expect(screen.getByRole("button", { name: "Model: Loading…" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mode: Loading…" })).toBeInTheDocument();
-
-    // Once capabilities say not supported, ConfigTab falls back to Not reported and Composer hides them
-    act(() => {
-      backend.patchSession(s.host, s.id, { capabilities: { ...s.snap.capabilities, set_model: false, set_mode: false } });
-    });
-    expect(await screen.findByRole("button", { name: "Model: Not reported" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mode: Not reported" })).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Activity" }));
+    expect(screen.queryByText(/loading…/)).toBeNull();
     expect(screen.queryByTestId("composer-modes-loading")).toBeNull();
     expect(screen.queryByTestId("composer-models-loading")).toBeNull();
+    expect(screen.queryByTestId("session-version-loading")).toBeNull();
+
+    await user.click(screen.getByRole("tab", { name: "Config" }));
+    expect(screen.getByRole("button", { name: "Model: Not reported" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mode: Not reported" })).toBeInTheDocument();
+  });
+
+  it("model_shown_as_reported_no_alias: the current model is shown as the CLI reports it, never matched to a listed alias", () => {
+    const model = (id: string) => ({ id, display_name: id, description: "", is_default: false });
+    const snap = (over: Partial<SessionSnapshot>) => ({ available_models: [model("haiku"), model("default")], model: null, ...over }) as SessionSnapshot;
+    // A reported id that the list does not name is selected as reported and offered on its own; no alias is picked for it.
+    const resolved = modelChoice(snap({ model: "claude-haiku-5-5" }));
+    expect(resolved.value).toBe("claude-haiku-5-5");
+    expect(resolved.options[0]).toMatchObject({ value: "claude-haiku-5-5", label: "claude-haiku-5-5" });
+    expect(resolved.options.map((o) => o.value)).toEqual(["claude-haiku-5-5", "haiku", "default"]);
+    // A reported id that the list names is selected as it is.
+    expect(modelChoice(snap({ model: "haiku" })).value).toBe("haiku");
+    // Nothing reported: nothing selected, the list as the CLI gave it.
+    expect(modelChoice(snap({ model: null })).value).toBeUndefined();
+    expect(modelChoice(snap({ model: null })).options.map((o) => o.value)).toEqual(["haiku", "default"]);
   });
 });

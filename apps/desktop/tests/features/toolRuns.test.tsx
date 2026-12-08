@@ -9,7 +9,8 @@ import { createTranscriptFold } from "../../src/features/session/transcript";
 let n = 0;
 const ev = (e: Record<string, unknown>) => ({ cursor: ++n * 65536, t: n, ...e }) as unknown as SessionEvent;
 const agent = (event: unknown) => ev({ kind: "agent", event });
-const call = (id: string, name = "Read", extra: Record<string, unknown> = {}) => agent({ type: "tool_call_started", name, call_id: id, input: { file_path: `${id}.ts` }, is_subagent: false, ...extra });
+const call = (id: string, name = "Read", extra: Record<string, unknown> = {}) =>
+  agent({ type: "tool_call_started", name, call_id: id, input: { file_path: `${id}.ts` }, is_subagent: false, summary: `${id}.ts`, kind: "read", locations: [`${id}.ts`], ...extra });
 const done = (id: string, ok = true) => agent({ type: "tool_call_finished", name: "Read", call_id: id, ok, result: "r" });
 const text = (t: string, id = "m") => agent({ type: "assistant_delta", text: t, message_id: id });
 const think = () => agent({ type: "thinking_delta", text: "hmm", message_id: "th" });

@@ -292,6 +292,7 @@ export type * from "./TaskUsage";
 export type * from "./TaskView";
 export type * from "./TemplateList";
 export type * from "./TemplateRef";
+export type * from "./ToolKind";
 export type * from "./ToolPolicy";
 export type * from "./Topology";
 export type * from "./TopologyApplied";

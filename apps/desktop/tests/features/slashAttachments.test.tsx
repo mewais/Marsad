@@ -89,3 +89,16 @@ describe("composer: an unknown /foo is an ordinary prompt", () => {
     await waitFor(() => expect(sent(backend)).toEqual([expect.objectContaining({ command: "prompt", text: "/foo" })]));
   });
 });
+
+describe("composer: a leading /name is a command only when the agent reported it", () => {
+  it("slash_only_for_reported_commands: a reported name runs as run_slash with its arguments; an unreported one is an ordinary prompt", async () => {
+    const user = userEvent.setup();
+    const { backend, box } = await openComposer();
+    await user.type(box, "/init now{Enter}");
+    await waitFor(() => expect(sent(backend)).toEqual([expect.objectContaining({ command: "run_slash", name: "init", args: "now" })]));
+    await user.type(box, "/nope fix the build{Enter}");
+    await waitFor(() => expect(sent(backend)).toHaveLength(2));
+    expect(sent(backend)[1]).toEqual(expect.objectContaining({ command: "prompt", text: "/nope fix the build" }));
+    expect(sent(backend).some((c) => c.command === "run_slash" && c.name === "nope")).toBe(false);
+  });
+});

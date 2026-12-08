@@ -97,9 +97,11 @@ describe("transcript model", () => {
   });
 
   it("finds written files and plain paths in prose", () => {
-    expect(toolFileRefs("Write", { file_path: "out/a.svg" })).toEqual(["out/a.svg"]);
-    expect(toolFileRefs("Read", { file_path: "out/a.svg" })).toEqual([]);
-    expect(toolFileRefs("edit", { filePath: "/w/x.ts" })).toEqual(["/w/x.ts"]);
+    expect(toolFileRefs({ toolKind: "write", locations: ["out/a.svg"], parts: [] })).toEqual(["out/a.svg"]);
+    expect(toolFileRefs({ toolKind: "read", locations: ["out/a.svg"], parts: [] })).toEqual([]);
+    expect(toolFileRefs({ toolKind: "edit", locations: ["/w/x.ts"], parts: [] })).toEqual(["/w/x.ts"]);
+    // The tool's name does not decide it: a call the driver did not classify as a write names no file.
+    expect(toolFileRefs({ locations: ["out/a.svg"], parts: [] })).toEqual([]);
     expect(textPathCandidates("See `out/chart.svg` and report.pdf, not v1.2.3 or https://x.io/a.png.")).toEqual(["out/chart.svg", "report.pdf"]);
   });
 
