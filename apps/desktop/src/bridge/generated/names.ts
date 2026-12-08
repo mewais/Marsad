@@ -25,7 +25,6 @@ export const methods = {
   SESSION_ATTACHMENT_PUT: "session.attachment.put",
   SESSION_FILE_READ: "session.file.read",
   SESSION_FILES_STAT: "session.files.stat",
-  SESSION_LOCAL_SHELL: "session.local_shell",
   GIT_STATUS: "git.status",
   GIT_DIFF: "git.diff",
   GIT_COMMIT: "git.commit",

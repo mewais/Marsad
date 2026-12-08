@@ -178,7 +178,6 @@ export type * from "./LinkState";
 export type * from "./LinkStates";
 export type * from "./LocalShellOrigin";
 export type * from "./LocalShellRecord";
-export type * from "./LocalShellRequest";
 export type * from "./MarsadError";
 export type * from "./McpServerConfig";
 export type * from "./McpServerInfo";
