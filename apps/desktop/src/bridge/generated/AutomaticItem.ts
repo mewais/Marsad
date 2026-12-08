@@ -2,8 +2,8 @@
 import type { ItemValue } from "./ItemValue";
 
 /**
- * An item Marsad itself injects into every launch (e.g. the orchestration MCP server). It is
- * applied after all layers and cannot be overridden.
+ * An item the product itself injects into every launch (e.g. the orchestration MCP server).
+ * It is applied after all layers and cannot be overridden.
  */
 export type AutomaticItem = { 
 /**

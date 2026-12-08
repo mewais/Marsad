@@ -26,7 +26,7 @@ changed_by?: Provenance | null,
  */
 base?: ConfigItem | null, 
 /**
- * The definition Marsad renders (changed / added / automatic items).
+ * The definition rendered at launch (changed / added / automatic items).
  */
 value?: ItemValue | null, 
 /**

@@ -24,8 +24,8 @@ use std::time::Instant;
 use async_trait::async_trait;
 use futures::stream::StreamExt;
 use marsad_proto::agentconfig::{
-    effective_config, AutomaticItem, BaseConfig, BaseRequest, EffectiveConfig, EffectiveRequest,
-    LaunchReply, LaunchRequest, LayerScope, OverrideLayer, WorkstreamNodeRef,
+    AutomaticItem, BaseConfig, BaseRequest, EffectiveConfig, EffectiveRequest, LaunchReply,
+    LaunchRequest, LayerScope, OverrideLayer, WorkstreamNodeRef,
 };
 use marsad_proto::daemon::DaemonInfo;
 use marsad_proto::diag::MarsadEvent;
@@ -326,7 +326,7 @@ impl HubServices {
         };
         let automatic: Vec<AutomaticItem> =
             self.automatic.iter().flat_map(|p| p.items(&lctx)).collect();
-        Ok(effective_config(
+        Ok(wasit_core::settings::merge(
             driver,
             &base.items,
             &layers,
