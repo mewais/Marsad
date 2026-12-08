@@ -125,7 +125,7 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   // Read when a run ends, which can be after this render: the latest value is kept here.
   const runningRef = useRef(runningNow);
   runningRef.current = runningNow;
-  const agentShell = snap.capabilities.run_shell;
+  const agentShell = snap.capabilities.run_shell_mode === "native";
   const runs = shellRunsFor(api);
   const shellRun = useShellRun(runs, sessionKey);
   const hostName = useHost(splitKey(sessionKey).host)?.name ?? splitKey(sessionKey).host;

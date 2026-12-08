@@ -128,7 +128,7 @@ reply?: string | null,
  * Why the agent ran this turn when it started it by itself and says why (claude
  * `result.origin`); `None` for a turn of ours and for agents that do not say.
  */
-origin?: TurnOrigin | null, } | { "type": "assistant_delta", text: string, message_id?: string | null, } | { "type": "assistant_content", parts: Array<ContentPart>, message_id?: string | null, } | { "type": "user_content", parts: Array<ContentPart>, } | { "type": "user_message", text: string, } | { "type": "history", 
+origin?: TurnOrigin | null, } | { "type": "assistant_delta", text: string, message_id?: string | null, } | { "type": "assistant_content", parts: Array<ContentPart>, message_id?: string | null, } | { "type": "user_content", parts: Array<ContentPart>, native_id?: string | null, } | { "type": "user_message", text: string, native_id?: string | null, } | { "type": "history", 
 /**
  * Milliseconds since the Unix epoch, when the agent's storage records when it happened.
  */

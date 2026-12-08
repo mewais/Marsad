@@ -201,6 +201,7 @@ export function buildSession(spec: Spec, now: number): Built {
       : finishedAt
       ? { ended_at_ms: finishedAt, was_interrupted: false, num_turns: 3, reply: spec.line }
       : spec.kind === "failed" ? { ended_at_ms: last, was_interrupted: false, num_turns: 2, end_reason: "execution_error", reply: spec.line } : undefined,
+    can_interrupt: spec.kind === "working" && !spec.backgroundOnly,
     turns_completed: spec.kind === "working" ? 1 : 3,
     usage: usage(spec.cost),
     usage_by_model: modelSplit(spec.driver, usage(spec.cost), spec.cost),
@@ -208,6 +209,7 @@ export function buildSession(spec: Spec, now: number): Built {
     ...work,
     plan: spec.kind === "working" && !spec.backgroundOnly ? [...planEntries.slice(0, 1), { content: spec.line, priority: "medium", status: "in_progress" }] : planEntries,
     last_activity_ms: last,
+    external_activity_at: null,
     exit: undefined,
     stderr_tail: spec.kind === "failed" ? [spec.line] : [],
     cursor: events[events.length - 1]?.cursor ?? 0,

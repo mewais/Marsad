@@ -181,12 +181,14 @@ export class SessionSim {
         return { outcome: "sent" };
       }
       case "run_shell": {
-        // Only an agent whose driver can run a command in its own shell takes one. Its output reaches the transcript as the
+        // Only an agent whose driver runs shell commands itself takes one. Its output reaches the transcript as the
         // agent's own tool row (`local_shell`, origin driver), as it does in the daemon.
-        if (!e.snap.capabilities.run_shell) throw err("unsupported", "this agent cannot run a shell command in its own shell", { error: "unsupported" });
-        this.emit(e, { kind: "agent", event: { type: "local_shell", command: c.line, cwd: e.snap.cwd ?? null, exit_code: 0, output: `fixture: ran ${c.line}\n`, output_truncated: false, origin: "driver" } });
-        this.h.publish(e);
-        return { outcome: "sent" };
+        if (e.snap.capabilities.run_shell_mode === "native") {
+          this.emit(e, { kind: "agent", event: { type: "local_shell", command: c.line, cwd: e.snap.cwd ?? null, exit_code: 0, output: `fixture: ran ${c.line}\n`, output_truncated: false, origin: "driver" } });
+          this.h.publish(e);
+          return { outcome: "sent" };
+        }
+        throw err("unsupported", "this agent cannot run a shell command in its own shell", { error: "unsupported" });
       }
       case "compact":
         // The CLI compacts its own context and reports what it dropped; the transcript says so (`compaction`), with the figures it knows.

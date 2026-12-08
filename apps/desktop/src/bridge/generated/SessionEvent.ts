@@ -21,7 +21,13 @@ export type SessionEvent = { cursor: number,
 /**
  * Journal time of the record (ms since the Unix epoch).
  */
-t: number, } & ({ "kind": "spawned", generation: number, pid?: number | null, argv: Array<string>, } | { "kind": "started", generation: number, resume: StartResume, 
+t: number, 
+/**
+ * `true` when this event was reconstructed from the harness's stored conversation rather
+ * than observed live (history replay, external rebuild). History gates marked this way are
+ * inert.
+ */
+replayed?: boolean, } & ({ "kind": "spawned", generation: number, pid?: number | null, argv: Array<string>, } | { "kind": "started", generation: number, resume: StartResume, 
 /**
  * The native id resumed ([`StartResume::Resume`]).
  */

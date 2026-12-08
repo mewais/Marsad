@@ -11,7 +11,7 @@ const SUBAGENTS_ALL: SubagentSupport = { transcript: true, live_state: true, usa
 
 const caps = (over: Partial<DriverCapabilities> = {}): DriverCapabilities => ({
   interrupt: true, set_model: true, set_mode: true, slash_commands: true, permission_gates: true, questions: true, plan_gate: true,
-  usage: true, cost: true, resume: true, continue_latest: true, streaming_output: false, prompt_while_busy: "queued_by_cli", stop_task: false, earlier_history: "wire", fork: false, compact: false, run_shell: false, subagents: NO_SUBAGENTS, ...over,
+  usage: true, cost: true, resume: true, continue_latest: true, streaming_output: false, prompt_while_busy: "queued_by_cli", stop_task: false, earlier_history: "wire", fork: false, compact: false, run_shell_mode: "runtime", subagents: NO_SUBAGENTS, ...over,
 });
 
 /** What each real driver reports (Wasit descriptors). */
@@ -72,7 +72,7 @@ export const DRIVERS: DriverDef[] = [
     resumeArgv: (id) => ["claude", "--resume", id],
   },
   {
-    id: "codex", display_name: "Codex", binary: "codex", capabilities: caps({ prompt_while_busy: "steered", streaming_output: true, run_shell: true, fork: true, compact: true }), prompt_input: promptInput("path_reference", false, 20 * 1024 * 1024), version: "0.58.0",
+    id: "codex", display_name: "Codex", binary: "codex", capabilities: caps({ prompt_while_busy: "steered", streaming_output: true, run_shell_mode: "native", fork: true, compact: true }), prompt_input: promptInput("path_reference", false, 20 * 1024 * 1024), version: "0.58.0",
     models: [m("gpt-5-codex", true), m("gpt-5-codex-mini"), m("gpt-5"), m("o4-mini")],
     modes: [
       { id: "read-only", label: "Read only", description: "" },

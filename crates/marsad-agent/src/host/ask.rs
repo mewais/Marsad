@@ -30,7 +30,7 @@ use marsad_proto::runtime::SessionEventKind;
 use marsad_proto::{AgentEvent, Command, MarsadError, SessionId};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
-use wasit_core::{GateReason, GateRequest, QuestionPrompt, TurnBinding};
+use wasit_core::{GateOwner, GateReason, GateRequest, QuestionPrompt, TurnBinding};
 use wasit_runtime::{SessionManager, StreamEnd};
 use wasl_proto::{End, EndCode};
 
@@ -151,6 +151,7 @@ impl Gateway for SessionManager {
             let gate = GateRequest::Question {
                 request_id: request_id.to_string(),
                 questions: vec![question],
+                owner: GateOwner::default(),
             };
             self.raise_gate_for_turn(session, gate, turn_binding())
                 .await

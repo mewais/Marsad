@@ -67,7 +67,11 @@ title?: string | null,
 /**
  * The name the user gave the session (`sessions.rename`), stored with it.
  */
-display_name?: string | null, cli_version?: string | null, model?: string | null, mode?: string | null, available_models: Array<ModelInfo>, available_modes: Array<SessionMode>, slash_commands: Array<SlashCommandInfo>, pending_gates: Array<PendingGate>, turn?: TurnInfo | null, last_turn?: TurnOutcome | null, turns_completed: number, 
+display_name?: string | null, cli_version?: string | null, model?: string | null, mode?: string | null, available_models: Array<ModelInfo>, available_modes: Array<SessionMode>, slash_commands: Array<SlashCommandInfo>, pending_gates: Array<PendingGate>, turn?: TurnInfo | null, last_turn?: TurnOutcome | null, 
+/**
+ * Whether the driver can do anything with an interrupt right now.
+ */
+can_interrupt: boolean, turns_completed: number, 
 /**
  * Cumulative usage as of the last completed turn.
  */
@@ -85,14 +89,18 @@ live_usage?: Usage | null, context_pct?: number | null, subagents: Array<Subagen
  */
 tasks: Array<TaskInfo>, 
 /**
- * How many tasks run in the background right now. While it is above zero the phase is
- * `working`, with or without a `turn`.
+ * How many tasks run in the background right now, sub-agents that outlived an interrupted
+ * turn included. While it is above zero the phase is `working`, with or without a `turn`.
  */
 background_running: number, plan: Array<PlanEntry>, 
 /**
  * Journal time of the last CLI output or user input (ms since the Unix epoch).
  */
-last_activity_ms: number, exit?: ExitSummary | null, 
+last_activity_ms: number, 
+/**
+ * Journal time of the last external change to the conversation (ms since the Unix epoch).
+ */
+external_activity_at?: number | null, exit?: ExitSummary | null, 
 /**
  * The last stderr lines (bounded), for diagnostics.
  */

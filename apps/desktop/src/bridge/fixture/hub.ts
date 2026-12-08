@@ -214,8 +214,8 @@ export class FixtureHub {
       id, driver: parent.driver, cwd: parent.cwd, labels: parent.labels, created_at_ms: now, command: parent.command, capabilities: parent.capabilities, prompt_input: parent.prompt_input,
       phase: { state: "starting" }, generation: 1, pid: 5000 + this.n, native_session_id: null, title: parent.title, display_name: r.name?.trim() || null, cli_version: parent.cli_version,
       model: parent.model, mode: parent.mode, available_models: parent.available_models, available_modes: parent.available_modes, slash_commands: parent.slash_commands,
-      pending_gates: [], turn: null, last_turn: null, turns_completed: 0, usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 },
-      live_usage: null, context_pct: null, subagents: [], tasks: [], background_running: 0, plan: [], last_activity_ms: now, exit: null, stderr_tail: [], cursor: 0, loaded: true,
+      pending_gates: [], turn: null, last_turn: null, can_interrupt: false, turns_completed: 0, usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 },
+      live_usage: null, context_pct: null, subagents: [], tasks: [], background_running: 0, plan: [], last_activity_ms: now, external_activity_at: null, exit: null, stderr_tail: [], cursor: 0, loaded: true,
       earlier: NO_EARLIER, forked_from: { session: parent.id, native_session_id: parent.native_session_id ?? "" },
     };
     const snap: SessionSnapshot = { ...fresh, ...conversationFacts(fresh) };
@@ -235,8 +235,8 @@ export class FixtureHub {
       id, driver: r.driver, cwd: r.cwd, labels: r.labels, created_at_ms: now, command: this.core.agentCommand(host, r.driver), capabilities: d.capabilities, prompt_input: d.prompt_input, phase: { state: "starting" }, generation: 1, pid: 5000 + this.n,
       native_session_id: native, title: (r.first_prompt ?? "").slice(0, 80) || null, cli_version: d.version,
       display_name: r.name?.trim() || null, model: r.model ?? d.models.find((m) => m.is_default)?.id ?? null, mode: r.mode ?? d.modes[0]?.id ?? null, available_models: d.models, available_modes: d.modes,
-      slash_commands: d.slash, pending_gates: [], turn: null, last_turn: null, turns_completed: 0, usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 },
-      live_usage: null, context_pct: 4, subagents: [], tasks: [], background_running: 0, plan: [], last_activity_ms: now, exit: null, stderr_tail: [], cursor: 0, loaded: true,
+      slash_commands: d.slash, pending_gates: [], turn: null, last_turn: null, can_interrupt: false, turns_completed: 0, usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0 },
+      live_usage: null, context_pct: 4, subagents: [], tasks: [], background_running: 0, plan: [], last_activity_ms: now, external_activity_at: null, exit: null, stderr_tail: [], cursor: 0, loaded: true,
       // A resumed conversation's earlier messages come with it, as the agent delivers them.
       earlier: native && d.capabilities.earlier_history !== "none" ? { ...NO_EARLIER, state: { kind: "loading" }, source: sourceOf(d.capabilities.earlier_history), gaps: emptyGaps() } : NO_EARLIER,
     };

@@ -18,13 +18,13 @@ license = "Apache-2.0"
 [workspace.dependencies]
 # Wasit (driver + session-runtime library), pinned by branch. Local development overrides
 # these with the sibling checkout through an untracked `.cargo/config.toml` (see README).
-wasit-core = { git = "https://github.com/mewais/Wasit", branch = "main" }
-wasit-control = { git = "https://github.com/mewais/Wasit", branch = "main" }
-wasit-runtime = { git = "https://github.com/mewais/Wasit", branch = "main" }
-wasit-shim = { git = "https://github.com/mewais/Wasit", branch = "main" }
-wasit-fake-cli = { git = "https://github.com/mewais/Wasit", branch = "main" }
-wasit-process = { git = "https://github.com/mewais/Wasit", branch = "main" }
-wasit-diag = { git = "https://github.com/mewais/Wasit", branch = "main" }
+wasit-core = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
+wasit-control = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
+wasit-runtime = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
+wasit-shim = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
+wasit-fake-cli = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
+wasit-process = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
+wasit-diag = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
 # Wasl (agent-to-agent layer), pinned by branch; it depends on the same Wasit git source, so one
 # copy of Wasit is resolved. Local development patches it to `../Wasl` the same way.
 wasl-proto = { git = "https://github.com/mewais/Wasl", branch = "main" }
