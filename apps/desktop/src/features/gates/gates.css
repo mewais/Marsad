@@ -72,3 +72,8 @@
 .spawnfacts dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .spawnnote{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-2);margin:4px 0 8px}
 .spawnnote.new{color:var(--needs)}
+
+/* Gate raised by a subagent: a badge above the gate card (main-session gates have neither). */
+.gate-owned{display:flex;flex-direction:column;gap:4px}
+.gate-owner{display:inline-flex;align-items:center;gap:5px;align-self:flex-start;margin:0 20px;font-size:11px;color:var(--fg-3);white-space:nowrap}
+.gate-owner b{font-weight:500;color:var(--fg-2)}

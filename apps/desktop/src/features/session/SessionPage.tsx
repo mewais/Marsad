@@ -12,6 +12,7 @@ import { Gate } from "../gates/Gate";
 import { Composer } from "./Composer";
 import { CompactButton, ForkButton } from "./SessionActions";
 import { ExportConversation } from "./ExportDialog";
+import { ExternalActivityBanner } from "./ExternalActivityBanner";
 import { ForkedBanner } from "./ForkedBanner";
 import { MediaCtx } from "../media/Parts";
 import { SessionFacts } from "./SessionFacts";
@@ -181,6 +182,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
       ) : (
         <div className="sd-body">
           <div className="tr-wrap">
+            {sub ? null : <ExternalActivityBanner sessionKey={key} snap={snap} />}
             <MediaCtx.Provider value={media}>
               {sub ? (
                 <SubagentView sessionKey={key} host={host} id={id} callId={sub} snap={snap} driver={drv} />
