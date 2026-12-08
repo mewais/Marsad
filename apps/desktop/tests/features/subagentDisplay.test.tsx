@@ -183,27 +183,27 @@ describe("steering a running subagent", () => {
   });
 });
 
-describe("the Interrupt tooltip says what it leaves running", () => {
-  it("with a turn open and running background subagents, Interrupt stops only the main agent", async () => {
+describe("the Interrupt tooltip is neutral (no driver wording)", () => {
+  it("with a turn open and running background subagents, the tooltip is plain Interrupt (the daemon decides what it stops)", async () => {
     const backend = quietBackend();
     const s = sessionByName(backend, "csv-schema-worker"); // working: a turn is open
     backend.patchSession(s.host, s.id, { capabilities: { ...s.snap.capabilities, subagents: { ...NONE, background: true } }, subagents: [sub("c-run", "Still going", { running: true })] });
     await open(backend, s, `/session/${s.host}/${s.id}`, "csv-schema-worker");
-    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "Stops the main agent; background sub-agents keep running");
+    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "Interrupt");
   });
 
-  it("with no running subagent the tooltip says what it did before", async () => {
+  it("with background tasks only (no turn open) the tooltip says it stops background work", async () => {
     const backend = backgroundBackend();
     const s = prepare(backend, [ended("c-x", "Done", "completed", { ok: true })], { background: true });
     await open(backend, s);
-    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "No turn is running. Stop the 2 background tasks; the agent stays open.");
+    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "Stop background work");
   });
 
-  it("an agent that does not keep its background subagents on interrupt keeps the tooltip it always had", async () => {
+  it("an agent that does not keep its background subagents on interrupt gets the same neutral tooltip", async () => {
     const backend = backgroundBackend();
     const s = prepare(backend, undefined, { background: false });
     await open(backend, s);
-    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "No turn is running. Stop the 2 background tasks; the agent stays open.");
+    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "Stop background work");
   });
 });
 

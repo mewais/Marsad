@@ -258,7 +258,7 @@ describe("stopping work", () => {
     const { s } = await open(backend);
     const button = screen.getByRole("button", { name: "Interrupt" });
     expect(button).toBeEnabled();
-    expect(button).toHaveAttribute("title", "No turn is running. Stop the 2 background tasks; the agent stays open.");
+    expect(button).toHaveAttribute("title", "Stop background work");
     await user.click(button);
     await waitFor(() => expect(snap(backend, s).phase.state).toBe("idle"));
     expect(commands(backend)).toEqual([{ command: "interrupt" }]);

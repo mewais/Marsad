@@ -78,8 +78,16 @@ function sizeOf(item: unknown): number {
  */
 export function snapshotOf(e: Entry): SessionSnapshot {
   const last = e.events[e.events.length - 1]?.cursor;
-  return last != null && last > e.snap.cursor ? { ...e.snap, cursor: last } : e.snap;
+  const cursor = last != null && last > e.snap.cursor ? last : e.snap.cursor;
+  const canInterrupt = interruptApplies(e.snap);
+  return cursor === e.snap.cursor && canInterrupt === e.snap.can_interrupt ? e.snap : { ...e.snap, cursor, can_interrupt: canInterrupt };
 }
+
+/** A turn is open for the interrupt to stop: a turn, a gate waiting, or the session starting or waiting for a decision. */
+const interruptTurnOpen = (s: SessionSnapshot) => !!s.turn || s.pending_gates.length > 0 || ["starting", "needs_you"].includes(s.phase.state);
+
+/** Whether Interrupt applies (the daemon's `can_interrupt`): there is an open turn, or background tasks to stop. */
+export const interruptApplies = (s: SessionSnapshot) => s.capabilities.interrupt && (interruptTurnOpen(s) || s.tasks.some((x) => x.running && x.background));
 
 export interface SimHooks {
   now(): number;
@@ -156,12 +164,13 @@ export class SessionSim {
         return { outcome: "sent" };
       }
       case "interrupt": {
+        // Like the daemon: an interrupt with nothing to stop is refused, not journaled and not reported sent.
+        if (!interruptApplies(e.snap)) throw err("not_running", "nothing to interrupt", { error: "not_running", reason: "nothing to interrupt" });
         this.journal(e, c, trace);
         this.dropQueued(e, "interrupted");
         this.declineGates(e, { code: "turn_interrupted" });
         // The daemon stops the running turn and leaves background work alone; with no turn open it stops the background tasks.
-        const turnOpen = !!e.snap.turn || e.snap.pending_gates.length > 0 || ["starting", "needs_you"].includes(e.snap.phase.state);
-        if (turnOpen) {
+        if (interruptTurnOpen(e.snap)) {
           e.turn = (e.turn ?? 0) + 1;
           e.snap = { ...e.snap, turn: null };
           this.settle(e, { kind: "turn_completed", interrupted: true }, true);

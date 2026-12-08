@@ -92,15 +92,15 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
     if (view?.status === "done" && !view.stale) actions.markSeen([key]);
   }, [key, v?.status, v?.stale, store, actions]);
   useEscape(renaming != null, () => setRenaming(null));
-  // Esc, innermost first: an open menu, dialog, preview or editor takes it (the escape stack, before these run). Then, with
-  // a turn running, it interrupts that turn and nothing else (never background work: see `escapeInterrupts`); when none
-  // is, it leaves the text field it is in, and once nothing has the focus it goes back (from a subagent's transcript to the
-  // session, else to the Inbox). One key press does one of these.
+  // Esc, innermost first: an open menu, dialog, preview or editor takes it (the escape stack, before these run). Then, when
+  // a turn is running and Esc may interrupt it (`escapeInterrupts`), it interrupts; when not, it leaves the text field it is
+  // in, and once nothing has the focus it goes back (from a subagent's transcript to the session, else to the Inbox). One
+  // key press does one of these.
   // In the Terminal tab Esc belongs to the shell (vim, readline): none of these see it there.
   const interruptPending = usePending(interruptPendingKey(key)) === "pending";
   const inTerminal = () => !!document.activeElement?.closest(".xterm-box");
-  useShortcut({ id: "session-interrupt", keys: ["escape"], title: "Interrupt the turn that is running", group: "Session", allowInInput: true, priority: 2,
-    when: () => !inTerminal() && !!snap && escapeInterrupts(snap), run: () => { if (!interruptPending) void actions.interrupt(key); } });
+  useShortcut({ id: "session-interrupt", keys: ["escape"], title: "Interrupt", group: "Session", allowInInput: true, priority: 2,
+    when: () => !inTerminal() && !!snap && escapeInterrupts(snap, !!sub), run: () => { if (!interruptPending) void actions.interrupt(key); } });
   useShortcut({ id: "session-blur", keys: ["escape"], title: "Leave the text field you are typing in", group: "Session", allowInInput: true, priority: 1,
     when: () => !inTerminal() && isTyping(document.activeElement), run: () => (document.activeElement as HTMLElement | null)?.blur() });
   useShortcut({ id: "session-back", keys: ["escape"], title: "Back to the Inbox, or from a subagent's transcript to the session (when no turn is running)", group: "Session", run: () => nav(sub && tab === "activity" ? sessionPath(host, id) : "/inbox") });

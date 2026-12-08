@@ -1061,7 +1061,7 @@ export class FixtureBackend implements Backend {
   }
 
   snapshot(hostId: HostId, id: string): SessionSnapshot {
-    return this.hosts.get(hostId)!.sessions.get(id)!.snap;
+    return snapshotOf(this.hosts.get(hostId)!.sessions.get(id)!);
   }
 
   hostIds(): HostId[] {

@@ -89,39 +89,30 @@ export const backgroundOnly = (s: Pick<SessionSnapshot, "phase" | "turn" | "back
 export const backgroundWords = (n: number): string => `Working in the background: ${n} task${n === 1 ? "" : "s"}`;
 
 /**
- * Whether Interrupt does anything. The daemon stops the running turn (a turn the agent started by itself too), declining
- * pending requests, or with no turn open the background tasks; so it applies while the session is starting, working
- * (a turn, or background work alone) or waiting for a decision. The one rule for the button.
+ * Whether Interrupt applies, as the daemon decides it (`can_interrupt`: something is there to stop). The button and Esc
+ * both follow this one flag; the client keeps no rule of its own for it, so it cannot disagree with the daemon.
  */
-export function canInterrupt(s: Pick<SessionSnapshot, "capabilities" | "phase">): boolean {
-  return s.capabilities.interrupt && (s.phase.state === "starting" || s.phase.state === "working" || s.phase.state === "needs_you");
+export const canInterrupt = (s: Pick<SessionSnapshot, "can_interrupt">): boolean => s.can_interrupt;
+
+/**
+ * Whether Esc interrupts: the daemon says Interrupt applies, a turn is running, the session is not waiting on the user, and
+ * the Esc is not pressed in a subagent's transcript (there Esc goes back first). The three guards are a UI choice, kept from
+ * the old rule: Esc never declines a pending request (needs_you), never ends background work with no turn open (the button
+ * does that), and never leaves a subagent view by interrupting. The button follows `canInterrupt` alone.
+ */
+export function escapeInterrupts(s: Pick<SessionSnapshot, "can_interrupt" | "phase" | "turn">, inSubagentView: boolean): boolean {
+  return canInterrupt(s) && s.phase.state === "working" && !!s.turn && !inSubagentView;
 }
 
 /** How many of the session's subagents are running now. */
 export const runningSubagents = (s: Pick<SessionSnapshot, "subagents">): number => s.subagents.filter((x) => x.running).length;
 
-/** What Interrupt will do, as the tooltip says it: what the daemon stops depends on whether a turn is open. */
-export function interruptWords(s: Pick<SessionSnapshot, "phase" | "turn" | "background_running" | "subagents" | "capabilities">): string {
-  // With a turn open, Interrupt stops only that turn and background subagents of an agent that can run them keep running.
-  // With no turn open the daemon's interrupt stops the background work (as Claude's does), so that case keeps the words below.
-  if (s.turn && s.capabilities.subagents.background && runningSubagents(s) > 0) return "Stops the main agent; background sub-agents keep running";
-  const n = s.background_running;
-  const tasks = `${n} background task${n === 1 ? "" : "s"}`;
-  const bg = backgroundOnly(s);
-  if (bg) return `No turn is running. Stop the ${tasks}; the agent stays open.`;
-  if (n > 0) return `Cancel the current turn; the agent stays open and the ${tasks} keep${n === 1 ? "s" : ""} running.`;
-  return "Cancel the current turn; the agent keeps running";
-}
-
 /**
- * Whether Esc interrupts: a turn is running and the session is not waiting on the user. Esc must never
- * deny a pending request by accident (interrupting a session that waits for a decision declines it), and it
- * must never end background work by accident either: with no turn open the daemon's interrupt stops the
- * background tasks, which is far from what a key pressed to stop talking would be expected to do, so then
- * only the button (whose tooltip says so) does.
+ * The Interrupt tooltip. Neutral wording for every driver: it says "Stop background work" only when the snapshot shows
+ * background work and no turn open (then Interrupt stops that work); otherwise plain "Interrupt".
  */
-export function escapeInterrupts(s: Pick<SessionSnapshot, "capabilities" | "phase" | "turn">): boolean {
-  return s.capabilities.interrupt && s.phase.state === "working" && !!s.turn;
+export function interruptWords(s: Pick<SessionSnapshot, "turn" | "background_running">): string {
+  return !s.turn && s.background_running > 0 ? "Stop background work" : "Interrupt";
 }
 
 /** The word for a session whose phase is more specific than its status ("Starting" while the agent's process comes up), else `undefined`: the status label stands. */

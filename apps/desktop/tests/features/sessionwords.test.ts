@@ -30,35 +30,51 @@ describe("the daemon's verdict on continuing, in words", () => {
 });
 
 describe("interrupt and Esc", () => {
-  /** `turn`: a turn is open; `background`: tasks running in the background. */
-  const snap = (state: SessionSnapshot["phase"]["state"], interrupt = true, turn = true, background = 0) =>
-    ({ capabilities: { interrupt, subagents: { background: false } }, phase: { state }, turn: turn ? { started_at_ms: 0, trigger: "input", tool_calls: 0 } : null, background_running: background, subagents: [] }) as unknown as Pick<SessionSnapshot, "capabilities" | "phase" | "turn" | "background_running" | "subagents">;
+  /** `can_interrupt`: the daemon's verdict; `turn`: a turn is open; `background`: tasks running in the background. */
+  const snap = (state: SessionSnapshot["phase"]["state"], can_interrupt = true, turn = true, background = 0) =>
+    ({ can_interrupt, phase: { state }, turn: turn ? { started_at_ms: 0, trigger: "input", tool_calls: 0 } : null, background_running: background, subagents: [] }) as unknown as Pick<SessionSnapshot, "can_interrupt" | "phase" | "turn" | "background_running" | "subagents">;
 
-  it("the button interrupts a turn that starts, runs or waits for a decision, when the agent can be interrupted", () => {
-    for (const s of ["starting", "working", "needs_you"] as const) expect(canInterrupt(snap(s))).toBe(true);
-    // Working with no turn open (only background work): the daemon stops the background tasks, so the button applies.
+  it("button_follows_can_interrupt: the button and Esc follow the daemon's flag, whatever the phase", () => {
+    for (const s of ["starting", "working", "needs_you", "idle", "exited", "failed", "lost"] as const) {
+      expect(canInterrupt(snap(s, true))).toBe(true);
+      expect(canInterrupt(snap(s, false))).toBe(false);
+      expect(canInterrupt(snap(s, false, true, 2))).toBe(false);
+    }
+    // Background work alone, which the daemon says it can stop.
     expect(canInterrupt(snap("working", true, false, 2))).toBe(true);
-    for (const s of ["idle", "exited", "failed", "lost"] as const) expect(canInterrupt(snap(s))).toBe(false);
-    expect(canInterrupt(snap("working", false))).toBe(false);
   });
 
   it("Esc interrupts only a turn that is running: never one that waits on you (interrupting declines what it asks)", () => {
-    expect(escapeInterrupts(snap("working"))).toBe(true);
-    for (const s of ["starting", "needs_you", "idle", "exited", "failed", "lost"] as const) expect(escapeInterrupts(snap(s))).toBe(false);
-    expect(escapeInterrupts(snap("working", false))).toBe(false);
+    expect(escapeInterrupts(snap("working"), false)).toBe(true);
+    for (const s of ["starting", "needs_you", "idle", "exited", "failed", "lost"] as const) expect(escapeInterrupts(snap(s), false)).toBe(false);
+    expect(escapeInterrupts(snap("working", false), false)).toBe(false);
   });
 
   it("Esc never ends background work: with no turn open the daemon's interrupt would stop the background tasks, so only the button does", () => {
-    expect(escapeInterrupts(snap("working", true, false, 2))).toBe(false);
+    expect(escapeInterrupts(snap("working", true, false, 2), false)).toBe(false);
     // A turn running next to background tasks: Esc stops the turn and leaves the tasks (the daemon's rule).
-    expect(escapeInterrupts(snap("working", true, true, 2))).toBe(true);
+    expect(escapeInterrupts(snap("working", true, true, 2), false)).toBe(true);
   });
 
-  it("the tooltip says what the daemon will stop", () => {
-    expect(interruptWords(snap("working"))).toBe("Cancel the current turn; the agent keeps running");
-    expect(interruptWords(snap("working", true, true, 2))).toBe("Cancel the current turn; the agent stays open and the 2 background tasks keep running.");
-    expect(interruptWords(snap("working", true, true, 1))).toBe("Cancel the current turn; the agent stays open and the 1 background task keeps running.");
-    expect(interruptWords(snap("working", true, false, 2))).toBe("No turn is running. Stop the 2 background tasks; the agent stays open.");
+  it("in a subagent's transcript Esc goes back first, so it never interrupts there", () => {
+    expect(escapeInterrupts(snap("working"), true)).toBe(false);
+  });
+
+  it("the tooltip is neutral: Interrupt, or Stop background work when only background work is shown", () => {
+    expect(interruptWords(snap("working"))).toBe("Interrupt");
+    expect(interruptWords(snap("needs_you"))).toBe("Interrupt");
+    expect(interruptWords(snap("working", true, true, 2))).toBe("Interrupt");
+    expect(interruptWords(snap("working", true, false, 2))).toBe("Stop background work");
+    expect(interruptWords(snap("working", true, false, 0))).toBe("Interrupt");
+  });
+
+  it("no_driver_specific_tooltip: no driver's wording or counts appear in the tooltip", () => {
+    const cases = [snap("working"), snap("working", true, true, 2), snap("working", true, false, 2), snap("needs_you", true, false, 1), snap("idle", false, false, 0)];
+    for (const c of cases) {
+      const words = interruptWords(c);
+      expect(["Interrupt", "Stop background work"]).toContain(words);
+      expect(words).not.toMatch(/\d|claude|kilo|opencode|turn|agent|task/i);
+    }
   });
 });
 

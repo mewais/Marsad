@@ -20,7 +20,7 @@ const stop = (b: FixtureBackend, s: Ref) => act(async () => void (await b.reques
 describe("session header: Interrupt keeps the agent running, End session ends the process and keeps the session", () => {
   it("a running session offers Interrupt and End session, and no Stop and no Continue", async () => {
     await open("csv-schema-worker");
-    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "Cancel the current turn; the agent keeps running");
+    expect(screen.getByRole("button", { name: "Interrupt" })).toHaveAttribute("title", "Interrupt");
     expect(screen.getByRole("button", { name: "End session" })).toHaveAttribute("title", "Shut the agent down. The session is kept and can be continued.");
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
@@ -304,7 +304,7 @@ describe("Esc on a session page, innermost first", () => {
     await user.keyboard("?");
     const help = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(help).getByText("Close the open menu, dialog, preview or editor (before anything else)")).toBeInTheDocument();
-    expect(within(help).getByText("Interrupt the turn that is running")).toBeInTheDocument();
+    expect(within(help).getByText("Interrupt")).toBeInTheDocument();
     expect(within(help).getByText("Leave the text field you are typing in")).toBeInTheDocument();
     expect(within(help).getByText("Back to the Inbox (when no turn is running)")).toBeInTheDocument();
   });

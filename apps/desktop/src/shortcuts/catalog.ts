@@ -25,7 +25,7 @@ export const SHORTCUT_CATALOG: Entry[] = [
   { id: "gate-allow", keys: ["a"], title: "Allow (the agent's first allow choice)", group: "Answering a gate" },
   { id: "gate-deny", keys: ["d"], title: "Deny", group: "Answering a gate" },
   { id: "gate-send", keys: ["enter"], title: "Send the answer", group: "Answering a gate" },
-  { id: "session-interrupt", keys: ["escape"], title: "Interrupt the turn that is running", group: "Session" },
+  { id: "session-interrupt", keys: ["escape"], title: "Interrupt", group: "Session" },
   { id: "session-blur", keys: ["escape"], title: "Leave the text field you are typing in", group: "Session" },
   { id: "transcript-find", keys: ["mod+f"], title: "Find in the transcript", group: "Session" },
   { id: "transcript-prev-prompt", keys: ["alt+arrowup"], title: "Previous prompt", group: "Session" },
