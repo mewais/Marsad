@@ -1,9 +1,9 @@
 /* Inline media, file chips and the preview panel. */
 .parts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:flex-start;min-width:0}
-.media-thumb{display:block;max-width:min(320px,100%);max-height:240px;min-width:48px;min-height:36px;border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;background:var(--sunken);cursor:zoom-in;padding:0}
-.media-thumb img{display:block;max-width:100%;max-height:238px;object-fit:contain;margin:auto}
+.media-thumb{display:block;width:min(320px,100%);max-width:100%;max-height:240px;min-width:48px;min-height:36px;aspect-ratio:4/3;border:1px solid var(--line);border-radius:var(--r2);overflow:hidden;background:var(--sunken);cursor:zoom-in;padding:0}
+.media-thumb img{display:block;width:100%;height:100%;object-fit:contain;margin:auto}
 .media-thumb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.media-ph{display:block;width:120px;height:80px;background:linear-gradient(90deg,var(--sunken),var(--surface-2),var(--sunken));background-size:200% 100%;animation:mph 1.4s linear infinite}
+.media-ph{display:block;width:100%;height:100%;min-height:120px;background:linear-gradient(90deg,var(--sunken),var(--surface-2),var(--sunken));background-size:200% 100%;animation:mph 1.4s linear infinite}
 @keyframes mph{to{background-position:-200% 0}}
 .media-err{display:block;padding:8px;color:var(--failed);max-width:260px}
 .fchip{display:inline-flex;align-items:center;max-width:100%;min-width:0;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);font-size:12px;line-height:1}

@@ -1,6 +1,8 @@
-/* The row menu sits in the row's right gutter outside the content box, aligned with the first line/header, shown on hover or focus. */
-.row-wrap{position:relative}
-.row-wrap>.relwrap{position:absolute;top:-3px;right:-30px;width:30px;height:24px;padding-left:6px;box-sizing:border-box;justify-content:flex-end;opacity:0;transition:opacity .12s}
+/* The row menu sits in the row's right gutter outside the content box, aligned with the first line/header, shown on hover or focus.
+   The wrap reaches into the gutter (negative margin) and pads it back out, so the menu lies inside the wrap's own box: the row's
+   content keeps its width and nothing overflows the row (an absolutely placed child outside its box counts as overflow). */
+.row-wrap{position:relative;margin-right:-30px;padding-right:30px}
+.row-wrap>.relwrap{position:absolute;top:-3px;right:0;width:30px;height:24px;padding-left:6px;box-sizing:border-box;justify-content:flex-end;opacity:0;transition:opacity .12s}
 .row-wrap:has(>.msg-user)>.relwrap{top:6px}
 .row-wrap:has(>.tool)>.relwrap,.row-wrap:has(>.shell-row)>.relwrap{top:3px}
 .row-wrap:has(>.subag)>.relwrap{top:8px}

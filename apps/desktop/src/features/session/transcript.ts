@@ -247,6 +247,7 @@ function apply(st: State, e: SessionEvent) {
   if (!e.event) return;
   // An item of the earlier history is the event it holds, with the time the conversation gives for it.
   const history = e.event.type === "history";
+  const replayed = history || e.replayed === true;
   if (history !== (st.part === "earlier")) return;
   // When the item happened: the history's own time for an item of the earlier history, the event's time for a live one.
   const when = e.event.type === "history" ? e.event.at_ms ?? undefined : e.t;
@@ -357,11 +358,11 @@ function apply(st: State, e: SessionEvent) {
       return;
     }
     case "gate_requested":
-      if (e.replayed) return;
+      if (replayed) return;
       st.gates.set(a.gate.request_id, a.gate);
       return;
     case "gate_resolved": {
-      if (e.replayed) return;
+      if (replayed) return;
       // A reason means the request was taken down by its owner (or ended with the process): say why. Without one the CLI or
       // its protocol resolved it, or it was answered, and there is nothing to add.
       if (!a.reason) return;

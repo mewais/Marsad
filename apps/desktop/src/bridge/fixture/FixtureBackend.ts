@@ -461,10 +461,9 @@ export class FixtureBackend implements Backend {
         const entry = this.entry(host, r);
         const all = (r.earlier ? entry.earlier ?? [] : entry.events).filter((e) => (r.before == null || e.cursor < r.before) && historyAdmits(scope, e));
         const page = tailPage(all, r.limit, r.max_bytes);
-        // Wasit marks what it rebuilds from the stored conversation as `replayed` (history gates in it are inert, no notice
-        // is raised for them); an earlier-history page is exactly that. The session's own events were observed live: unmarked.
-        const events = r.earlier ? page.items.map((e) => ({ ...e, replayed: true })) : page.items;
-        return { events, has_more: page.has_more };
+        // Wasit serves earlier-history pages as-is (no `replayed` flag); only items appended to the live list are marked. Keep the
+        // fixture aligned: pages are exactly what is stored, bounded by `limit`/`max_bytes`.
+        return { events: page.items, has_more: page.has_more };
       }
       case M.SESSION_SEARCH: {
         // The derived log only (never starts an actor): the session's own events, or its earlier history when `part` names it.

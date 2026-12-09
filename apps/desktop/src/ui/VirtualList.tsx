@@ -93,8 +93,11 @@ function VirtualListInner<T>(
   const sizes = useRef(new Map<string, number>());
   const [ver, bump] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
+  const scrollRef = useRef(0);
   const [viewport, setViewport] = useState(0);
   const [flash, setFlash] = useState<{ key: string; n: number } | null>(null);
+  const needAnchorEnd = useRef(anchor === "end");
+  const [ready, setReady] = useState(anchor !== "end");
   const ro = useRef<ResizeObserver | null>(null);
 
   const { offsets, keys, index } = useMemo(() => {
@@ -168,7 +171,6 @@ function VirtualListInner<T>(
   useEffect(() => () => {
     ro.current?.disconnect();
     ro.current = null;
-    if (followRaf.current) cancelAnimationFrame(followRaf.current);
   }, []);
 
   // The last committed layout, and where the reader is in it. Written by the commit effect and by the scroll handler,
@@ -183,8 +185,14 @@ function VirtualListInner<T>(
   // the rest (our jumps, measurement reflows) are not, and must not release following.
   const lastGesture = useRef(-Infinity);
 
-  const followRaf = useRef(0);
-  const followBurst = useRef(0);
+  useEffect(() => {
+    needAnchorEnd.current = anchor === "end";
+    if (anchor !== "end") setReady(true);
+  }, [anchor]);
+
+  useEffect(() => {
+    follow.current.following = stickToEnd;
+  }, [stickToEnd]);
 
   /**
    * The scroll position of the true end: the real rendered extent (`scrollHeight`) when the browser gives it, else the list's
@@ -195,6 +203,12 @@ function VirtualListInner<T>(
     return Math.max(0, base - el.clientHeight);
   };
 
+  const syncScroll = useCallback((next: number) => {
+    if (Math.abs(next - scrollRef.current) <= 0.5) return;
+    scrollRef.current = next;
+    setScrollTop(next);
+  }, []);
+
   /** Scrolls to `top`, clamped to the layout's extent, and renders the window for it. */
   const jumpTo = (top: number) => {
     const el = box.current;
@@ -202,37 +216,31 @@ function VirtualListInner<T>(
     const lay = layout.current;
     const max = Math.max(0, lay.offsets[lay.keys.length] - el.clientHeight);
     el.scrollTop = Math.min(Math.max(0, top), max);
-    setScrollTop(el.scrollTop);
+    syncScroll(el.scrollTop);
   };
 
-  /**
-   * Bring the end to the bottom of the viewport when it has dropped below it (content grew), as a DOM side effect, then sync the
-   * window. Converges synchronously for the common case; but if re-pinning does not settle within a few synchronous passes — a
-   * real scrollbar reflow can make the rendered extent wobble as the boundary row mounts and unmounts — hand the rest off to an
-   * animation frame, so the correction becomes one-per-frame and cannot recurse into a React #185 update loop. When already at
-   * the end (1px tolerance) nothing changes and no re-render is scheduled, so a settled list does no more work.
-   */
+  /** Bring the end to the bottom of the viewport when it has dropped below it (content grew), as a DOM side effect. */
   const followEnd = (el: HTMLElement) => {
     const max = endTop(el);
-    if (max - el.scrollTop > 1) el.scrollTop = max;
-    if (el.scrollTop === scrollTop) { followBurst.current = 0; return; }
-    if (followBurst.current < 3) {
-      followBurst.current += 1;
-      setScrollTop(el.scrollTop);
-    } else {
-      requestFollowEnd();
+    if (Math.abs(max - el.scrollTop) > 0.5) {
+      el.scrollTop = max;
+      return true;
     }
+    return false;
   };
 
-  /** Follow the end on the next animation frame (coalesced), after resetting the synchronous burst count. */
-  const requestFollowEnd = () => {
-    if (followRaf.current || typeof requestAnimationFrame === "undefined") return;
-    followRaf.current = requestAnimationFrame(() => {
-      followRaf.current = 0;
-      followBurst.current = 0;
-      const el = box.current;
-      if (el && stickToEnd && follow.current.following) followEnd(el);
-    });
+  /** Hold the first visible row on screen while prepends/measures above it change the layout. */
+  const holdAnchor = (el: HTMLElement, lay: Layout) => {
+    const a = follow.current.anchor;
+    if (!a) return false;
+    const i = lay.index.get(a.key);
+    if (i === undefined) return false;
+    const want = lay.offsets[i] - a.screen;
+    if (Math.abs(want - el.scrollTop) >= 0.5) {
+      el.scrollTop = want;
+      return true;
+    }
+    return false;
   };
 
   /**
@@ -273,17 +281,16 @@ function VirtualListInner<T>(
     const el = box.current;
     if (!el) return;
     const f = follow.current;
-    if (stickToEnd && f.following) {
-      followEnd(el);
-    } else if (keepAnchor && f.anchor) {
-      const i = index.get(f.anchor.key);
-      if (i !== undefined) {
-        const want = offsets[i] - f.anchor.screen;
-        if (Math.abs(want - el.scrollTop) >= 0.5) jumpTo(want);
-      }
-    }
+    const lay = layout.current;
+    if (stickToEnd && f.following) followEnd(el);
+    else if (anchor === "end" && needAnchorEnd.current) followEnd(el);
+    else if (keepAnchor) holdAnchor(el, lay);
+
+    if (anchor === "end" && needAnchorEnd.current) needAnchorEnd.current = false;
+    if (!ready && (anchor !== "end" || !needAnchorEnd.current)) setReady(true);
+    if (Math.abs(el.scrollTop - scrollRef.current) > 0.5) syncScroll(el.scrollTop);
     snapshot();
-  });
+  }, [anchor, keepAnchor, stickToEnd, ready, offsets, keys, index, onReachStart, syncScroll]);
 
   useImperativeHandle(ref, () => ({
     scrollToKey(key: string, opts?: { highlight?: boolean }) {
@@ -304,7 +311,10 @@ function VirtualListInner<T>(
     scrollToEnd() {
       follow.current.following = true;
       const el = box.current;
-      if (el) followEnd(el);
+      if (el) {
+        followEnd(el);
+        syncScroll(el.scrollTop);
+      }
       snapshot();
     },
   }));
@@ -324,9 +334,18 @@ function VirtualListInner<T>(
       role={role}
       aria-label={aria["aria-label"]}
       // A gesture marks the scrolls that follow as the reader's own (covers inertial scrolling), so only the reader — never a
-      // programmatic jump or a measurement reflow — can release following.
-      onWheel={() => (lastGesture.current = performance.now())}
-      onKeyDown={() => (lastGesture.current = performance.now())}
+      // programmatic jump or a measurement reflow — can release following. An upward wheel or key
+      // releases following at once, before the next commit can pull the reader back down.
+      onWheel={(e) => {
+        lastGesture.current = performance.now();
+        if (stickToEnd && e.deltaY < 0) follow.current.following = false;
+      }}
+      onKeyDown={(e) => {
+        lastGesture.current = performance.now();
+        if (stickToEnd && (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "Home")) follow.current.following = false;
+      }}
+      // A pointer or touch has no direction (it may be a click on a row's button): it only marks the scroll that follows as the
+      // reader's, and the scroll handler releases following if that scroll leaves the end.
       onPointerDown={() => (lastGesture.current = performance.now())}
       onTouchStart={() => (lastGesture.current = performance.now())}
       onTouchMove={() => (lastGesture.current = performance.now())}
@@ -334,7 +353,7 @@ function VirtualListInner<T>(
         const el = box.current;
         if (!el) return;
         const top = el.scrollTop;
-        setScrollTop(top);
+        syncScroll(top);
         if (stickToEnd) {
           const f = follow.current;
           const nearEnd = endTop(el) - top <= STICK_PX;
@@ -348,6 +367,7 @@ function VirtualListInner<T>(
         }
         snapshot();
       }}
+      style={ready ? undefined : { visibility: "hidden" }}
     >
       <div style={{ height: offsets[start] }} aria-hidden="true" />
       {items.slice(start, end).map((it, j) => {

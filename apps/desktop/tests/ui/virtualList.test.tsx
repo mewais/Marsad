@@ -184,6 +184,59 @@ describe("VirtualList stick to end", () => {
   });
 });
 
+describe("VirtualList stick to end regressions", () => {
+  it("opens_at_bottom_before_first_paint", () => {
+    render(list(rows(0, 120), { stickToEnd: true, anchor: "end" }));
+    expect(box().scrollTop).toBe(120 * ROW - VIEW);
+    expect(mounted()).toContain("r119");
+  });
+
+  it("prepend_while_following_stays_at_bottom", () => {
+    const { rerender } = render(list(rows(20, 120), { stickToEnd: true, anchor: "end" }));
+    rerender(list(rows(0, 120), { stickToEnd: true, anchor: "end" }));
+    expect(box().scrollTop).toBe(120 * ROW - VIEW);
+    expect(mounted()).toContain("r119");
+  });
+
+  it("prepend_while_reading_keeps_visible_row", () => {
+    const { rerender } = render(list(rows(20, 120), { keepAnchor: true, anchor: "end" }));
+    scrollBox(15 * ROW); // r35 is the first visible row, exactly at the top of the viewport
+    expect(screen.getByText("r35")).toBeInTheDocument();
+    rerender(list(rows(0, 120), { keepAnchor: true, anchor: "end" }));
+    expect(box().scrollTop).toBe(35 * ROW);
+    expect(screen.getByText("r35")).toBeInTheDocument();
+  });
+
+  it("wheel_up_stops_following_immediately", () => {
+    const { rerender } = render(list(rows(0, 100), { stickToEnd: true, anchor: "end" }));
+    const held = box().scrollTop;
+    act(() => fireEvent.wheel(box(), { deltaY: -120 }));
+    rerender(list(rows(0, 110), { stickToEnd: true, anchor: "end" }));
+    expect(box().scrollTop).toBe(held);
+  });
+
+  it("returning_to_bottom_resumes_following", () => {
+    const { rerender } = render(list(rows(0, 80), { stickToEnd: true, anchor: "end" }));
+    const base = box().scrollTop;
+    act(() => fireEvent.wheel(box(), { deltaY: -80 }));
+    rerender(list(rows(0, 90), { stickToEnd: true, anchor: "end" }));
+    expect(box().scrollTop).toBe(base);
+    userScroll(90 * ROW - VIEW);
+    rerender(list(rows(0, 95), { stickToEnd: true, anchor: "end" }));
+    expect(box().scrollTop).toBe(95 * ROW - VIEW);
+  });
+
+  it("row_growth_while_following_stays_at_bottom", () => {
+    render(list(rows(0, 60), { stickToEnd: true, anchor: "end" }));
+    const base = box().scrollTop;
+    const ro = FakeRO.list[0];
+    const last = screen.getByText("r59").parentElement as HTMLElement;
+    act(() => ro.cb([{ target: last, borderBoxSize: [{ blockSize: ROW + 120 }] } as unknown as ResizeObserverEntry], ro as unknown as ResizeObserver));
+    expect(box().scrollTop).toBe(base + 120);
+    expect(mounted()).toContain("r59");
+  });
+});
+
 describe("VirtualList stick to end (variable heights)", () => {
   // jsdom has no layout, so model the real rendered extent: `.vlist` scrollHeight is the sum of its spacer heights and its
   // mounted rows' real heights (from HEIGHTS), and scrollTop clamps to scrollHeight - clientHeight — exactly what a browser does,

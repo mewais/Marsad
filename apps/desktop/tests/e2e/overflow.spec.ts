@@ -96,7 +96,17 @@ for (const width of [1024, 1440]) {
         await page.goto(`/${FX}&earlier=1#/session/x1/${id}`);
         const transcript = page.locator(".transcript");
         await expect(page.getByTestId("earlier-divider")).toBeVisible();
-        if (name === "complete") await expect(page.getByTestId("earlier-part").getByText(/The invoice totals are off by a cent/)).toBeVisible();
+        if (name === "complete") {
+          // The transcript is virtualized and opens following its end: the earlier conversation's rows (`data-part="earlier"`;
+          // `earlier-part` is only the head above them) mount once the reader scrolls up to them. Scroll as a reader does — a
+          // wheel gesture releases following; a scripted scrollTop is a programmatic jump and is pulled back to the end.
+          const opening = transcript.locator('[data-part="earlier"]').getByText(/The invoice totals are off by a cent/).first();
+          await transcript.hover();
+          await expect(async () => {
+            await page.mouse.wheel(0, -600);
+            await expect(opening).toBeVisible({ timeout: 300 });
+          }).toPass({ timeout: 15_000 });
+        }
         if (name === "loading") await expect(page.getByTestId("earlier-joint")).toContainText("Loading the earlier conversation");
         if (name === "unavailable") await expect(page.getByTestId("earlier-joint")).toContainText("could not be found");
         await noSideways(page, transcript, `resumed-${name}-${width}`);

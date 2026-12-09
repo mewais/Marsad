@@ -30,7 +30,7 @@ const OUTSIDE = [
 const noticesOf = (items: readonly Item[]) => items.filter((i) => i.kind === "notice");
 
 describe("replayed history: a continue reloads the conversation without raising its old gates or notices", () => {
-  it("the earlier page marks what it rebuilds as replayed; a continue shows the outside items, no live gate and no notice", async () => {
+  it("the earlier page is not replay-marked, but still shows the outside items with no live gate or notice", async () => {
     localStorage.clear();
     const backend = quietBackend({ specs: [...SPECS, ...EARLIER_SPECS] });
     const app = createApp(backend);
@@ -39,11 +39,11 @@ describe("replayed history: a continue reloads the conversation without raising 
     backend.earlier(s.host, s.id).add(OUTSIDE);
     await backend.request("sessions.stop", { id: s.id }, { host: s.host });
 
-    // The wire: the earlier page's events are replayed; the session's own events are not.
+    // The wire: the earlier page's events are not replay-marked; the session's own events are not either.
     const page = (await backend.request("session.history", { id: s.id, earlier: true, limit: 500, scope: { kind: "all" } }, { host: s.host })) as { events: SessionEvent[] };
     const outside = page.events.filter((e) => e.kind === "agent" && e.event.type === "history");
     expect(outside.length).toBeGreaterThanOrEqual(OUTSIDE.length);
-    expect(outside.every((e) => e.replayed === true)).toBe(true);
+    expect(outside.some((e) => e.replayed)).toBe(false);
     const own = (await backend.request("session.history", { id: s.id, limit: 500, scope: { kind: "all" } }, { host: s.host })) as { events: SessionEvent[] };
     expect(own.events.some((e) => e.replayed)).toBe(false);
 
@@ -51,13 +51,13 @@ describe("replayed history: a continue reloads the conversation without raising 
     const earlierOf = () => app.store.get().transcripts[scopeKey(s.key, MAIN)] as TranscriptSlice | undefined;
     await waitFor(() => expect(earlierOf()?.earlier.events.some((e) => e.kind === "agent" && e.event.type === "history" && e.event.event.type === "user_message")).toBe(true));
 
-    // The control: the same items without the mark would raise the withdrawal as a notice, so the mark is what keeps it quiet.
-    const unmarked = buildItems(
-      outside.map((e) => ({ ...e, replayed: undefined })),
+    // The control: the same gate events delivered as live ones would raise the withdrawal as a notice; the earlier part keeps it quiet.
+    const liveFold = buildItems(
+      outside.map((e) => ({ ...e, event: (e as any).event.event, replayed: undefined } as SessionEvent)),
       MAIN,
-      "earlier",
+      "live",
     );
-    expect(noticesOf(unmarked).length).toBeGreaterThan(0);
+    expect(noticesOf(liveFold).length).toBeGreaterThan(0);
 
     // The continue: a new process starts, and the conversation's gate is not live again.
     await backend.request("sessions.continue", { id: s.id }, { host: s.host });

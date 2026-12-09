@@ -92,7 +92,7 @@ test("composer: attach, see chips, remove, send uploads and shows the attachment
   await expect(page.getByRole("alert").filter({ hasText: "huge.png" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
   await expect(pending.filter({ hasText: "notes.txt" })).toHaveAttribute("title", /names its path/);
-  await page.getByLabel("Message").fill("What is in these?");
+  await page.getByRole("textbox", { name: "Message" }).fill("What is in these?");
   await shot(page, "media-composer");
   await page.getByRole("button", { name: "Remove huge.png" }).click();
   await expect(pending).toHaveCount(2);
