@@ -82,6 +82,44 @@ pub trait AutomaticItems: Send + Sync {
     fn items(&self, ctx: &LaunchContext) -> Vec<AutomaticItem>;
 }
 
+/// Whether and how long to wait for a driver's base facts.
+#[derive(Clone, Copy)]
+struct BaseWait {
+    /// At least one probe result is required (`refreshed_at_ms > 0`).
+    require_facts: bool,
+    /// The probes themselves must have finished (`refreshing == false`).
+    require_settled: bool,
+}
+
+impl BaseWait {
+    fn immediate() -> Self {
+        Self {
+            require_facts: false,
+            require_settled: false,
+        }
+    }
+
+    fn first_facts() -> Self {
+        Self {
+            require_facts: true,
+            require_settled: false,
+        }
+    }
+
+    fn settled() -> Self {
+        Self {
+            require_facts: true,
+            require_settled: true,
+        }
+    }
+
+    fn satisfied(&self, base: &BaseConfig) -> bool {
+        let has_facts = base.refreshed_at_ms > 0;
+        let settled = !base.refreshing;
+        (!self.require_facts || has_facts) && (!self.require_settled || settled)
+    }
+}
+
 /// The Wasl MCP server (`marsad-agent mcp`), injected into every session so its agent can
 /// delegate as soon as a workstream connects it; pre-allowed (`trusted`), since Wasl gates
 /// handoffs itself.
@@ -192,42 +230,64 @@ impl HubServices {
         serde_json::from_value(v).map_err(|e| MarsadError::io(format!("{method} reply: {e}")))
     }
 
-    /// The driver's base configuration on `host` once the host's probes for it have finished.
-    ///
-    /// `agentconfig.base` answers at once, with `refreshing` set while a probe runs; its items
-    /// are then incomplete, so a launch must not use them. The host publishes every inventory
-    /// change on its `drivers.inventory` topic, so this waits for those events and asks again
-    /// after each one. There is no timer: a slow host takes longer, the launch stays pending, and
-    /// dropping the call ends the wait. The subscription opens before the first check, so a change
-    /// between that check and the subscription cannot be missed.
+    /// The driver's base configuration on `host` for a launch in `project`. The wait is decided
+    /// by the host-wide facts for the driver (the discovery entry with no project): a launch
+    /// needs them to exist (`wait`), and never waits for a folder's own probes, since the agent
+    /// reads its project config itself at launch. The folder's base is fetched once the wait is
+    /// over and returned as it is, even while its own probes still refresh.
     async fn settled_base(
         &self,
         ctx: &CallContext,
         host: &HostId,
         driver: &DriverId,
         project: Option<String>,
+        wait: BaseWait,
     ) -> Result<BaseConfig, MarsadError> {
+        self.await_host_facts(ctx, host, driver, wait).await?;
+        self.on_host(
+            ctx,
+            host,
+            methods::AGENTCONFIG_BASE,
+            BaseRequest {
+                driver: driver.clone(),
+                project,
+                refresh: false,
+            },
+        )
+        .await
+    }
+
+    /// Returns once the host-wide base of `driver` satisfies `wait`, logging the wait once when
+    /// it has to begin and once when it settles. The wait is event-driven: it re-reads the base
+    /// on each change of the host's inventory (subscribed with no project, so only host-wide
+    /// changes wake it). The subscription is opened before the check that follows, so a change
+    /// after it is an event and a change before it is seen by that check.
+    async fn await_host_facts(
+        &self,
+        ctx: &CallContext,
+        host: &HostId,
+        driver: &DriverId,
+        wait: BaseWait,
+    ) -> Result<(), MarsadError> {
         let request = BaseRequest {
             driver: driver.clone(),
-            project: project.clone(),
+            project: None,
             refresh: false,
         };
         let base: BaseConfig = self
             .on_host(ctx, host, methods::AGENTCONFIG_BASE, request.clone())
             .await?;
-        if !base.refreshing {
-            return Ok(base);
+        if wait.satisfied(&base) {
+            return Ok(());
         }
+
+        let started = Instant::now();
         // Once per launch that has to wait: the host is still probing. Content-free (the host's id).
         crate::hub_events::launch_waiting_inventory(host);
-        // Subscribed before the check that follows, so a change after this point is an event,
-        // and a change before it is seen by that check.
         let mut c = ctx.clone();
         c.host = Some(host.clone());
-        let params = serde_json::to_value(InventoryRequest {
-            project: project.clone(),
-        })
-        .map_err(MarsadError::io)?;
+        let params =
+            serde_json::to_value(InventoryRequest { project: None }).map_err(MarsadError::io)?;
         let mut changes = self
             .routing
             .subscribe(c, rt_topics::DRIVERS_INVENTORY, params, None)
@@ -236,13 +296,17 @@ impl HubServices {
                 message: format!("{} on {host}: {e}", rt_topics::DRIVERS_INVENTORY),
                 cause: e,
             })?;
-        let base: BaseConfig = self
-            .on_host(ctx, host, methods::AGENTCONFIG_BASE, request.clone())
-            .await?;
-        if !base.refreshing {
-            return Ok(base);
-        }
         loop {
+            let base: BaseConfig = self
+                .on_host(ctx, host, methods::AGENTCONFIG_BASE, request.clone())
+                .await?;
+            if wait.satisfied(&base) {
+                crate::hub_events::launch_inventory_settled(
+                    host,
+                    started.elapsed().as_millis() as u64,
+                );
+                return Ok(());
+            }
             match changes.next().await {
                 Some(Ok(_)) => {}
                 Some(Err(reason)) => {
@@ -264,12 +328,6 @@ impl HubServices {
                     })
                 }
             }
-            let base: BaseConfig = self
-                .on_host(ctx, host, methods::AGENTCONFIG_BASE, request.clone())
-                .await?;
-            if !base.refreshing {
-                return Ok(base);
-            }
         }
     }
 
@@ -284,13 +342,33 @@ impl HubServices {
         session: &SessionId,
         stored_session: bool,
         overrides: Option<OverrideLayer>,
+        resume: Option<&ResumeRequest>,
+        need_probe_validation: bool,
     ) -> Result<EffectiveConfig, MarsadError> {
         let desc = self
             .drivers
             .get(driver)
             .map_err(|_| MarsadError::invalid(format!("unknown driver {driver}")))?;
+        // Waiting policy:
+        // - A stored session's effective settings already exist, as does a resume/continue launch:
+        //   use the last known base immediately (even if the host is still probing).
+        // - A fresh launch waits only until the host-wide facts for the driver exist (first_facts),
+        //   never for a folder's own probes, or, when the request needs probe-only data to validate,
+        //   until the host-wide probes settle. The only probe-only validation today is a chosen
+        //   model (needs the probed model list).
+        let wait = if stored_session
+            || matches!(
+                resume,
+                Some(ResumeRequest::Latest | ResumeRequest::Resume { .. })
+            ) {
+            BaseWait::immediate()
+        } else if need_probe_validation {
+            BaseWait::settled()
+        } else {
+            BaseWait::first_facts()
+        };
         let base = self
-            .settled_base(ctx, host, driver, project.clone())
+            .settled_base(ctx, host, driver, project.clone(), wait)
             .await?;
         let mut scopes = vec![LayerScope::Global, LayerScope::Host { host: host.clone() }];
         if let Some(w) = &workstream {
@@ -404,6 +482,8 @@ impl HubServices {
                     &snap.id,
                     true,
                     None,
+                    Some(&r.resume),
+                    false,
                 )
                 .await?;
             return Ok(LaunchReply {
@@ -427,6 +507,8 @@ impl HubServices {
                 &id,
                 false,
                 Some(r.overrides.clone()),
+                Some(&r.resume),
+                r.model.is_some(),
             )
             .await?;
         let mut create = CreateSession::new(r.driver.clone());
@@ -598,6 +680,8 @@ impl HubServices {
                         &session,
                         stored,
                         r.overrides,
+                        None,
+                        false,
                     )
                     .await?))
             }

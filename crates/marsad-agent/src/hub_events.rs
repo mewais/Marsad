@@ -111,6 +111,9 @@ wasit_diag::diag_events! {
         /// the launch resumes when the probes finish. Content-free: the host's id only.
         #[diag(ev = "launch.waiting_inventory", lvl = debug)]
         LaunchWaitingInventory { host: Ident },
+        /// A launch that waited for inventory got the host's settled facts; `ms` is the wait.
+        #[diag(ev = "launch.inventory_settled", lvl = debug)]
+        LaunchInventorySettled { host: Ident, ms: u64 },
         /// The first prompt of a launched node was not delivered to its session.
         #[diag(ev = "launch.first_prompt_failed", lvl = warn)]
         FirstPromptFailed {
@@ -335,6 +338,14 @@ pub fn launch_topology_push_failed(
 /// A launch waits for `host`'s agent list: its probes have not finished.
 pub fn launch_waiting_inventory(host: &impl Display) {
     record(HubEvent::LaunchWaitingInventory { host: ident(host) });
+}
+
+/// A launch waited for a host's driver probes to finish and got a settled base.
+pub fn launch_inventory_settled(host: &impl Display, ms: u64) {
+    record(HubEvent::LaunchInventorySettled {
+        host: ident(host),
+        ms,
+    });
 }
 
 /// The first prompt of `node` of `workstream` was not delivered.
@@ -602,6 +613,15 @@ mod tests {
                 "launch.waiting_inventory",
                 "debug",
                 &["host"],
+            ),
+            (
+                HubEvent::LaunchInventorySettled {
+                    host: Ident::st("host-1"),
+                    ms: 42,
+                },
+                "launch.inventory_settled",
+                "debug",
+                &["host", "ms"],
             ),
             (
                 HubEvent::FirstPromptFailed {
