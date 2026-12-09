@@ -85,15 +85,20 @@ export function matches(v: SessionView, f: Filters, hostName: string): boolean {
 
 export type Groups = Record<StatusKey, SessionKey[]>;
 
-/** Keys grouped by status; within a group newest activity first. Compare with `groupsEqual`. */
+/**
+ * Keys grouped by status; within a group the session that started most recently comes first.
+ * Ordering by start time, not by activity, keeps two active sessions from swapping places as they
+ * work. Ties (same start time) break by key, which is unique across hosts, so the order is total.
+ * Compare with `groupsEqual`.
+ */
 export function selectGroups(s: AppState, f: Filters): Groups {
   const out: Groups = { needs: [], failed: [], done: [], working: [], idle: [], ended: [] };
-  const rows: { v: SessionView; at: number }[] = [];
+  const rows: { v: SessionView; started: number }[] = [];
   for (const key of Object.keys(s.sessions)) {
     const v = selectView(s, key)!;
-    if (matches(v, f, s.hosts[v.host]?.entry.name ?? v.host)) rows.push({ v, at: v.lastMs });
+    if (matches(v, f, s.hosts[v.host]?.entry.name ?? v.host)) rows.push({ v, started: s.sessions[key].created_at_ms });
   }
-  rows.sort((a, b) => b.at - a.at);
+  rows.sort((a, b) => b.started - a.started || (a.v.key < b.v.key ? -1 : a.v.key > b.v.key ? 1 : 0));
   for (const r of rows) out[r.v.status].push(r.v.key);
   return out;
 }
