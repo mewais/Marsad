@@ -230,6 +230,18 @@ export function modelChoice(s: SessionSnapshot): { value: string | undefined; op
 }
 
 /**
+ * The composer chip for the current model: its short name when the CLI gives one (else the display name), and the
+ * full name for the tooltip. The list keeps full names (`modelOptions`). Null when no model is reported.
+ */
+export function modelChip(s: Pick<SessionSnapshot, "model" | "available_models">): { label: string; full: string } | null {
+  const cur = s.model ?? undefined;
+  if (!cur) return null;
+  const m = s.available_models.find((x) => x.id === cur);
+  const full = m?.display_name || cur;
+  return { label: m?.short_name || full, full };
+}
+
+/**
  * Whether the snapshot reports a field. The snapshot carries no "still arriving" signal, so an absent value is
  * `not_reported` (shown as such), never a guess that it is loading.
  */

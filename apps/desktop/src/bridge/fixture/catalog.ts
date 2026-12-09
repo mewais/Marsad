@@ -109,7 +109,7 @@ export const DRIVERS: DriverDef[] = [
   },
   {
     id: "kilo", display_name: "Kilo Code", binary: "kilo", capabilities: caps({ prompt_while_busy: "queued_by_protocol", plan_gate: false, subagents: SUBAGENTS_ALL }), prompt_input: promptInput("embedded"), version: "7.8.27",
-    models: [m("kilo/claude-sonnet-4.5", true), m("kilo/gpt-5")],
+    models: [m("kilo/claude-sonnet-4.5", true), m("kilo/gpt-5"), { ...m("gw-gateway/claude-opus-5.5", false, "Example Gateway (Anthropic native)/Claude Opus 5.5", "Long Kilo-style name with a short form"), short_name: "Claude Opus 5.5" }],
     modes: [
       { id: "code", label: "Code", description: "" },
       { id: "architect", label: "Architect", description: "" },

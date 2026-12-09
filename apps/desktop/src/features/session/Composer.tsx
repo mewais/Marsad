@@ -3,7 +3,7 @@ import type { SessionSnapshot } from "../../bridge/wire";
 import { splitKey } from "../../bridge/wire";
 import { errorMessage } from "../../bridge/api";
 import { continueState, notContinuableWords, sessionModesState, sessionModelsState, useActions, useApi, useHost, usePending, useSessionReach, useSessionView } from "../../state";
-import { modelChoice } from "../../state/domain";
+import { modelChip, modelChoice } from "../../state/domain";
 import { Button, Icon, IconButton, Kbd, Select, useEscape } from "../../ui";
 import { formatBytes } from "../media/fetch";
 import { batchProblem, fromFile, fromPicked, handling, promptFiles, type PendingFile } from "./attachments";
@@ -252,7 +252,7 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
                 onChange={(v) => void actions.command(sessionKey, { command: "set_mode", mode: v }, { failTitle: "Could not change the mode" })} />
             ) : null}
             {modelsState === "ready" ? (
-              <Select compact up label="Model" blocked={blocked ?? setupBlock} leading={<Icon name="sparkle" size="xs" />} value={modelChoice(snap).value} options={modelChoice(snap).options}
+              <Select compact up label="Model" blocked={blocked ?? setupBlock} leading={<Icon name="sparkle" size="xs" />} value={modelChoice(snap).value} options={modelChoice(snap).options} display={modelChip(snap)?.label} title={modelChip(snap)?.full}
                 onChange={(v) => void actions.command(sessionKey, { command: "set_model", model: v }, { failTitle: "Could not change the model" })} />
             ) : null}
           </div>

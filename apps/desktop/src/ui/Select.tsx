@@ -30,6 +30,8 @@ export interface SelectProps {
   display?: string;
   /** Why it cannot be changed now: the control is off and says why on hover. */
   blocked?: string | null;
+  /** Hover text for the closed control when it is not blocked (e.g. the full name of a shortened label). */
+  title?: string;
 }
 
 /** Room between `el` and the edges of everything that clips it (scroll containers, the window). */
@@ -49,7 +51,7 @@ function roomAround(el: HTMLElement): { above: number; below: number } {
 }
 
 /** Select / combobox: button opens a listbox; typing filters; Up/Down/Enter/Esc. */
-export function Select({ label, value, options, onChange, placeholder = "Select…", searchable, className = "", up, compact, leading, buttonClass, display, blocked }: SelectProps) {
+export function Select({ label, value, options, onChange, placeholder = "Select…", searchable, className = "", up, compact, leading, buttonClass, display, blocked, title }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
@@ -124,7 +126,7 @@ export function Select({ label, value, options, onChange, placeholder = "Select�
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         disabled={!!blocked}
-        title={blocked || undefined}
+        title={blocked || title || undefined}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {

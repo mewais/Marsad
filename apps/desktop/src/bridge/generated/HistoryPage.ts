@@ -8,4 +8,4 @@ export type HistoryPage = { events: Array<SessionEvent>,
 /**
  * Older events exist (page again with `before = events[0].cursor`).
  */
-has_more: boolean, };
+has_more: boolean, epoch?: string | null, };

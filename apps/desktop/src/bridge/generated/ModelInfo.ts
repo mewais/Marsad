@@ -13,6 +13,11 @@ id: string,
  */
 display_name: string, 
 /**
+ * A compact label for tight spaces (e.g. the composer bar). The full `display_name` stays
+ * for lists. Absent when the CLI gives no shorter form.
+ */
+short_name?: string | null, 
+/**
  * Description (may be empty).
  */
 description: string, 
