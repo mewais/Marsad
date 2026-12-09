@@ -28,9 +28,9 @@ function fakeDaemon(all: SessionEvent[]) {
   const pending: { r: HistoryRequest; ok: (p: unknown) => void; fail: (e: unknown) => void }[] = [];
   const subs: { from: number; cb: (e: SessionEvent) => void; closed: boolean }[] = [];
   const page = (r: HistoryRequest) => {
-    const pool = all.filter((e) => r.before == null || e.cursor < r.before);
-    const events = pool.slice(Math.max(0, pool.length - r.limit));
-    return { events, has_more: pool.length > events.length };
+    const pool = all.filter((e) => (r.before == null || e.cursor < r.before) && (r.after == null || e.cursor > r.after));
+    const events = r.after != null ? pool.slice(0, r.limit) : pool.slice(Math.max(0, pool.length - r.limit));
+    return { events, has_more: pool.length > events.length, epoch: "e1" };
   };
   const api = {
     history: (_host: string, r: HistoryRequest) =>
@@ -76,7 +76,7 @@ async function settle() {
 function setup(snapshotCursor: number | null, all: SessionEvent[] = Array.from({ length: N }, (_, i) => ev(i + 1))) {
   const daemon = fakeDaemon(all);
   const store = createAppStore(
-    snapshotCursor === null ? {} : { sessions: { [KEY]: { cursor: snapshotCursor, earlier: { state: { kind: "none" }, items: 0 } } as unknown as SessionSnapshot } },
+    snapshotCursor === null ? {} : { sessions: { [KEY]: { cursor: snapshotCursor, loaded: true, earlier: { state: { kind: "none" }, items: 0 } } as unknown as SessionSnapshot } },
   );
   const feeds = { open: (_name: string, start: (onEnd: () => void) => () => void) => start(() => undefined) } as unknown as Feeds;
   const t = createTranscripts(store, daemon.api, feeds);
@@ -281,17 +281,15 @@ describe("a session opened at its snapshot's cursor", () => {
     close();
   });
 
-  it("without a loaded snapshot the open is sequential: the page first, then the subscription from its last cursor", async () => {
+  it("without a loaded snapshot the open reads the newest page and does not subscribe (D5)", async () => {
     const { t, daemon } = setup(null);
     daemon.automatic();
     t.open(KEY);
     await settle();
     expect(daemon.calls).toHaveLength(1);
     expect(daemon.calls[0].before).toBeUndefined();
-    expect(daemon.calls[0].max_bytes).toBeUndefined();
     expect(daemon.calls[0].limit).toBe(60);
-    expect(daemon.subs).toHaveLength(1);
-    expect(daemon.subs[0].from).toBe(N);
+    expect(daemon.subs).toHaveLength(0);
   });
 });
 

@@ -28,6 +28,8 @@ export interface TranscriptSlice extends EventList {
    * the transcript is released, which also trims it to its newest events.
    */
   extended?: boolean;
+  /** The daemon's epoch of the session's log the events were read in (`HistoryPage.epoch`): cursors of another epoch do not join them. */
+  epoch?: string;
 }
 
 /** Older events exist above what a transcript shows: in the session's own events, or (once those are all here) in the earlier history. */

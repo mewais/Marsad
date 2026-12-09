@@ -23,7 +23,7 @@ import { FixtureHub } from "./hub";
 import { FixturePtys } from "./pty";
 import { FixtureExecs } from "./exec";
 import { FixtureHostEnvs } from "./hostenv";
-import { err, SessionSim, snapshotOf, tailPage, type Entry } from "./runtime";
+import { err, headPage, SessionSim, snapshotOf, tailPage, type Entry } from "./runtime";
 import { FixtureFiles, MEDIA_SPEC } from "./media";
 import { buildSession, fixtureId, SPAWN_CHOICES, SPECS, type Spec } from "./sessions";
 import { SPAWN_REQUEST } from "./workstreams";
@@ -459,11 +459,12 @@ export class FixtureBackend implements Backend {
         const scope = r.scope ?? { kind: "all" };
         // `earlier: true` pages the conversation's earlier history instead of the session's own events; the cursors of neither are comparable.
         const entry = this.entry(host, r);
-        const all = (r.earlier ? entry.earlier ?? [] : entry.events).filter((e) => (r.before == null || e.cursor < r.before) && historyAdmits(scope, e));
-        const page = tailPage(all, r.limit, r.max_bytes);
+        const all = (r.earlier ? entry.earlier ?? [] : entry.events).filter((e) => (r.before == null || e.cursor < r.before) && (r.after == null || e.cursor > r.after) && historyAdmits(scope, e));
+        // `after`: a forward page, the oldest `limit` (has_more: newer remain); otherwise the newest (has_more: older remain).
+        const page = r.after == null ? tailPage(all, r.limit, r.max_bytes) : headPage(all, r.limit, r.max_bytes);
         // Wasit serves earlier-history pages as-is (no `replayed` flag); only items appended to the live list are marked. Keep the
         // fixture aligned: pages are exactly what is stored, bounded by `limit`/`max_bytes`.
-        return { events: page.items, has_more: page.has_more };
+        return { events: page.items, has_more: page.has_more, epoch: entry.epoch ?? "e1" };
       }
       case M.SESSION_SEARCH: {
         // The derived log only (never starts an actor): the session's own events, or its earlier history when `part` names it.
@@ -1014,6 +1015,24 @@ export class FixtureBackend implements Backend {
   /** Change facts of a session (tests): it is republished, with its conversation facts (`continuable`, `resume_command`) recomputed as the runtime does. */
   patchSession(hostId: HostId, sessionId: string, p: Partial<SessionSnapshot>) {
     this.sim.patch(this.hosts.get(hostId)!.sessions.get(sessionId)!, p);
+  }
+
+  /**
+   * Whether the session's actor has loaded (`snapshot.loaded`, tests): a session is opened read-only on its durable prefix until it
+   * has, and its snapshot is republished when this changes.
+   */
+  setLoaded(hostId: HostId, sessionId: string, loaded: boolean) {
+    this.sim.patch(this.hosts.get(hostId)!.sessions.get(sessionId)!, { loaded });
+  }
+
+  /** `n` events of a session in one synchronous burst (tests). */
+  burst(hostId: HostId, sessionId: string, n: number) {
+    this.sim.burst(this.hosts.get(hostId)!.sessions.get(sessionId)!, n);
+  }
+
+  /** The session's log starts a new epoch (tests): pages are served with it, so a window held from the old one is not joined to them. */
+  newEpoch(hostId: HostId, sessionId: string, epoch: string) {
+    this.hosts.get(hostId)!.sessions.get(sessionId)!.epoch = epoch;
   }
 
   /**

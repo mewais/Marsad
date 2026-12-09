@@ -14,6 +14,12 @@ const OPEN_BYTES = 256 * 1024;
 const LATER_PAGE = 500;
 const LATER_BYTES = 1024 * 1024;
 /**
+ * The forward page that fills the gap between a held window and the snapshot's cursor on reopen. A gap wider than this (or one that
+ * crosses a new epoch) is not filled: the window is replaced by the newest page, as a first open reads it.
+ */
+const GAP_PAGE = 2000;
+const GAP_BYTES = 4 * 1024 * 1024;
+/**
  * Events kept resident in a session's own transcript. The background pager stops once it holds this many; live appends trim the
  * oldest back to it once the list exceeds it by `TRIM_SLACK`, unless the reader has paged up (`extended`). Releasing the transcript
  * (switching to another session) keeps its resident window, so coming back shows what was there. Only the least recently closed
@@ -69,6 +75,13 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     pagesMore: boolean;
     /** The reader asked for earlier events while the background pager's page was in flight: it is committed as soon as it is in. */
     wanted: boolean;
+    /**
+     * `prefix`: the session is still loading and its newest page (the durable prefix) is being read, with no subscription. `waiting`:
+     * read-only until its snapshot is loaded (`resumeLoaded`). `open`: subscribed at a loaded snapshot.
+     */
+    phase: "prefix" | "waiting" | "open";
+    /** Settles `started`. */
+    markStarted: (ok: boolean) => void;
   }
   /** A subagent's transcript that is open. `pending`: its history is being fetched, live events wait here. `failed`: it could not be loaded. */
   interface Sub {
@@ -267,6 +280,8 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     if (--e.n <= 0) {
       e.off();
       live.delete(key);
+      // A subagent's transcript that waits for a feed which never opened (closed while its session was loading) stops waiting.
+      e.markStarted(false);
       // Closed: it keeps its resident window (pages the reader added beyond it are dropped), so switching back shows what was
       // there. The least recently closed beyond CLOSED_KEEP are evicted to their newest few.
       shrink(key, RESIDENT);
@@ -309,7 +324,7 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     patch(key, { loading: true, error: undefined });
     try {
       const page = await api.history(host, { id, before: c + 1, limit: OPEN_PAGE, scope: MAIN, max_bytes: OPEN_BYTES });
-      settleOpen(key, entry, { events: page.events, hasMore: page.has_more });
+      settleOpen(key, entry, { events: page.events, hasMore: page.has_more, epoch: page.epoch ?? undefined });
     } catch (e) {
       settleOpen(key, entry, { hasMore: true, error: errorMessage(e) });
       return;
@@ -319,14 +334,14 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
   }
 
   /** Put the first page in with the live events held meanwhile; from here on live events are appended as they come. */
-  function settleOpen(key: SessionKey, entry: Feed, page: { events?: SessionEvent[]; hasMore: boolean; error?: string }) {
+  function settleOpen(key: SessionKey, entry: Feed, page: { events?: SessionEvent[]; hasMore: boolean; error?: string; epoch?: string }) {
     const held = entry.held ?? [];
     entry.held = null;
     store.set((s) => {
       const cur = s.transcripts[key];
       if (!cur) return s;
       const events = mergeByCursor(page.events ?? [], held);
-      return { ...s, transcripts: { ...s.transcripts, [key]: { ...cur, events, hasMore: page.hasMore, loading: false, error: page.error } } };
+      return { ...s, transcripts: { ...s.transcripts, [key]: { ...cur, events, hasMore: page.hasMore, loading: false, error: page.error, ...(page.epoch !== undefined ? { epoch: page.epoch } : {}) } } };
     });
   }
 
@@ -398,35 +413,99 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       return () => releaseFeed(key);
     }
     let started!: (ok: boolean) => void;
-    const entry: Feed = { n: 1, off: () => undefined, last: 0, started: new Promise<boolean>((r) => (started = r)), held: null, before: null, pages: null, pagesMore: false, wanted: false };
+    const entry: Feed = { n: 1, off: () => undefined, last: 0, started: new Promise<boolean>((r) => (started = r)), held: null, before: null, pages: null, pagesMore: false, wanted: false, phase: "open", markStarted: (ok) => started(ok) };
     live.set(key, entry);
     closed.delete(key);
-    const snapshot = store.get().sessions[key];
-    const existing = store.get().transcripts[key];
-    // Snapshot loaded and nothing held: subscribe from its cursor now, and read the newest page beside it (no waiting in between).
-    if (snapshot && !existing?.events.length) {
-      const c = snapshot.cursor;
-      entry.last = c;
-      entry.held = [];
-      entry.before = c + 1;
-      subscribe(key, entry);
-      started(true);
-      void openLatest(key, entry, c);
+    if (store.get().sessions[key]?.loaded) {
+      openAtSnapshot(key, entry);
       return () => releaseFeed(key);
     }
-    // Otherwise sequential: the latest page, then the subscription from its last cursor.
-    void (async () => {
-      const from = existing?.events.length ? lastCursor(existing.events) : await load(key, MAIN);
-      if (from == null || live.get(key) !== entry) return started(false);
-      entry.last = from;
-      subscribe(key, entry);
-      started(true);
-      // Reopened after it was evicted: page its own history back to the resident window, as a first open does. Older pages are
-      // prepended (the list holds the reader's place), so the reader never has to ask for them.
-      if (existing?.events.length) await pageInBackground(key, entry);
-      if (live.get(key) === entry) void reconcile(key, key, MAIN);
-    })();
+    // Still loading: whatever is held stays as it is, or the newest page of the durable prefix is read, and nothing is subscribed
+    // (a loading session publishes nothing). `resumeLoaded` opens it at its snapshot once that is loaded.
+    if (store.get().transcripts[key]?.events.length) entry.phase = "waiting";
+    else {
+      entry.phase = "prefix";
+      void readPrefix(key, entry);
+    }
     return () => releaseFeed(key);
+  }
+
+  /** The newest page of a loading session, read-only; then on to the snapshot if it was loaded meanwhile. */
+  async function readPrefix(key: SessionKey, entry: Feed) {
+    const { host, id } = splitKey(key);
+    patch(key, { loading: true, error: undefined });
+    try {
+      const page = await api.history(host, { id, limit: OPEN_PAGE, scope: MAIN, max_bytes: OPEN_BYTES });
+      if (live.get(key) !== entry) return;
+      patch(key, { events: page.events, hasMore: page.has_more, loading: false, epoch: page.epoch ?? undefined });
+    } catch (e) {
+      if (live.get(key) !== entry) return;
+      patch(key, { loading: false, error: errorMessage(e) });
+    }
+    entry.phase = "waiting";
+    resumeLoaded();
+  }
+
+  /** Open every transcript that waits read-only for its session to load, once its snapshot says it has. */
+  function resumeLoaded() {
+    const sessions = store.get().sessions;
+    for (const [key, entry] of live) {
+      if (entry.phase !== "waiting" || !sessions[key]?.loaded) continue;
+      // Marked now, so the store updates the open makes do not enter it again.
+      entry.phase = "open";
+      queueMicrotask(() => live.get(key) === entry && openAtSnapshot(key, entry));
+    }
+  }
+  store.subscribe(resumeLoaded);
+
+  /**
+   * Open at the loaded snapshot's cursor C: the subscription from C at once, and beside it either the newest page (nothing held) or,
+   * when a window is held, the forward page from the newest event held up to C that closes the gap between them.
+   */
+  function openAtSnapshot(key: SessionKey, entry: Feed) {
+    entry.phase = "open";
+    const c = store.get().sessions[key]!.cursor;
+    const held = store.get().transcripts[key];
+    entry.last = c;
+    entry.held = [];
+    entry.before = c + 1;
+    subscribe(key, entry);
+    entry.markStarted(true);
+    if (held?.events.length) void fillGap(key, entry, c, lastCursor(held.events), held.epoch);
+    else void openLatest(key, entry, c);
+  }
+
+  /**
+   * Reopen of a held window: the events after the newest one held and up to C, oldest first. A gap that does not fit one page, or one
+   * read in another epoch than the window (its cursors no longer line up), replaces the window with the newest page instead.
+   */
+  async function fillGap(key: SessionKey, entry: Feed, c: number, after: number, epoch: string | undefined) {
+    const { host, id } = splitKey(key);
+    let page;
+    try {
+      // Held up to C already (switching back to a transcript that was only closed): there is no gap to ask for.
+      page = after === c ? { events: [], has_more: false, epoch } : await api.history(host, { id, after, before: c + 1, limit: GAP_PAGE, scope: MAIN, max_bytes: GAP_BYTES });
+    } catch {
+      // The gap could not be read: what is held cannot be joined to the live events, so it is read afresh.
+      if (live.get(key) === entry) await openLatest(key, entry, c);
+      return;
+    }
+    if (live.get(key) !== entry) return;
+    if (page.has_more || (page.epoch ?? undefined) !== epoch) {
+      await openLatest(key, entry, c);
+      return;
+    }
+    const arrived = entry.held ?? [];
+    entry.held = null;
+    store.set((s) => {
+      const t = s.transcripts[key];
+      if (!t) return s;
+      return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, events: mergeByCursor(t.events, page.events, arrived), loading: false, error: undefined } } };
+    });
+    // Reopened after it was evicted: page its own history back to the resident window, as a first open does. Older pages are
+    // prepended (the list holds the reader's place), so the reader never has to ask for them.
+    if (live.get(key) === entry) await pageInBackground(key, entry);
+    if (live.get(key) === entry) void reconcile(key, key, MAIN);
   }
 
   /**

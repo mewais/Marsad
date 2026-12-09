@@ -28,6 +28,8 @@ export interface Entry {
   queue?: { input: InputId; text: string; held: boolean }[];
   /** Counts the turns started: a scripted step of a turn that was interrupted or ended does nothing. */
   turn?: number;
+  /** The epoch of the session's log (`HistoryPage.epoch`); "e1" when unset. A test bumps it to stand for a log rewritten from scratch. */
+  epoch?: string;
   /** The next start of a process for this session fails with this reason (a test sets it; it clears itself). */
   continueFails?: string;
 }
@@ -58,6 +60,19 @@ export function tailPage<T>(all: readonly T[], limit: number, maxBytes?: number 
     bytes += sizeOf(all[start]);
   }
   return { items: all.slice(start), has_more: start > 0 };
+}
+
+/** The first `limit` items of `all` that fit `maxBytes` (a forward page, cut like `tailPage`). `has_more`: newer items remain. */
+export function headPage<T>(all: readonly T[], limit: number, maxBytes?: number | null): { items: T[]; has_more: boolean } {
+  const budget = maxBytes ?? DEFAULT_PAGE_BYTES;
+  let bytes = 0;
+  let end = 0;
+  while (end < all.length && end < limit) {
+    if (end >= 1 && bytes >= budget) break;
+    bytes += sizeOf(all[end]);
+    end += 1;
+  }
+  return { items: all.slice(0, end), has_more: end < all.length };
 }
 
 /**
@@ -456,6 +471,11 @@ export class SessionSim {
   setPhase(e: Entry, phase: SessionSnapshot["phase"], cause: PhaseCause = { kind: "other" }) {
     this.emit(e, { kind: "phase", phase, cause });
     this.patch(e, { phase, last_activity_ms: this.h.now() });
+  }
+
+  /** `n` assistant output events in one synchronous burst, as a subscription delivers a busy turn (tests). */
+  burst(e: Entry, n: number) {
+    for (let i = 0; i < n; i++) this.emit(e, { kind: "agent", event: { type: "assistant_delta", text: `burst ${i}`, message_id: `burst-${e.events.length}` } } as SessionEventKind);
   }
 
   emit(e: Entry, kind: SessionEventKind) {

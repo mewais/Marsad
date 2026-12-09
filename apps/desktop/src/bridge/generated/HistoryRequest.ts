@@ -4,7 +4,11 @@ import type { SessionId } from "./SessionId";
 
 /**
  * `session.history`: the events with `cursor < before` (all when `None`), the last `limit` of
- * them.
+ * them; or, with `after`, the first `limit` of the events with `after < cursor` (and
+ * `cursor < before` when given), a forward page.
+ *
+ * Pages serve what the session's event log holds now, never waiting for it to catch up with
+ * the journal: while a session loads, a page is the log's durable prefix.
  */
 export type HistoryRequest = { id: SessionId, before?: number | null, limit: number, 
 /**
@@ -24,4 +28,11 @@ earlier?: boolean,
  * Byte budget of the page, see [`page_budget`]. A page stops once it has read this many
  * bytes of the log, after at least one item, so it may exceed the budget by one event.
  */
-max_bytes?: number | null, };
+max_bytes?: number | null, 
+/**
+ * A forward page: the events with `after < cursor` (and `cursor < before` when given),
+ * oldest first, the first `limit` of them (cut by `max_bytes` the same way). `has_more`
+ * then says whether newer events (below `before`, when given) remain. Pages forward from a
+ * held window to fill the gap up to the live position.
+ */
+after?: number | null, };
