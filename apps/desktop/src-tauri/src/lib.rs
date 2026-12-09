@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod bridge;
+pub mod cache;
 pub mod connection;
 pub mod diag;
 pub mod native;
@@ -122,6 +123,8 @@ pub fn run() {
             let cfg = client_config(app.path().resource_dir().ok());
             let client = tauri::async_runtime::block_on(async { MarsadClient::connect(cfg) });
             app.manage(bridge::Shell::new(client, handle.clone()));
+            let cache_root = cache::transcripts_root(app.path().app_cache_dir().ok());
+            app.manage(cache::Cache::new(cache_root));
             if let Err(e) = tray::create(&handle) {
                 // Linux without an AppIndicator host has none; the app runs without it.
                 diag::failed("tray_create", &e);

@@ -3,7 +3,7 @@
 //! pick files to attach and read them (only files the user picked), save downloads into
 //! the Downloads folder (only files this shell created there), save a file the user names
 //! (`download_choose`, then chunks as for downloads), and save an exported diagnostics file
-//! where the user says (`export_save`).
+//! where the user says (`export_save`), and the transcript cache (`cache.*`, see [`crate::cache`]).
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -166,10 +166,13 @@ pub async fn call(app: &AppHandle, method: &str, p: Value) -> Result<Value, Brid
         }
         "export_save" => exports::save(app, args(p)?).await,
         "window_surface" => crate::surface::window_surface(app, args(p)?).await,
-        other => Err(BridgeError::new(
-            "method_not_found",
-            format!("unknown method `desktop.{other}`"),
-        )),
+        other => match other.strip_prefix("cache.") {
+            Some(c) => crate::cache::call(app, c, p).await,
+            None => Err(BridgeError::new(
+                "method_not_found",
+                format!("unknown method `desktop.{other}`"),
+            )),
+        },
     }
 }
 
