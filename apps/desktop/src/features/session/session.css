@@ -21,7 +21,7 @@
 /* Reserve the scrollbar's space so it appearing/disappearing as the list grows never reflows row widths (which would re-measure
    row heights and jitter the virtual list under the reader). */
 .transcript{flex:1;overflow-anchor:none;scrollbar-gutter:stable}
-.tr-item{box-sizing:border-box;max-width:888px;margin:0 auto;padding:0 34px 12px}
+.tr-item{box-sizing:border-box;max-width:var(--transcript-max, 888px);margin:0 auto;padding:0 34px 12px}
 .tr-item:empty{padding:0}
 .tr-head{padding-top:16px}
 .tr-tail{padding-bottom:8px}
@@ -85,8 +85,8 @@
 .subag{border:1px solid var(--line);border-left:3px solid var(--d-oc);border-radius:var(--r2);background:var(--surface);padding:8px 12px;display:flex;flex-direction:column;gap:6px}
 .subag-h{display:flex;align-items:center;gap:8px;font-size:12px}
 .subag ul{margin:0;padding-left:18px;font-size:12px;color:var(--fg-2)}
-.composer-wrap{padding:8px 24px 14px;position:relative;min-width:0}
-.composer{max-width:820px;width:100%;min-width:0;margin:0 auto;border:1px solid var(--line-2);border-radius:var(--r3);background:var(--card);box-shadow:var(--shadow-sm);position:relative}
+.composer-wrap{box-sizing:border-box;width:100%;max-width:var(--transcript-max, 888px);margin:0 auto;padding:8px 34px 14px;position:relative;min-width:0}
+.composer{width:100%;min-width:0;margin:0 auto;border:1px solid var(--line-2);border-radius:var(--r3);background:var(--card);box-shadow:var(--shadow-sm);position:relative}
 .composer textarea{display:block;width:100%;min-width:0;border:0;background:transparent;resize:none;outline:0;padding:10px 12px 4px;font-size:13px;color:var(--fg);height:44px}
 .composer textarea::placeholder{color:var(--fg-3)}
 .comp-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 6px 6px;min-width:0}
@@ -142,9 +142,9 @@
 .wk-meta{display:flex;align-items:center;gap:8px;font-size:11px;padding-left:24px;min-height:24px}
 
 /* Expandable subagent strip directly above the composer. */
-.substrip-wrap{padding:6px 24px 0;flex:none;min-width:0}
+.substrip-wrap{box-sizing:border-box;width:100%;max-width:var(--transcript-max, 888px);margin:0 auto;padding:6px 34px 0;flex:none;min-width:0}
 .substrip-wrap:has(+ .subfoot){padding-bottom:8px}
-.substrip{max-width:820px;width:100%;min-width:0;margin:0 auto;border:1px solid var(--line);border-radius:var(--r2);background:var(--surface);overflow:hidden}
+.substrip{width:100%;min-width:0;margin:0 auto;border:1px solid var(--line);border-radius:var(--r2);background:var(--surface);overflow:hidden}
 .substrip[data-open]{border-color:var(--line-2);box-shadow:var(--shadow-sm)}
 .substrip-head{display:flex;align-items:center;gap:8px;padding:2px 6px 2px 4px;min-height:30px;min-width:0;flex-wrap:wrap}
 .substrip-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:4px;font-size:12px;color:var(--fg-2);text-align:left}
@@ -170,6 +170,6 @@
 .substeer-input{flex:1 1 240px;min-width:0;padding:5px 9px;border:1px solid var(--line-2);border-radius:var(--r2);background:var(--surface);color:var(--fg);font:inherit;font-size:13px}
 /* Sized and inset like a transcript row (.tr-item) so it sits on the transcript column, never over the sidebar. The old negative
    side margins pushed it 20px past the column edge and into the right sidebar. */
-.sd-external{box-sizing:border-box;width:100%;max-width:888px;min-width:0;margin:0 auto;padding:6px 34px;overflow-wrap:anywhere}
+.sd-external{box-sizing:border-box;width:100%;max-width:var(--transcript-max, 888px);min-width:0;margin:0 auto;padding:6px 34px;overflow-wrap:anywhere}
 .sd-external .bt{overflow-wrap:anywhere}
 .sd-external-x{flex:none;margin-left:auto;font-size:16px;line-height:1}

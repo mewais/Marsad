@@ -3,7 +3,7 @@ import { errorMessage } from "../../bridge/api";
 import type { DaemonInfo, JsonValue, NotificationPrefs } from "../../bridge/wire";
 import { applyTheme, loadTheme, type ThemeChoice } from "../../lib/theme";
 import { applySurface, clampStrength, loadSurface, surfaceSupport, type SurfaceChoice } from "../../lib/surface";
-import { BUILTINS, DEFAULT_SCHEME, importVsCodeTheme, loadCustomSchemes, loadSchemeChoice, type Scheme } from "../../lib/scheme";
+import { applyTranscriptWidth, BUILTINS, cacheTranscriptWidth, DEFAULT_SCHEME, importVsCodeTheme, loadCustomSchemes, loadSchemeChoice, loadTranscriptWidth, parseTranscriptWidth, type Scheme, type TranscriptWidth } from "../../lib/scheme";
 import { inShell } from "../../lib/shell";
 import { toast } from "../../ui";
 import { useStore } from "../../lib/store";
@@ -194,6 +194,16 @@ function Loaded({ keys, children }: { keys: LoadKey[]; children: React.ReactNode
 
 function General() {
   const { value: theme, set: setThemeSetting, pending: themePending } = useSetting<string>("theme", loadTheme());
+  const { value: widthSetting, set: setWidthSetting, pending: widthPending } = useSetting<string>("transcript.width", loadTranscriptWidth());
+  const transcriptWidth = parseTranscriptWidth(widthSetting);
+  const setTranscriptWidth = async (w: TranscriptWidth) => {
+    applyTranscriptWidth(w);
+    cacheTranscriptWidth(w);
+    if (!(await setWidthSetting(w))) {
+      applyTranscriptWidth(transcriptWidth);
+      cacheTranscriptWidth(transcriptWidth);
+    }
+  };
   const { value: driver, set: setDriver, pending: driverPending } = useSetting<string>("defaults.driver", "");
   const { value: host, set: setHost, pending: hostPending } = useSetting<string>("defaults.host", "");
   const drivers = useAppState((s) => s.drivers);
@@ -237,11 +247,13 @@ function General() {
           <input type="range" className="range" min={0} max={100} step={5} value={draft ?? clampStrength(strength)} aria-label="Translucency" aria-busy={strengthPending || undefined}
             onChange={(e) => { const n = Number(e.target.value); setDraft(n); applySurface("translucent", n, support); }}
             onPointerUp={() => void commitStrength()} onKeyUp={() => void commitStrength()} onBlur={() => void commitStrength()} /></div> : null}
+        <div className="setrow"><div className="setrow-t"><div className="h3">Transcript width</div><div className="faint small">Maximum width of the conversation column: Comfortable (888px), Wide (1200px), or Full width (no cap).</div></div>
+          <Segmented<TranscriptWidth> label="Transcript width" value={transcriptWidth} onChange={(w) => void setTranscriptWidth(w)} options={[{ value: "comfortable", label: "Comfortable", title: "888px" }, { value: "wide", label: "Wide", title: "1200px" }, { value: "full", label: "Full width", title: "No cap" }]} /></div>
         <div className="setrow"><div className="setrow-t"><div className="h3">Default agent</div><div className="faint small">Preselected in New session when it is installed on the host.</div></div>
           <Select label="Default agent" blocked={driverPending ? "Saving…" : null} value={driver || "-"} options={[{ value: "-", label: "First installed" }, ...order.map((d) => ({ value: d, label: drivers[d]?.displayName ?? d }))]} onChange={(v) => void setDriver(v === "-" ? "" : v)} /></div>
         <div className="setrow"><div className="setrow-t"><div className="h3">Default host</div><div className="faint small">Preselected in New session when it is connected.</div></div>
           <Select label="Default host" blocked={hostPending ? "Saving…" : null} value={host || "-"} options={[{ value: "-", label: "First connected" }, ...hosts.map((h) => ({ value: h.id, label: h.name, description: linkView(h.link, h.authPrompt).word }))]} onChange={(v) => void setHost(v === "-" ? "" : v)} /></div>
-        {themePending || surfacePending ? <div className="faint small" role="status"><Icon name="working" size="xs" spin /> Saving…</div> : null}
+        {themePending || surfacePending || widthPending ? <div className="faint small" role="status"><Icon name="working" size="xs" spin /> Saving…</div> : null}
       </Card>
       <SchemePicker />
       </Loaded>

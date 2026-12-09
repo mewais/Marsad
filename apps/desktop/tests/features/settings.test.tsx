@@ -1,7 +1,10 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import pkg from "../../package.json";
+import { App } from "../../src/App";
+import { loadTranscriptWidth } from "../../src/lib/scheme";
+import { memoryHistory } from "../../src/router";
 import { hold, mountApp, quietBackend, renderApp } from "../helpers";
 
 async function settings(s: string) {
@@ -228,5 +231,71 @@ describe("settings are what the hub has", () => {
     act(() => h.reject({ code: "internal", message: "read-only" }));
     await screen.findByText("read-only");
     await waitFor(() => expect(document.documentElement.hasAttribute("data-theme")).toBe(false));
+  });
+});
+
+describe("transcript width", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.style.removeProperty("--transcript-max");
+  });
+
+  it("default_is_comfortable", async () => {
+    expect(loadTranscriptWidth()).toBe("comfortable");
+    localStorage.setItem("marsad.transcript.width", "bogus");
+    expect(loadTranscriptWidth()).toBe("comfortable");
+
+    await settings("general");
+    const group = await screen.findByRole("group", { name: "Transcript width" });
+    expect(within(group).getByRole("button", { name: "Comfortable" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "Wide" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(group).getByRole("button", { name: "Full width" })).toHaveAttribute("aria-pressed", "false");
+    expect(document.documentElement.style.getPropertyValue("--transcript-max")).toBe("888px");
+  });
+
+  it("width_setting_sets_css_variable", async () => {
+    const user = userEvent.setup();
+    const { backend } = await settings("general");
+    const group = await screen.findByRole("group", { name: "Transcript width" });
+
+    await user.click(within(group).getByRole("button", { name: "Wide" }));
+    expect(document.documentElement.style.getPropertyValue("--transcript-max")).toBe("1200px");
+    await waitFor(() => expect(backend.requests.find((r) => r.method === "store.settings.set")?.params).toEqual({ key: "transcript.width", value: "wide" }));
+
+    await user.click(within(group).getByRole("button", { name: "Full width" }));
+    expect(document.documentElement.style.getPropertyValue("--transcript-max")).toBe("none");
+    await waitFor(() => expect(backend.requests.filter((r) => r.method === "store.settings.set").slice(-1)[0]?.params).toEqual({ key: "transcript.width", value: "full" }));
+
+    await user.click(within(group).getByRole("button", { name: "Comfortable" }));
+    expect(document.documentElement.style.getPropertyValue("--transcript-max")).toBe("888px");
+  });
+
+  it("width_setting_persists", async () => {
+    const user = userEvent.setup();
+    const { backend } = await settings("general");
+    const group = await screen.findByRole("group", { name: "Transcript width" });
+
+    await user.click(within(group).getByRole("button", { name: "Wide" }));
+    await waitFor(() => expect(backend.hub.settings["transcript.width"]).toBe("wide"));
+    expect(localStorage.getItem("marsad.transcript.width")).toBe("wide");
+
+    cleanup();
+    document.documentElement.style.removeProperty("--transcript-max");
+
+    const r2 = await renderApp("/inbox", backend);
+    act(() => r2.history.push("/settings?s=general"));
+    const group2 = await screen.findByRole("group", { name: "Transcript width" });
+    expect(within(group2).getByRole("button", { name: "Wide" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--transcript-max")).toBe("1200px"));
+
+    cleanup();
+    document.documentElement.style.removeProperty("--transcript-max");
+    localStorage.setItem("marsad.transcript.width", "full");
+    expect(loadTranscriptWidth()).toBe("full");
+    const backendEmpty = quietBackend();
+    render(<App backend={backendEmpty} history={memoryHistory("/settings?s=general")} />);
+    const group3 = await screen.findByRole("group", { name: "Transcript width" });
+    expect(within(group3).getByRole("button", { name: "Full width" })).toHaveAttribute("aria-pressed", "true");
+    expect(document.documentElement.style.getPropertyValue("--transcript-max")).toBe("none");
   });
 });

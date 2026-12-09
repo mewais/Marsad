@@ -451,3 +451,40 @@ export function themeIsDark(theme: string | undefined): boolean {
     return true;
   }
 }
+
+/* ----------------------------------------------------------------- transcript width */
+
+export type TranscriptWidth = "comfortable" | "wide" | "full";
+export const DEFAULT_TRANSCRIPT_WIDTH: TranscriptWidth = "comfortable";
+export const TRANSCRIPT_WIDTH_VALUES: Record<TranscriptWidth, string> = {
+  comfortable: "888px",
+  wide: "1200px",
+  full: "none",
+};
+const KEY_TRANSCRIPT_WIDTH = "marsad.transcript.width";
+
+export function parseTranscriptWidth(v: unknown): TranscriptWidth {
+  if (v === "wide" || v === "full" || v === "comfortable") return v;
+  return DEFAULT_TRANSCRIPT_WIDTH;
+}
+
+export function loadTranscriptWidth(): TranscriptWidth {
+  try {
+    return parseTranscriptWidth(localStorage.getItem(KEY_TRANSCRIPT_WIDTH));
+  } catch {
+    return DEFAULT_TRANSCRIPT_WIDTH;
+  }
+}
+
+export function cacheTranscriptWidth(w: TranscriptWidth) {
+  try {
+    localStorage.setItem(KEY_TRANSCRIPT_WIDTH, w);
+  } catch {
+    /* storage unavailable: the hub setting still applies once it arrives */
+  }
+}
+
+export function applyTranscriptWidth(w: TranscriptWidth) {
+  const el = document.documentElement;
+  el.style.setProperty("--transcript-max", TRANSCRIPT_WIDTH_VALUES[parseTranscriptWidth(w)]);
+}

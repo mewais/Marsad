@@ -9,7 +9,7 @@ import { GlobalDialogs } from "./GlobalDialogs";
 import { PreviewHost } from "../features/media/PreviewHost";
 import { applyTheme, loadTheme } from "../lib/theme";
 import { applySurface, clampStrength, loadSurface, surfaceSupport } from "../lib/surface";
-import { applyScheme, cacheSchemeChoice, loadCustomSchemes, loadSchemeChoice, resolveScheme, themeIsDark, type Scheme } from "../lib/scheme";
+import { applyScheme, applyTranscriptWidth, cacheSchemeChoice, cacheTranscriptWidth, loadCustomSchemes, loadSchemeChoice, loadTranscriptWidth, parseTranscriptWidth, resolveScheme, themeIsDark, type Scheme } from "../lib/scheme";
 import { useStore } from "../lib/store";
 import { CommandPalette } from "./CommandPalette";
 import { ConnectionBanner } from "./ConnectionBanner";
@@ -41,6 +41,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const t = typeof theme === "string" ? theme : loadTheme();
     applyScheme(resolveScheme(choice, custom, themeIsDark(t)));
   }, [schemeChoice, schemeCustom, theme]);
+  const widthSetting = useAppState((s) => s.settings["transcript.width"]);
+  useEffect(() => {
+    const w = typeof widthSetting === "string" ? parseTranscriptWidth(widthSetting) : loadTranscriptWidth();
+    cacheTranscriptWidth(w);
+    applyTranscriptWidth(w);
+  }, [widthSetting]);
   // The window background, likewise: the native backdrop follows the choice, the CSS also the
   // strength and what the window turned out to support.
   const api = useApi();
