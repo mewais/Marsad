@@ -3,9 +3,11 @@ import { errorMessage } from "../bridge/api";
 import type { FleetEvent, FleetHost, HostId, InventoryReply, SessionSnapshot, WorkstreamsEvent } from "../bridge/wire";
 import { sessionKey } from "../bridge/wire";
 import { makeDriver } from "../ui/DriverBadge";
+import { clock } from "../lib/todayCost";
 import { linkView, type HostState } from "./hosts";
 import type { Feeds } from "./feeds";
 import { LOADING, READY, type AppState, type AppStore, type HubLink, type LoadKey } from "./model";
+import { withToday } from "./today";
 
 const toHost = (f: FleetHost): HostState => ({
   entry: f.host,
@@ -222,7 +224,7 @@ export function connectStore(store: AppStore, api: Api, feeds: Feeds): Controlle
     api.subscribe.fleet((e) => {
       // A host whose link comes back (it was not up before this event) gets its ended feeds started again.
       const before = e?.kind === "link" ? store.get().hosts[e.host] : undefined;
-      store.set((s) => applyFleet(s, e));
+      store.set((s) => withToday(s, applyFleet(s, e), clock.now()));
       if (before && e?.kind === "link" && e.state.state === "connected" && !linkView(before.link).connected) feeds.retryHost(e.host);
       if (e?.kind === "host_removed") {
         // The host's inventory and session-event subscriptions are gone with it; clear their errors so the banner does not stay.

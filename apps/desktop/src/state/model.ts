@@ -3,6 +3,7 @@ import type { DriverDescriptor } from "../ui/DriverBadge";
 import type { DiagTailParams, DriverInventory, ExportStatus, GitSummary, HostId, NotificationPrefs, SeenMark, SessionEvent, SessionKey, SessionSnapshot, TrailItem, UiEvent, WorkstreamView } from "../bridge/wire";
 import type { DiagRecord, TailKeep } from "../lib/diagRecord";
 import { createStore } from "../lib/store";
+import { emptyTodayLedger, type TodayLedger } from "../lib/todayCost";
 import type { HostState } from "./hosts";
 
 /** One list of a transcript's events as loaded here. */
@@ -148,6 +149,8 @@ export interface AppState {
   notifications: NotificationPrefs | null;
   /** Valid once `loads.settings` is ready; written only from the daemon's replies. */
   settings: Record<string, unknown>;
+  /** Each session's cost today, as subtraction from its first sighting today (`lib/todayCost`). */
+  today: TodayLedger;
   /** The last `APP_EVENTS_KEEP` things the app recorded of its own acts, oldest first. */
   appEvents: AppEventRec[];
   diagLog: DiagLogState;
@@ -180,6 +183,7 @@ export function initialState(partial: Partial<AppState> = {}): AppState {
     workstreamsLoaded: false,
     notifications: null,
     settings: {},
+    today: emptyTodayLedger(""),
     appEvents: [],
     diagLog: { failed: 0 },
     trails: {},

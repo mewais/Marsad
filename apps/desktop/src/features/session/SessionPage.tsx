@@ -169,7 +169,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
             <span className="kv ctx">Context <span className="bar"><i style={{ width: `${Math.round(usage.contextPct)}%` }} /></span><span className="tnum">{Math.round(usage.contextPct)}%</span></span>
           ) : null}
           {snap.background_running > 0 && !v.backgroundOnly ? <span className="kv" data-testid="background-running"><Icon name="working" size="sm" spin className="c-working" />{snap.background_running} background task{snap.background_running === 1 ? "" : "s"} running</span> : null}
-          <span className="kv"><Icon name="coin" size="sm" /><span className="tnum">{usage.reportsCost ? money(usage.cost) : "n/a"}</span><span className="faint">· {mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`}</span></span>
+          <span className="kv"><Icon name="coin" size="sm" /><span className="tnum" data-testid="header-cost">{usage.reportsCost ? money(usage.cost) : "n/a"}</span><span className="faint">· {mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`}</span></span>
         </div>
         {v.stale ? <div className="banner warn sd-stale" role="status" data-testid="stale-note"><Icon name="clock" size="sm" /><div className="bt"><b>Last known state.</b> <span>{reach}</span></div></div> : null}
         <ForkedBanner host={host} snap={snap} />

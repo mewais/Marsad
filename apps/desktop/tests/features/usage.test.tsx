@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { SessionEvent, SessionSnapshot } from "../../src/bridge/wire";
 import { createTranscriptFold } from "../../src/features/session/transcript";
+import { money } from "../../src/lib/format";
 import { cachePercent, usageSummary } from "../../src/features/session/usage";
 import { quietBackend, renderApp, sessionByName } from "../helpers";
 
@@ -79,26 +80,24 @@ describe("one cache percentage", () => {
     expect(cachePercent({ input_tokens: 0, cache_read_tokens: 50, cache_creation_tokens: 0 })).toBe(100);
   });
 
-  it("the sidebar shows exactly usageSummary's figure, taken from the live report once it has caught up", () => {
+  it("the snapshot's usage is what a session shows once no turn runs, whatever a stale live report says", () => {
     const base = { usage: { input_tokens: 100, output_tokens: 10, cache_read_tokens: 100, cache_creation_tokens: 100, cost_usd: 1 }, turns_completed: 2, capabilities: { cost: true, usage: true }, context_pct: 30 } as unknown as SessionSnapshot;
     expect(usageSummary(base)).toMatchObject({ promptTokens: 300, cachePct: 33, cost: 1, turns: 2, contextPct: 30 });
-    const live = { ...base, live_usage: { input_tokens: 100, output_tokens: 20, cache_read_tokens: 300, cache_creation_tokens: 100, cost_usd: 1.5 } } as SessionSnapshot;
-    expect(usageSummary(live)).toMatchObject({ promptTokens: 500, cachePct: 60, outputTokens: 20, cost: 1.5 });
-    // A live report older than the totals does not win.
-    const behind = { ...base, live_usage: { input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0.1 } } as SessionSnapshot;
-    expect(usageSummary(behind).cost).toBe(1);
+    // A live report left over from the last turn is not shown: no turn is running, so the settled totals are.
+    const stale = { ...base, live_usage: { input_tokens: 100, output_tokens: 20, cache_read_tokens: 300, cache_creation_tokens: 100, cost_usd: 1.5 } } as SessionSnapshot;
+    expect(usageSummary(stale)).toMatchObject({ promptTokens: 300, cachePct: 33, outputTokens: 10, cost: 1 });
   });
 
-  it("a cost-only live report (Kilo: cost before its token counts catch up) is shown once its cost is ahead of the totals", () => {
-    const base = { usage: { input_tokens: 100, output_tokens: 10, cache_read_tokens: 100, cache_creation_tokens: 100, cost_usd: 1 }, turns_completed: 2, capabilities: { cost: true, usage: true }, context_pct: 30 } as unknown as SessionSnapshot;
-    const costOnly = { ...base, live_usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 1.25 } } as SessionSnapshot;
-    expect(usageSummary(costOnly)).toMatchObject({ cost: 1.25 });
-    // Equal cost is not behind: it is the same figure, and the live report wins as the newer one.
-    const equal = { ...base, live_usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 1 } } as SessionSnapshot;
-    expect(usageSummary(equal).cost).toBe(1);
-    // A cost below the totals, with no tokens caught up, is still behind.
-    const lower = { ...base, live_usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0.5 } } as SessionSnapshot;
-    expect(usageSummary(lower)).toMatchObject({ cost: 1, promptTokens: 300 });
+  it("the live report is shown while a turn runs, and the totals are not compared against it", () => {
+    const base = { usage: { input_tokens: 100, output_tokens: 10, cache_read_tokens: 100, cache_creation_tokens: 100, cost_usd: 1 }, turns_completed: 2, capabilities: { cost: true, usage: true }, context_pct: 30, turn: { started_at_ms: 0 } } as unknown as SessionSnapshot;
+    const live = { ...base, live_usage: { input_tokens: 100, output_tokens: 20, cache_read_tokens: 300, cache_creation_tokens: 100, cost_usd: 1.5 } } as SessionSnapshot;
+    expect(usageSummary(live)).toMatchObject({ promptTokens: 500, cachePct: 60, outputTokens: 20, cost: 1.5, turns: 2, contextPct: 30 });
+    // A live report that is smaller than the totals is still the agent's current figure while its turn runs.
+    const lower = { ...base, live_usage: { input_tokens: 10, output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, cost_usd: 0.1 } } as SessionSnapshot;
+    expect(usageSummary(lower)).toMatchObject({ cost: 0.1, promptTokens: 10 });
+    // A running turn with no live report yet shows the totals.
+    const none = { ...base, live_usage: null } as SessionSnapshot;
+    expect(usageSummary(none)).toMatchObject({ cost: 1, promptTokens: 300 });
   });
 
   it("says when the agent does not report cost or usage instead of showing zeros", async () => {
@@ -141,5 +140,28 @@ describe("compaction and rate-limit notices are transcript items", () => {
     const warn = await screen.findByText(/Rate limit: allowed_warning/);
     expect(warn.closest("[role=status]")).not.toBeNull();
     await waitFor(() => expect(screen.queryByText("Usage")).toBeNull());
+  });
+});
+
+describe("one cost for a session on every surface", () => {
+  it("header_sidebar_inbox_show_the_same_cost: the agent's live figure while its turn runs, on the header, the sidebar and the inbox alike", async () => {
+    const backend = quietBackend();
+    const s = sessionByName(backend, "migrate-auth-middleware");
+    const snap = backend.snapshot(s.host, s.id);
+    const live = { ...snap.usage, cost_usd: snap.usage.cost_usd + 2.5 };
+    // A turn running, with the agent's live report ahead of the settled totals (republished, as the runtime would).
+    backend.patchSession(s.host, s.id, { turn: { started_at_ms: Date.now() } as unknown as SessionSnapshot["turn"], live_usage: live });
+    const expected = money(live.cost_usd);
+    expect(expected).not.toBe(money(snap.usage.cost_usd));
+
+    const session = await renderApp(`/session/${s.host}/${s.id}`, backend);
+    await screen.findByRole("heading", { name: "migrate-auth-middleware" });
+    expect(screen.getByTestId("header-cost")).toHaveTextContent(expected);
+    expect(within(side()).getByTestId("side-cost")).toHaveTextContent(expected);
+
+    session.unmount();
+    await renderApp("/inbox", backend);
+    const row = document.querySelector(`.ibx-item[data-session="${s.key}"]`) as HTMLElement;
+    expect(row.querySelector(".cost")).toHaveTextContent(expected);
   });
 });

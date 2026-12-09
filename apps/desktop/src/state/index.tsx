@@ -3,6 +3,7 @@ import type { Backend } from "../bridge/backend";
 import { createApi, type Api } from "../bridge/api";
 import type { HostId, SessionKey } from "../bridge/wire";
 import { shallowEqual, useStore } from "../lib/store";
+import { clock, loadTodayLedger } from "../lib/todayCost";
 import { createActions, type Actions } from "./actions";
 import { connectStore } from "./controller";
 import { createDiagLog, createTracer, withRpcOutcomes } from "./diaglog";
@@ -44,7 +45,7 @@ export interface AppContextValue {
 const Ctx = createContext<AppContextValue | null>(null);
 
 export function createApp(backend: Backend, partial?: Partial<AppState>): AppContextValue & { dispose: () => void } {
-  const store = createAppStore(partial);
+  const store = createAppStore({ today: loadTodayLedger(clock.now()), ...partial });
   const diag = createDiagLog(store, backend);
   // Every request that carries a trace has its outcome recorded as it passes through here.
   const api = createApi(withRpcOutcomes(backend, diag.log));

@@ -2,6 +2,7 @@ import { permissionKind } from "../lib/gatewords";
 import type { DriverInventory, GitSummary, HostId, ModelInfo, NotContinuable, PendingGate, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
 import { sessionKey } from "../bridge/wire";
 import { basename } from "../lib/format";
+import { shownUsage } from "../lib/shownUsage";
 import { phaseToStatus, type StatusKey } from "../ui/status";
 import type { SelectOption } from "../ui/Select";
 
@@ -190,7 +191,7 @@ export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | und
     branch: git?.branch ?? "",
     workstream,
     lastMs: s.last_activity_ms,
-    cost: s.usage.cost_usd,
+    cost: shownUsage(s).cost_usd,
     line: sessionLine(s),
     stat: diffStat(git),
     unseen,

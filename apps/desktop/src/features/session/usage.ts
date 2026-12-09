@@ -1,4 +1,5 @@
 import type { ModelUsage, SessionSnapshot, Usage } from "../../bridge/wire";
+import { shownUsage } from "../../lib/shownUsage";
 
 /**
  * Share of the prompt tokens that came from the provider's cache, in whole percent:
@@ -30,10 +31,7 @@ export interface UsageSummary {
 
 /** Every usage figure of a session in one place: the session sidebar and the header both read it. */
 export function usageSummary(snap: SessionSnapshot): UsageSummary {
-  // The live report is newer than the last completed turn's totals once it has caught up with them: by its
-  // token counts, or, for an agent whose live report carries cost before its token counts (Kilo), by its cost.
-  const live = snap.live_usage;
-  const u = live && (live.input_tokens >= snap.usage.input_tokens || live.cost_usd >= snap.usage.cost_usd) ? live : snap.usage;
+  const u = shownUsage(snap);
   return {
     reportsCost: snap.capabilities.cost,
     reportsUsage: snap.capabilities.usage,

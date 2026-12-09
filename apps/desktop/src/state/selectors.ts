@@ -5,6 +5,7 @@ import { STATUS_ORDER, type StatusKey } from "../ui/status";
 import { buildView, type SessionView } from "./domain";
 import { hostView, hubView, linkView, type HostView } from "./hosts";
 import type { AppState } from "./model";
+import { clock, localDate, todayCostOf } from "../lib/todayCost";
 import { heldLink, type HeldLink, type SignInQuestion, type WaitingHost } from "./signin";
 
 const wsIndex = new WeakMap<Record<string, WorkstreamView>, Map<SessionKey, string>>();
@@ -113,22 +114,24 @@ export interface Counts {
   /** Hosts that wait for the user to sign in (live fleet only): the hub does not reconnect them by itself. */
   hostsWaiting: number;
   total: number;
+  /** Cost today across the live sessions (see `lib/todayCost`); 0 on a date the ledger does not hold. */
   todayCost: number;
+  /** Sessions with a cost today, or active today. */
   todaySessions: number;
 }
 
-export function selectCounts(s: AppState): Counts {
+export function selectCounts(s: AppState, now: Date = clock.now()): Counts {
   const c: Counts = { needs: 0, failed: 0, done: 0, working: 0, idle: 0, ended: 0, stale: 0, hostsWaiting: heldHosts(s).length, total: 0, todayCost: 0, todaySessions: 0 };
-  const midnight = new Date();
+  const date = localDate(now);
+  const midnight = new Date(now);
   midnight.setHours(0, 0, 0, 0);
   for (const key of Object.keys(s.sessions)) {
     const v = selectView(s, key)!;
     c[v.stale ? "stale" : v.status]++;
     c.total++;
-    if (v.lastMs >= midnight.getTime()) {
-      c.todayCost += v.cost;
-      c.todaySessions++;
-    }
+    const today = todayCostOf(s.today, date, key);
+    c.todayCost += today;
+    if (today > 0 || v.lastMs >= midnight.getTime()) c.todaySessions++;
   }
   c.todayCost = Math.round(c.todayCost * 100) / 100;
   return c;

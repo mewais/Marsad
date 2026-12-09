@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { WorkstreamNode, WorkstreamView } from "../../bridge/wire";
 import { basename, money } from "../../lib/format";
+import { shownUsage } from "../../lib/shownUsage";
 import { useAppState, useStaleHosts } from "../../state";
 import { DriverBadge, Icon, STATUS, makeDriver } from "../../ui";
 import type { Rect } from "./route";
@@ -56,7 +57,7 @@ export const GraphNode = memo(function GraphNode({ view, node, rect, design, sel
           <div className="row">
             {meta ? <span className={`st ${st.status}${st.stale ? " stale" : ""}`}><Icon name={meta.icon} size="sm" spin={st.status === "working" && !st.stale} />{st.word}</span> : <span className="st idle"><Icon name={st.status === "launching" ? "working" : "idle"} size="sm" spin={st.status === "launching"} />{st.word}</span>}
             <span className="sp" />
-            <span className="tnum">{money(snap?.usage.cost_usd ?? 0)}</span>
+            <span className="tnum">{money(snap ? shownUsage(snap).cost_usd : 0)}</span>
           </div>
           {task ? (
             <div className="task"><span className="fg ell">{task.task.instruction}</span><span className="ell">{taskWords(task)}</span></div>
