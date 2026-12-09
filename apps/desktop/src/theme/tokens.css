@@ -14,6 +14,15 @@
   --idle:#8f98a8; --idle-bg:rgba(143,152,168,.12);
   --drv-0:#e0957a; --drv-1:#62c2b6; --drv-2:#ae98f5; --drv-3:#e38cc1; --drv-4:#e3c76f; --drv-5:#7fb4f0; --drv-6:#9ad17a; --drv-7:#d9a0e8;
   --add:#52c992; --add-bg:rgba(82,201,146,.10); --del:#f2695c; --del-bg:rgba(242,105,92,.10);
+  /* Richer transcript roles (scheme engine sets these per scheme; here are the Marsad Dark defaults). */
+  --fg-strong:#f4f6f9; --md-heading:#f4f6f9; --md-link:var(--accent); --md-code:#e9a5cd;
+  --chip:#1d1a21; --chip-line:#4f4658;
+  --user-bg:#2b354d; --user-line:#586a9b; --user-chip:#171d2a;
+  --gate-bg:#312c25; --quote-bg:rgb(134 163 255 / .08); --zebra:rgb(25 31 40 / .5);
+  --syn-comment:var(--fg-3); --syn-keyword:var(--drv-2); --syn-string:var(--done); --syn-number:var(--needs);
+  --syn-function:var(--accent); --syn-type:var(--working); --syn-variable:var(--drv-0);
+  /* Reading layer (prose) and cards: solid here; the translucent block recomputes them from the window opacity. */
+  --paper:var(--win); --card:var(--surface); --code-bg:var(--sunken); --code-head:var(--surface-2);
   --scrim:rgba(5,7,10,.62);
   --shadow:0 18px 50px rgba(0,0,0,.55); --shadow-sm:0 2px 10px rgba(0,0,0,.35);
   --grid:rgba(160,175,200,.05);
@@ -36,6 +45,13 @@
   --idle:#5d6676; --idle-bg:rgba(93,102,118,.10);
   --drv-0:#b4532f; --drv-1:#167a6e; --drv-2:#6a4fd0; --drv-3:#b1407f; --drv-4:#8a6a00; --drv-5:#2b6cb0; --drv-6:#3f7d20; --drv-7:#8f3fa8;
   --add:#147a4d; --add-bg:rgba(30,150,95,.09); --del:#c2321f; --del-bg:rgba(210,60,40,.08);
+  --fg-strong:#090c10; --md-heading:#090c10; --md-link:var(--accent); --md-code:#a8346f;
+  --chip:#e8e2ea; --chip-line:#d4bdd0;
+  --user-bg:#ebeffb; --user-line:#899bdb; --user-chip:#dce2f2;
+  --gate-bg:#f5efe6; --quote-bg:rgb(59 91 219 / .05); --zebra:rgb(244 246 249 / .7);
+  --syn-comment:var(--fg-3); --syn-keyword:var(--drv-2); --syn-string:var(--done); --syn-number:var(--needs);
+  --syn-function:var(--accent); --syn-type:var(--working); --syn-variable:var(--drv-0);
+  --paper:var(--win); --card:var(--surface); --code-bg:var(--sunken); --code-head:var(--surface-2);
   --scrim:rgba(20,26,36,.38);
   --shadow:0 18px 50px rgba(20,30,50,.18); --shadow-sm:0 2px 10px rgba(20,30,50,.08);
   --grid:rgba(40,60,100,.05);
@@ -54,6 +70,13 @@
   --idle:#5d6676; --idle-bg:rgba(93,102,118,.10);
   --drv-0:#b4532f; --drv-1:#167a6e; --drv-2:#6a4fd0; --drv-3:#b1407f; --drv-4:#8a6a00; --drv-5:#2b6cb0; --drv-6:#3f7d20; --drv-7:#8f3fa8;
   --add:#147a4d; --add-bg:rgba(30,150,95,.09); --del:#c2321f; --del-bg:rgba(210,60,40,.08);
+  --fg-strong:#090c10; --md-heading:#090c10; --md-link:var(--accent); --md-code:#a8346f;
+  --chip:#e8e2ea; --chip-line:#d4bdd0;
+  --user-bg:#ebeffb; --user-line:#899bdb; --user-chip:#dce2f2;
+  --gate-bg:#f5efe6; --quote-bg:rgb(59 91 219 / .05); --zebra:rgb(244 246 249 / .7);
+  --syn-comment:var(--fg-3); --syn-keyword:var(--drv-2); --syn-string:var(--done); --syn-number:var(--needs);
+  --syn-function:var(--accent); --syn-type:var(--working); --syn-variable:var(--drv-0);
+  --paper:var(--win); --card:var(--surface); --code-bg:var(--sunken); --code-head:var(--surface-2);
   --scrim:rgba(20,26,36,.38);
   --shadow:0 18px 50px rgba(20,30,50,.18); --shadow-sm:0 2px 10px rgba(20,30,50,.08);
   --grid:rgba(40,60,100,.05);
@@ -75,6 +98,13 @@
   --a-chrome:calc(.08 + (1 - var(--glass, .5)) * .3);
   --a-sf:calc(.1 + (1 - var(--glass, .5)) * .4);
   --a-raised:calc(1 - var(--glass, .5) * .08);
+  /* The layers behind readable text follow the window opacity at a set distance: each closes a
+     fixed share of the gap to fully opaque, so they always track the user's setting and stay more
+     opaque than it. Tune here. (window 50% blurred → a-win .55 → paper ~.82, card ~.93.) */
+  --paper-share:.6;
+  --card-share:.85;
+  --a-paper:calc(var(--a-win) + var(--paper-share) * (1 - var(--a-win)));
+  --a-card:calc(var(--a-win) + var(--card-share) * (1 - var(--a-win)));
 }
 :root[data-surface="translucent"][data-backdrop="none"]{
   --a-win:calc(1 - var(--glass, .5) * .55); --a-sf:calc(1 - var(--glass, .5) * .5); --a-chrome:var(--a-sf);
@@ -94,6 +124,11 @@
   --sunken:color-mix(in srgb, var(--c-sunken) calc(var(--a-sf) * 100%), transparent);
   --raised:color-mix(in srgb, var(--c-raised) calc(var(--a-raised) * 100%), transparent);
   --dialog:var(--raised);
+  /* Reading layer under prose and the cards on it: topped up past the window toward opaque. */
+  --paper:color-mix(in srgb, var(--c-win) calc(var(--a-paper) * 100%), transparent);
+  --card:color-mix(in srgb, var(--c-sf) calc(var(--a-card) * 100%), transparent);
+  --code-bg:color-mix(in srgb, var(--c-sunken) calc(var(--a-card) * 100%), transparent);
+  --code-head:color-mix(in srgb, var(--c-sf2) calc(var(--a-card) * 100%), transparent);
   /* Sticky headers sit over scrolling content: they blur it instead of hiding it. */
   --sticky:color-mix(in srgb, var(--c-win) calc(var(--a-win) * 60%), transparent);
 }

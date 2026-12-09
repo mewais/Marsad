@@ -8,14 +8,16 @@ import "./features/session/session.css";
 import "./features/inbox/inbox.css";
 import { loadTheme, applyTheme } from "./lib/theme";
 import { applySurface, loadSurface } from "./lib/surface";
+import { applyScheme, loadCustomSchemes, loadSchemeChoice, resolveScheme, themeIsDark } from "./lib/scheme";
 
-// This device's last theme and window background, before the first paint (no flash); the
-// hub's settings replace them once they arrive.
+// This device's last theme, window background and colour scheme, before the first paint (no
+// flash); the hub's settings replace them once they arrive.
 applyTheme(loadTheme());
 {
   const s = loadSurface();
   applySurface(s.surface, s.strength);
 }
+applyScheme(resolveScheme(loadSchemeChoice(), loadCustomSchemes(), themeIsDark(loadTheme())));
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -17,3 +17,13 @@
 .setrow .range{width:220px;accent-color:var(--accent)}
 .setfs{border:0;margin:0;padding:0;min-width:0;display:flex;flex-direction:column;gap:inherit}
 .setfs:disabled{opacity:.6}
+/* Colour scheme card. */
+.setrow.col{flex-direction:column;align-items:stretch;gap:8px}
+.setrow.col .r{display:flex;justify-content:flex-end}
+.scheme-paste{width:100%;min-width:0;border:1px solid var(--line-2);border-radius:var(--r2);background:var(--sunken);color:var(--fg);padding:8px 10px;font-size:12px;line-height:1.5;resize:vertical}
+.scheme-paste::placeholder{color:var(--fg-3)}
+.scheme-list{display:flex;flex-direction:column;gap:6px}
+.scheme-item{display:flex;align-items:center;gap:10px;font-size:12.5px}
+.scheme-item .ell{flex:1;min-width:0}
+.scheme-sw{position:relative;width:20px;height:20px;border-radius:5px;border:1px solid var(--line-2);flex:none}
+.scheme-sw i{position:absolute;right:2px;bottom:2px;width:8px;height:8px;border-radius:50%}

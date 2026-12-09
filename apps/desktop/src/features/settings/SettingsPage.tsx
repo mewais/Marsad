@@ -3,6 +3,9 @@ import { errorMessage } from "../../bridge/api";
 import type { DaemonInfo, JsonValue, NotificationPrefs } from "../../bridge/wire";
 import { applyTheme, loadTheme, type ThemeChoice } from "../../lib/theme";
 import { applySurface, clampStrength, loadSurface, surfaceSupport, type SurfaceChoice } from "../../lib/surface";
+import { BUILTINS, DEFAULT_SCHEME, importVsCodeTheme, loadCustomSchemes, loadSchemeChoice, type Scheme } from "../../lib/scheme";
+import { inShell } from "../../lib/shell";
+import { toast } from "../../ui";
 import { useStore } from "../../lib/store";
 import { useNavigate } from "../../router";
 import { allShortcuts } from "../../shortcuts/catalog";
@@ -51,6 +54,113 @@ function useSetting<T extends JsonValue>(key: string, fallback: T) {
 }
 
 const LOAD_WORDS: Record<LoadKey, string> = { settings: "your settings", notifications: "your notification choices", seen: "what you have seen" };
+
+/** Read a file picked through the desktop bridge (base64 chunks) as UTF-8 text. */
+async function readPickedText(api: ReturnType<typeof useApi>, path: string, size: number): Promise<string> {
+  const CHUNK = 128 * 1024;
+  let offset = 0;
+  const parts: number[] = [];
+  for (;;) {
+    const { data, eof } = await api.desktop.readPicked(path, offset, CHUNK);
+    const bin = atob(data);
+    for (let i = 0; i < bin.length; i++) parts.push(bin.charCodeAt(i));
+    offset += bin.length;
+    if (eof || bin.length === 0 || (size && offset >= size)) break;
+  }
+  return new TextDecoder().decode(new Uint8Array(parts));
+}
+
+/**
+ * Colour scheme picker and VS Code theme import. The choice is a built-in id, an imported id, or
+ * `auto` (follow the Theme setting); imported schemes persist under `scheme.custom`. In the desktop
+ * shell a native file picker is used; in a plain browser (tests, preview) the theme JSON is pasted.
+ */
+function SchemePicker() {
+  const api = useApi();
+  const { value: choiceSetting, set: setChoice } = useSetting<string>("scheme", loadSchemeChoice());
+  const { value: customSetting, set: setCustomRaw } = useSetting<JsonValue>("scheme.custom", loadCustomSchemes() as unknown as JsonValue);
+  const setCustom = (next: Scheme[]) => setCustomRaw(next as unknown as JsonValue);
+  const choice = typeof choiceSetting === "string" ? choiceSetting : DEFAULT_SCHEME;
+  const custom = Array.isArray(customSetting) ? (customSetting as unknown as Scheme[]) : [];
+  const [paste, setPaste] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const options = [
+    { value: DEFAULT_SCHEME, label: "Marsad (follows theme)" },
+    ...BUILTINS.map((s) => ({ value: s.id, label: s.name })),
+    ...custom.map((s) => ({ value: s.id, label: s.name })),
+  ];
+
+  const addScheme = async (text: string, file: string) => {
+    let scheme: Scheme;
+    try {
+      scheme = importVsCodeTheme(text, file);
+    } catch (e) {
+      toast({ tone: "err", title: "Could not import the theme", detail: e instanceof Error ? e.message : String(e), ttl: 7000 });
+      return;
+    }
+    const next = [...custom.filter((s) => s.id !== scheme.id), scheme];
+    if (await setCustom(next)) {
+      await setChoice(scheme.id);
+      toast({ tone: "ok", title: `Imported “${scheme.name}”` });
+      setPaste(null);
+    }
+  };
+
+  const importFromFile = async () => {
+    setBusy(true);
+    try {
+      const r = await api.desktop.pickFiles("Import VS Code theme");
+      const f = r.files[0];
+      if (!f) return;
+      await addScheme(await readPickedText(api, f.path, f.size), f.name);
+    } catch (e) {
+      toast({ tone: "err", title: "Could not read the theme file", detail: e instanceof Error ? e.message : String(e), ttl: 7000 });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (id: string) => {
+    if (await setCustom(custom.filter((s) => s.id !== id)) && choice === id) await setChoice(DEFAULT_SCHEME);
+  };
+
+  return (
+    <Card className="setcard" data-testid="scheme-card">
+      <div className="setrow">
+        <div className="setrow-t"><div className="h3">Colour scheme</div><div className="faint small">Colours for the transcript and side panels. Marsad Dark and Light are built in; VS Code colour themes can be imported.</div></div>
+        <Select label="Colour scheme" value={choice} options={options} onChange={(v) => void setChoice(v)} />
+      </div>
+      <div className="setrow">
+        <div className="setrow-t"><div className="h3">Import a theme</div><div className="faint small">A VS Code colour theme (JSON/JSONC). Its colours map to Marsad's roles, with fallbacks for what it leaves out.</div></div>
+        {inShell()
+          ? <Button size="sm" icon="plus" disabled={busy} onClick={() => void importFromFile()}>Import VS Code theme…</Button>
+          : <Button size="sm" icon="plus" onClick={() => setPaste((p) => (p === null ? "" : null))}>Paste theme JSON…</Button>}
+      </div>
+      {paste !== null ? (
+        <div className="setrow col">
+          <textarea className="scheme-paste mono" aria-label="Theme JSON" value={paste} onChange={(e) => setPaste(e.target.value)} rows={7}
+            placeholder={'{ "name": "My Theme", "type": "dark", "colors": { "editor.background": "#1e1e1e", … } }'} />
+          <div className="r"><Button size="sm" icon="plus" disabled={!paste.trim()} onClick={() => void addScheme(paste, "pasted-theme.json")}>Import</Button></div>
+        </div>
+      ) : null}
+      {custom.length ? (
+        <div className="setrow col">
+          <div className="setrow-t"><div className="h3">Imported themes</div></div>
+          <div className="scheme-list">
+            {custom.map((s) => (
+              <div key={s.id} className="scheme-item">
+                <span className="scheme-sw" aria-hidden="true" style={{ background: s.win, borderColor: s.line2 }}><i style={{ background: s.accent }} /></span>
+                <span className="ell">{s.name}</span>
+                <Button size="sm" variant="ghost" icon="x" aria-label={`Remove ${s.name}`} onClick={() => void remove(s.id)}>Remove</Button>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
 
 /**
  * Shows `children` only once every document in `keys` has arrived from the hub: until then they would be the
@@ -133,6 +243,7 @@ function General() {
           <Select label="Default host" blocked={hostPending ? "Saving…" : null} value={host || "-"} options={[{ value: "-", label: "First connected" }, ...hosts.map((h) => ({ value: h.id, label: h.name, description: linkView(h.link, h.authPrompt).word }))]} onChange={(v) => void setHost(v === "-" ? "" : v)} /></div>
         {themePending || surfacePending ? <div className="faint small" role="status"><Icon name="working" size="xs" spin /> Saving…</div> : null}
       </Card>
+      <SchemePicker />
       </Loaded>
     </>
   );

@@ -9,6 +9,7 @@ import { GlobalDialogs } from "./GlobalDialogs";
 import { PreviewHost } from "../features/media/PreviewHost";
 import { applyTheme, loadTheme } from "../lib/theme";
 import { applySurface, clampStrength, loadSurface, surfaceSupport } from "../lib/surface";
+import { applyScheme, cacheSchemeChoice, loadCustomSchemes, loadSchemeChoice, resolveScheme, themeIsDark, type Scheme } from "../lib/scheme";
 import { useStore } from "../lib/store";
 import { CommandPalette } from "./CommandPalette";
 import { ConnectionBanner } from "./ConnectionBanner";
@@ -29,6 +30,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (theme === "light" || theme === "dark" || theme === "system") applyTheme(theme);
   }, [theme]);
+  // The colour scheme, likewise, lives in the hub's settings (with imported schemes under
+  // `scheme.custom`); `auto` follows the Theme setting via tokens.css.
+  const schemeChoice = useAppState((s) => s.settings.scheme);
+  const schemeCustom = useAppState((s) => s.settings["scheme.custom"]);
+  useEffect(() => {
+    const choice = typeof schemeChoice === "string" ? schemeChoice : loadSchemeChoice();
+    const custom = Array.isArray(schemeCustom) ? (schemeCustom as Scheme[]) : loadCustomSchemes();
+    cacheSchemeChoice(choice, custom);
+    const t = typeof theme === "string" ? theme : loadTheme();
+    applyScheme(resolveScheme(choice, custom, themeIsDark(t)));
+  }, [schemeChoice, schemeCustom, theme]);
   // The window background, likewise: the native backdrop follows the choice, the CSS also the
   // strength and what the window turned out to support.
   const api = useApi();

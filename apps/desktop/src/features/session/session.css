@@ -1,5 +1,5 @@
 /* Session view. */
-.sd-head{padding:12px 20px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px;background:var(--win)}
+.sd-head{padding:12px 20px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px;background:var(--paper)}
 .crumbs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-3)}
 .crumbs a{color:var(--fg-2);text-decoration:none;cursor:pointer} .crumbs a:hover{color:var(--fg)}
 .sd-title{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
@@ -15,7 +15,7 @@
 .tabs .n{font-family:var(--f-mono);font-size:10.5px;padding:0 5px;border-radius:8px;background:var(--surface-2);color:var(--fg-2);border:1px solid var(--line)}
 .sd-body{flex:1;min-height:0;display:grid;grid-template-columns:1fr 268px}
 .sd-body.full{grid-template-columns:1fr}
-.tr-wrap{display:flex;flex-direction:column;min-height:0;min-width:0;position:relative}
+.tr-wrap{display:flex;flex-direction:column;min-height:0;min-width:0;position:relative;background:var(--paper)}
 /* The transcript is one virtual list: rows are positioned by offsets, so the scroller has no padding (the rows carry it) and the
    browser does not anchor scrolling itself (the list does). Each row wrapper holds the column and the spacing the container gap used to. */
 /* Reserve the scrollbar's space so it appearing/disappearing as the list grows never reflows row widths (which would re-measure
@@ -25,7 +25,8 @@
 .tr-item:empty{padding:0}
 .tr-head{padding-top:16px}
 .tr-tail{padding-bottom:8px}
-.msg-user{position:relative;min-width:0;align-self:flex-end;max-width:78%;background:var(--surface-2);border:1px solid var(--line);border-radius:10px 10px 2px 10px;padding:9px 12px;font-size:13px}
+.msg-user{position:relative;min-width:0;align-self:flex-end;max-width:78%;background:var(--user-bg);border:1px solid var(--user-line);border-radius:10px 10px 2px 10px;padding:9px 12px 9px 14px;font-size:13px;box-shadow:inset 3px 0 0 var(--accent)}
+.msg-user .md code.md-ic{background:var(--user-chip);border-color:var(--user-line)}
 .msg-ai{position:relative;font-size:13.5px;line-height:1.55;color:var(--fg)}
 /* Message copy: beside the user's bubble, in the corner of an answer; only while the message is hovered or focused. */
 .iconbtn.msg-copy{position:absolute;opacity:0;width:24px;height:24px}
@@ -37,7 +38,8 @@
 .who{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--fg-3);margin-bottom:4px}
 .think{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-3);cursor:pointer;width:max-content}
 .think:hover{color:var(--fg-2)}
-.tool{border:1px solid var(--line);border-radius:var(--r2);background:var(--surface);overflow:hidden}
+.tool{border:1px solid var(--line);border-radius:var(--r2);background:var(--card);overflow:hidden}
+.tool-h .nm{color:var(--fg-strong)}
 .tool-h,.tool-h.plainbtn{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;cursor:pointer;min-width:0}
 .tool-h .nm{font-weight:600;white-space:nowrap;flex:none}
 .tool-h .arg{font-family:var(--f-mono);font-size:11.5px;color:var(--fg-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
@@ -50,7 +52,7 @@
 /* A resumed conversation's earlier history: the transcript's upper part, a little quieter than the session's own (no coloured bubbles, answers in the secondary text colour), then a divider. */
 .hist-part{display:flex;flex-direction:column;gap:12px}
 .hist-part .msg-ai{color:var(--fg-2)}
-.hist-part .msg-user{background:var(--surface);color:var(--fg-2)}
+.hist-part .msg-user{background:var(--surface);color:var(--fg-2);box-shadow:none;border-color:var(--line)}
 .msg-time{margin-top:4px;font-size:11px;text-align:right}
 .hist-note{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.45;color:var(--fg-3)}
 .hist-note>.i{flex:none;margin-top:2px}
@@ -72,7 +74,7 @@
 .shell-truncated{padding:5px 10px;border-top:1px solid var(--line);background:var(--sunken);font-size:11px;color:var(--fg-3)}
 .diff-part{border-top:1px solid var(--line)}
 .diff-part>.hunk{font-family:var(--f-mono);font-size:11.5px;line-height:1.5;color:var(--fg-2);padding:4px 10px;background:var(--surface-2);border-bottom:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.diff{font-family:var(--f-mono);font-size:11.5px;line-height:1.6;background:var(--sunken);overflow:auto}
+.diff{font-family:var(--f-mono);font-size:11.5px;line-height:1.6;background:var(--code-bg);overflow:auto}
 .diff .ln{display:grid;grid-template-columns:38px 38px 16px 1fr;white-space:pre;min-width:100%;width:max-content}
 .diff .ln>span:nth-child(-n+2){color:var(--fg-3);text-align:right;padding-right:8px;user-select:none}
 .diff .ln.a{background:var(--add-bg)} .diff .ln.a span:nth-child(3){color:var(--add)}
@@ -84,7 +86,7 @@
 .subag-h{display:flex;align-items:center;gap:8px;font-size:12px}
 .subag ul{margin:0;padding-left:18px;font-size:12px;color:var(--fg-2)}
 .composer-wrap{padding:8px 24px 14px;position:relative;min-width:0}
-.composer{max-width:820px;width:100%;min-width:0;margin:0 auto;border:1px solid var(--line-2);border-radius:var(--r3);background:var(--surface);box-shadow:var(--shadow-sm);position:relative}
+.composer{max-width:820px;width:100%;min-width:0;margin:0 auto;border:1px solid var(--line-2);border-radius:var(--r3);background:var(--card);box-shadow:var(--shadow-sm);position:relative}
 .composer textarea{display:block;width:100%;min-width:0;border:0;background:transparent;resize:none;outline:0;padding:10px 12px 4px;font-size:13px;color:var(--fg);height:44px}
 .composer textarea::placeholder{color:var(--fg-3)}
 .comp-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:4px 6px 6px;min-width:0}
@@ -103,7 +105,7 @@
 .slash .it b{font-family:var(--f-mono);font-weight:500;color:var(--fg);white-space:nowrap}
 .slash .it span{color:var(--fg-2)}
 .slash .src{font-size:10.5px;color:var(--fg-3)}
-.side{border-left:1px solid var(--line);overflow:hidden auto;overflow-wrap:anywhere;min-width:0;padding:14px;display:flex;flex-direction:column;gap:16px;background:var(--surface)}
+.side{border-left:1px solid var(--line);overflow:hidden auto;overflow-wrap:anywhere;min-width:0;padding:14px;display:flex;flex-direction:column;gap:16px;background:var(--paper)}
 .side h4{margin:0 0 8px;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--fg-3)}
 .todo{display:flex;flex-direction:column;gap:6px;font-size:12px}
 .todo div{display:flex;gap:8px;align-items:flex-start}

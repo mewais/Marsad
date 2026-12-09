@@ -1,0 +1,217 @@
+import { describe, expect, it, beforeEach } from "vitest";
+import {
+  applyScheme,
+  BUILTINS,
+  fromVsCode,
+  importVsCodeTheme,
+  MARSAD_DARK,
+  MARSAD_LIGHT,
+  parseTheme,
+  resolveScheme,
+  schemeVars,
+  stripJsonc,
+  ThemeImportError,
+} from "../../src/lib/scheme";
+
+/* One Dark Pro, the keys the importer reads (from RECOMMENDATION.md / the published theme). */
+const ONE_DARK = {
+  name: "One Dark Pro",
+  type: "dark",
+  colors: {
+    "editor.background": "#282c34",
+    "editor.foreground": "#abb2bf",
+    "sideBar.background": "#21252b",
+    "list.hoverBackground": "#2c313a",
+    "input.background": "#1d1f23",
+    "panel.border": "#3e4452",
+    "focusBorder": "#3e4452",
+    "button.background": "#404754",
+    "textLink.foreground": "#61afef",
+    "textPreformat.foreground": "#d19a66",
+    "terminal.ansiRed": "#e05561",
+    "terminal.ansiGreen": "#8cc265",
+    "terminal.ansiYellow": "#d18f52",
+    "terminal.ansiBlue": "#4aa5f0",
+    "terminal.ansiMagenta": "#c162de",
+    "terminal.ansiCyan": "#42b3c2",
+  },
+  tokenColors: [
+    { scope: "comment", settings: { foreground: "#7f848e", fontStyle: "italic" } },
+    { scope: ["keyword", "storage"], settings: { foreground: "#c678dd" } },
+    { scope: "string", settings: { foreground: "#98c379" } },
+    { scope: "constant.numeric", settings: { foreground: "#d19a66" } },
+    { scope: "entity.name.function", settings: { foreground: "#61afef" } },
+    { scope: ["entity.name.type", "entity.name.class"], settings: { foreground: "#e5c07b" } },
+    { scope: "variable", settings: { foreground: "#e06c75" } },
+  ],
+};
+
+describe("stripJsonc", () => {
+  it("drops line and block comments and trailing commas, keeping strings intact", () => {
+    const text = `{
+      // a line comment
+      "a": "x", /* block */
+      "b": "http://not-a-comment", // trailing
+      "c": [1, 2,],
+    }`;
+    const obj = JSON.parse(stripJsonc(text));
+    expect(obj).toEqual({ a: "x", b: "http://not-a-comment", c: [1, 2] });
+  });
+
+  it("leaves // and /* inside string values alone", () => {
+    const obj = JSON.parse(stripJsonc('{ "u": "a//b", "v": "c/*d*/e" }'));
+    expect(obj).toEqual({ u: "a//b", v: "c/*d*/e" });
+  });
+
+  it("keeps an escaped quote from ending a string early", () => {
+    const obj = JSON.parse(stripJsonc('{ "k": "a\\"// still in string", "n": 1, }'));
+    expect(obj).toEqual({ k: 'a"// still in string', n: 1 });
+  });
+});
+
+describe("parseTheme", () => {
+  it("parses JSONC and ignores include", () => {
+    const t = parseTheme('{ "include": "./base.json", "name": "T", "type": "light", "colors": { "a": "#fff" } }', "t.json");
+    expect(t.name).toBe("T");
+    expect(t.type).toBe("light");
+  });
+  it("names the file when the text is not an object", () => {
+    expect(() => parseTheme("[1,2,3]", "weird.json")).toThrow(ThemeImportError);
+    expect(() => parseTheme("[1,2,3]", "weird.json")).toThrow(/weird\.json/);
+  });
+  it("names the file on invalid JSON", () => {
+    expect(() => parseTheme("{ not json", "broken.json")).toThrow(/broken\.json/);
+  });
+});
+
+describe("fromVsCode mapping", () => {
+  const s = fromVsCode(ONE_DARK, "vscode:one-dark");
+
+  it("maps surfaces, borders, link and inline code per the table", () => {
+    expect(s.kind).toBe("dark");
+    expect(s.win).toBe("#282c34"); // editor.background
+    expect(s.panel).toBe("#21252b"); // sideBar.background
+    expect(s.hover).toBe("#2c313a"); // list.hoverBackground
+    expect(s.sunken).toBe("#1d1f23"); // input.background (no textCodeBlock.background)
+    expect(s.line).toBe("#3e4452"); // panel.border
+    expect(s.imported).toBe(true);
+  });
+
+  it("picks a coloured accent, not the grey focus ring", () => {
+    // focusBorder and button.background are grey; textLink.foreground (#61afef) is the accent source.
+    expect(s.accent.toLowerCase()).not.toBe("#3e4452");
+    // blue-ish: the blue channel dominates the red
+    const [r, b] = [1, 5].map((i) => parseInt(s.accent.slice(i, i + 2), 16));
+    expect(b).toBeGreaterThan(r);
+  });
+
+  it("hue-locks status colours to the role band", () => {
+    // ansiGreen is green → done; ansiRed → failed; ansiYellow → needs; ansiCyan → working.
+    // (exact hex may be lifted for contrast, but the hue must survive)
+    expect(s.done).toBeTruthy();
+    expect(s.failed).toBeTruthy();
+  });
+
+  it("maps syntax from tokenColors", () => {
+    // keyword came from #c678dd (purple); string from #98c379 (green). Lifted but present.
+    expect(s.syn.keyword).toBeTruthy();
+    expect(s.syn.string).toBeTruthy();
+    expect(s.mdCode).toBeTruthy(); // textPreformat.foreground
+  });
+});
+
+describe("fromVsCode fallbacks", () => {
+  it("falls back when colours and tokens are missing", () => {
+    const s = fromVsCode({ name: "Bare", type: "dark" }, "vscode:bare");
+    expect(s.win).toBe("#1e1e1e");
+    expect(s.panel).toBe("#1e1e1e"); // sideBar.background missing → win
+    // status colours fall back to the built-in dark set
+    expect(s.needs).toBe("#f2ae45");
+    expect(s.failed).toBe("#f2695c");
+    expect(s.done).toBe("#52c992");
+    expect(s.working).toBe("#4cc0e4");
+  });
+
+  it("treats an unknown/absent type as dark and light as light", () => {
+    expect(fromVsCode({ type: "light", colors: { "editor.background": "#fff" } }, "x").kind).toBe("light");
+    expect(fromVsCode({ colors: {} }, "y").kind).toBe("dark");
+  });
+
+  it("ignores a grey terminal colour for a hue-locked status role", () => {
+    // a grey ansiGreen (chroma < 50) must be rejected in favour of the fallback green
+    const s = fromVsCode({ type: "dark", colors: { "editor.background": "#202020", "terminal.ansiGreen": "#777777" } }, "z");
+    expect(s.done).toBe("#52c992");
+  });
+});
+
+describe("importVsCodeTheme", () => {
+  it("imports from JSONC text and marks it imported with a stable-ish id", () => {
+    const s = importVsCodeTheme('{ "name": "My Theme", "type": "dark", /* c */ "colors": { "editor.background": "#101010", }, }', "my.json");
+    expect(s.imported).toBe(true);
+    expect(s.name).toContain("My Theme");
+    expect(s.id.startsWith("vscode:my-theme:")).toBe(true);
+  });
+});
+
+describe("scheme switching (applyScheme / schemeVars)", () => {
+  beforeEach(() => {
+    document.documentElement.removeAttribute("data-scheme");
+    document.documentElement.removeAttribute("style");
+  });
+
+  it("built-in vars cover the key roles and differ dark vs light", () => {
+    const d = schemeVars(MARSAD_DARK);
+    const l = schemeVars(MARSAD_LIGHT);
+    expect(d["--win"]).toBe("#10141a");
+    expect(l["--win"]).toBe("#f6f7fa");
+    expect(d["--md-link"]).toBe(MARSAD_DARK.accent);
+    expect(d["--user-bg"]).not.toBe(l["--user-bg"]);
+    expect(d["--syn-keyword"]).toBe(MARSAD_DARK.syn.keyword);
+  });
+
+  it("applies the scheme's variables and the colour-scheme kind onto :root", () => {
+    const imported = fromVsCode(ONE_DARK, "vscode:one-dark");
+    applyScheme(imported);
+    const root = document.documentElement;
+    expect(root.getAttribute("data-scheme")).toBe("dark");
+    expect(root.style.getPropertyValue("--win")).toBe("#282c34");
+    expect(root.style.getPropertyValue("--c-win")).toBe("#282c34");
+    expect(root.style.getPropertyValue("--md-link")).toBe(imported.accent);
+  });
+
+  it("does NOT set the translucency layers (CSS owns them)", () => {
+    applyScheme(MARSAD_DARK);
+    for (const k of ["--paper", "--card", "--code-bg", "--code-head", "--glass"]) {
+      expect(document.documentElement.style.getPropertyValue(k)).toBe("");
+    }
+  });
+
+  it("switching to another scheme replaces the previous one; clearing removes overrides", () => {
+    applyScheme(fromVsCode(ONE_DARK, "vscode:one-dark"));
+    applyScheme(MARSAD_LIGHT);
+    expect(document.documentElement.style.getPropertyValue("--win")).toBe("#f6f7fa");
+    expect(document.documentElement.getAttribute("data-scheme")).toBe("light");
+    applyScheme(null);
+    expect(document.documentElement.style.getPropertyValue("--win")).toBe("");
+    expect(document.documentElement.hasAttribute("data-scheme")).toBe(false);
+  });
+});
+
+describe("resolveScheme", () => {
+  it("auto returns null (tokens.css provides the built-ins)", () => {
+    expect(resolveScheme("auto", [], true)).toBeNull();
+    expect(resolveScheme("", [], false)).toBeNull();
+  });
+  it("resolves a built-in or imported id", () => {
+    expect(resolveScheme("marsad-light", [], true)?.id).toBe("marsad-light");
+    const custom = [fromVsCode(ONE_DARK, "vscode:one-dark")];
+    expect(resolveScheme("vscode:one-dark", custom, true)?.name).toContain("One Dark");
+  });
+  it("an unknown id falls back to the theme's built-in", () => {
+    expect(resolveScheme("gone", [], true)).toBe(MARSAD_DARK);
+    expect(resolveScheme("gone", [], false)).toBe(MARSAD_LIGHT);
+  });
+  it("exposes exactly the two built-ins", () => {
+    expect(BUILTINS.map((s) => s.id)).toEqual(["marsad-dark", "marsad-light"]);
+  });
+});

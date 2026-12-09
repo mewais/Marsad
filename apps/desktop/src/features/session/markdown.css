@@ -1,30 +1,44 @@
 .md{line-height:1.55;overflow-wrap:anywhere;min-width:0}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
 .md p{margin:.55em 0}
-.md h1,.md h2,.md h3,.md h4{margin:1em 0 .4em;line-height:1.25;font-weight:650}
-.md h1{font-size:1.35em}.md h2{font-size:1.18em}.md h3{font-size:1.05em}.md h4{font-size:1em;color:var(--fg-2)}
+.md h1,.md h2,.md h3,.md h4{margin:1em 0 .4em;line-height:1.25;font-weight:700;color:var(--md-heading);letter-spacing:-.005em}
+.md h1{font-size:1.38em;padding-bottom:.3em;border-bottom:1px solid var(--line)}
+.md h2{font-size:1.22em;padding-bottom:.3em;border-bottom:1px solid var(--line)}
+.md h3{font-size:1.05em;display:flex;align-items:center;gap:8px}
+.md h3::before{content:"";width:3px;height:.95em;border-radius:2px;background:var(--accent);flex:none}
+.md h4{font-size:1em;color:var(--fg-2)}
+/* Emphasis is weight/style only — never coloured from the theme. */
+.md strong,.md b{color:var(--fg-strong);font-weight:700}
+.md em,.md i{font-style:italic}
 .md ul,.md ol{margin:.45em 0;padding-left:1.5em}
 .md li{margin:.2em 0}.md li>p{margin:.2em 0}
 .md li>ul,.md li>ol{margin:.15em 0}
+.md li::marker{color:var(--accent);font-weight:700;font-variant-numeric:tabular-nums}
 .md li>.md-code{margin:.4em 0}
-.md blockquote{margin:.6em 0;padding:.1em .9em;border-left:3px solid var(--line-2);color:var(--fg-2)}
+.md blockquote{margin:.6em 0;padding:.45em .9em;border-left:3px solid var(--accent);background:var(--quote-bg);border-radius:0 var(--r2) var(--r2) 0;color:var(--fg-2)}
 .md hr{border:0;border-top:1px solid var(--line);margin:1em 0}
 .md input[type=checkbox]{margin:0 .4em 0 -1.2em;vertical-align:middle}
 .md li.task-list-item{list-style:none}
-.md a{color:var(--accent)}
-.md .pv-link{color:var(--accent);text-decoration:underline dotted;cursor:default}
-.md code.md-ic{font:.9em var(--f-mono);background:var(--sunken);border:1px solid var(--line);border-radius:var(--r1);padding:.05em .35em;position:relative}
+.md a{color:var(--md-link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2.5px;text-decoration-color:color-mix(in srgb,var(--md-link) 50%,transparent)}
+.md .pv-link{color:var(--md-link);text-decoration:underline dotted;cursor:default}
+.md code.md-ic{font:.9em var(--f-mono);color:var(--md-code);background:var(--chip);border:1px solid var(--chip-line);border-radius:var(--r1);padding:.05em .4em;position:relative}
 /* Inline code copies on click: the copy cursor and an accent border are the only cue, the result shows as a small note above. */
 .md code.md-ic[role=button]{cursor:copy}
 .md code.md-ic[role=button]:hover{border-color:var(--accent)}
 .md code.md-ic[role=button]:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .md code.md-ic .tip{font:500 11.5px/1.4 var(--f-ui);color:var(--fg)}
-.md-code{position:relative;margin:.6em 0;background:var(--sunken);border:1px solid var(--line);border-radius:var(--r2);padding:8px 10px}
-.md-code pre.hl{overflow:auto;max-width:100%}
-.md-code .iconbtn.code-copy{top:-5px;right:-7px}
-.md-lang{position:absolute;top:3px;right:34px;font:10.5px var(--f-mono);color:var(--fg-3);text-transform:lowercase;pointer-events:none}
+/* Code block: a bordered frame with a header (language + copy), the scheme's syntax colours inside. */
+.md-code{position:relative;margin:.6em 0;background:var(--code-bg);border:1px solid var(--line-2);border-radius:var(--r2);overflow:hidden}
+.md-code-h{display:flex;align-items:center;gap:8px;padding:4px 6px 4px 12px;background:var(--code-head);border-bottom:1px solid var(--line);font:500 11px var(--f-mono);color:var(--fg-2)}
+.md-code-h .dot{width:7px;height:7px;border-radius:50%;background:var(--syn-function);flex:none}
+.md-code-h .md-code-lang{text-transform:lowercase}
+.md-code-h .md-code-copy{margin-left:auto;width:22px;height:22px}
+.md-code .code-wrap{padding:0}
+.md-code pre.hl{overflow:auto;max-width:100%;padding:10px 12px}
 .md-table{overflow:auto;max-width:100%;margin:.6em 0}
-.md table{border-collapse:collapse;font-size:.95em}
-.md th,.md td{border:1px solid var(--line);padding:4px 9px;text-align:left;vertical-align:top}
-.md th{background:var(--surface-2);font-weight:600}
+.md table{border-collapse:collapse;font-size:.95em;width:fit-content;max-width:100%;border:1px solid var(--line-2);border-radius:var(--r2);background:var(--card);overflow:hidden}
+.md th,.md td{border:0;border-bottom:1px solid var(--line);padding:6px 12px;text-align:left;vertical-align:top}
+.md th{background:var(--code-head);color:var(--fg-2);font-size:.86em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;border-bottom-color:var(--line-2)}
+.md tbody tr:nth-child(even) td{background:var(--zebra)}
+.md tbody tr:last-child td{border-bottom:0}
 .md.md-muted{color:var(--fg-3)}

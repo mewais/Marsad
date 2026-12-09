@@ -1,7 +1,7 @@
 import { Children, isValidElement, memo, useContext, type ReactElement, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { copyName, useCopy } from "../../ui/CopyButton";
+import { copyName, CopyButton, useCopy } from "../../ui/CopyButton";
 import { Code } from "../highlight/Code";
 import { LocalImage } from "../media/Parts";
 import { remarkHtmlAsText, remarkSoftBreaks } from "./markdownPlugins";
@@ -25,8 +25,12 @@ function FencedCode({ children }: { children?: ReactNode }) {
   const text = textOf(isValidElement(el) ? el.props.children : children).replace(/\n$/, "");
   return (
     <div className="md-code" data-testid="md-code">
-      {tag ? <span className="md-lang">{tag}</span> : null}
-      <Code text={text} lang={tag} copyable />
+      <div className="md-code-h">
+        <span className="dot" aria-hidden="true" />
+        <span className="md-code-lang">{tag ?? "text"}</span>
+        <CopyButton className="md-code-copy" text={text} label="Copy code" />
+      </div>
+      <div className="code-wrap"><Code text={text} lang={tag} /></div>
     </div>
   );
 }

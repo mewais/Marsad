@@ -35,10 +35,10 @@
 .optother{display:inline-flex;align-items:center;gap:6px}
 .optother input{border:0;border-bottom:1px solid var(--line-2);background:transparent;outline:0;font-size:12px;color:var(--fg);width:150px;padding:1px 2px}
 .optother input::placeholder{color:var(--fg-3)}
-.gate{border:1px solid var(--needs-line);background:var(--needs-bg);border-radius:var(--r3);padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.gate{border:1px solid var(--needs-line);background:var(--gate-bg);border-radius:var(--r3);padding:12px 14px;display:flex;flex-direction:column;gap:10px;box-shadow:inset 3px 0 0 var(--needs)}
 .gate-h{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--needs);font-size:12.5px}
 .gate-h .sp{flex:1}
-.gate .cmd{font-family:var(--f-mono);font-size:12.5px;background:var(--sunken);border:1px solid var(--line);border-radius:var(--r2);padding:8px 10px;color:var(--fg);overflow:auto;white-space:pre}
+.gate .cmd{font-family:var(--f-mono);font-size:12.5px;background:var(--code-bg);border:1px solid var(--line);border-radius:var(--r2);padding:8px 10px;color:var(--fg);overflow:auto;white-space:pre}
 .gate .risk{display:flex;gap:8px;font-size:12px;color:var(--fg)}
 .gate .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .gate .acts .sp{flex:1}
