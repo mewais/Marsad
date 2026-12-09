@@ -120,7 +120,9 @@ fn waits_for_user(items: Vec<marsad_proto::agentconfig::AutomaticItem>) -> bool 
 #[test]
 fn ask_user_item_waits_for_user() {
     assert!(waits_for_user(AskUserMcp.items(&launch(false))));
-    assert!(waits_for_user(AskUserMcp.items(&launch_with(false, Some(POINTER)))));
+    assert!(waits_for_user(
+        AskUserMcp.items(&launch_with(false, Some(POINTER)))
+    ));
 }
 
 #[test]
