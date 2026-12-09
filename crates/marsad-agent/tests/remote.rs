@@ -400,7 +400,7 @@ async fn a_slow_host_connects_however_slow_its_login_and_upload() {
         std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let data = d.path().join("l");
-    let c = hub_client(&data, &["--auth-prompt-timeout-ms", "500"]);
+    let c = hub_client(&data, &[]);
     let mut fleet = c.fleet(None);
     c.add_host(HostDraft {
         name: "slow".into(),
@@ -605,7 +605,7 @@ async fn password_signin_wrong_answer_cancel_timeout_and_no_auto_reconnect() {
         "PasswordAuthentication yes\nAuthenticationMethods password",
         false,
     );
-    let c = hub_client(&d.path().join("l"), &["--auth-prompt-timeout-ms", "4000"]);
+    let c = hub_client(&d.path().join("l"), &[]);
     let mut fleet = c.fleet(None);
     let id = HostId::new("pw");
     c.add_host(HostDraft {

@@ -14,8 +14,7 @@
 //!
 //! Options: `--driver-bin <driver>=<path>` and `--driver-env <driver>=<KEY>=<VALUE>`
 //! (repeatable) override a driver's binary / add environment; `--handshake-timeout-ms`,
-//! `--stop-grace-ms`, `--command-timeout-ms`, `--auth-prompt-timeout-ms` (hub: how long a
-//! sign-in prompt waits; default 120 s), `--export-cap-bytes` and `--export-host-budget-bytes`
+//! `--stop-grace-ms`, `--command-timeout-ms`, `--export-cap-bytes` and `--export-host-budget-bytes`
 //! (hub: the size cap of a diagnostics export's compressed file, default 20 MiB, and the raw
 //! bytes one source contributes, default 16 MiB).
 //!
@@ -49,8 +48,6 @@ pub struct Options {
     pub handshake_timeout: Option<Duration>,
     pub stop_grace: Option<Duration>,
     pub command_timeout: Option<Duration>,
-    /// How long a sign-in prompt waits for the user (hub).
-    pub auth_prompt_timeout: Option<Duration>,
     /// The cap of a diagnostics export's compressed file, in bytes (hub; default 20 MiB).
     pub export_cap: Option<u64>,
     /// Raw bytes one source contributes to a diagnostics export (hub; default 16 MiB).
@@ -117,7 +114,6 @@ impl Options {
                 "--handshake-timeout-ms" => o.handshake_timeout = Some(ms(val()?)?),
                 "--stop-grace-ms" => o.stop_grace = Some(ms(val()?)?),
                 "--command-timeout-ms" => o.command_timeout = Some(ms(val()?)?),
-                "--auth-prompt-timeout-ms" => o.auth_prompt_timeout = Some(ms(val()?)?),
                 "--export-cap-bytes" => o.export_cap = Some(bytes(val()?)?),
                 "--export-host-budget-bytes" => o.export_host_budget = Some(bytes(val()?)?),
                 #[cfg(feature = "panic-test")]

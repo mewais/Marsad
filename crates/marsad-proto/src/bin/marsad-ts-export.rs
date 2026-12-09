@@ -64,6 +64,7 @@ fn run(dir: &Path) -> Result<usize, String> {
         p::fs::FsListRequest,
         p::ask::AskUserRequest,
         p::ask::AskUserReply,
+        p::ask::AskCancelRequest,
         p::fs::FsListing,
         p::fs::FsHome,
         p::fs::FsPathRequest,

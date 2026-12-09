@@ -932,18 +932,26 @@ async fn every_sign_in_prompt_is_recorded_and_ends_once_without_text_or_answer()
     assert_no_markers(&l, &[ANSWER, TEXT_A, TEXT_B, TEXT_C, TEXT_D], 2);
 }
 
-/// A prompt nobody answers ends by the timeout, on record, and the helper is refused.
+/// A prompt nobody answers has no deadline: it stays up and its helper keeps waiting, and only
+/// the user's cancel ends it, on record (`why` is the user's, and the helper is refused).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_sign_in_prompt_nobody_answers_times_out_on_record() {
+async fn a_sign_in_prompt_nobody_answers_waits_for_the_user_on_record() {
     use signin::*;
     let d = TempDir::new();
     let data = d.path().join("d");
     let l = layout(&data);
-    let c = hub(&data, &["--auth-prompt-timeout-ms", "150"]);
+    let c = hub(&data, &[]);
     c.daemon_info(None).await.unwrap();
     let mut fleet = c.fleet(None);
-    let helper = askpass(&data, "PROMPTTEXT-t password:");
+    let mut helper = askpass(&data, "PROMPTTEXT-t password:");
     let p = prompt(&mut fleet).await;
+    // Well past the 150 ms cutoff this test used to rely on, the prompt is still up.
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert!(
+        helper.try_wait().unwrap().is_none(),
+        "the helper gave up on an unanswered prompt"
+    );
+    c.cancel_auth(&host_id(), p.id).await.unwrap();
     withdrawn(&mut fleet).await;
     assert_eq!(finished(helper).await.status.code(), Some(1));
     drop(fleet);
@@ -954,7 +962,7 @@ async fn a_sign_in_prompt_nobody_answers_times_out_on_record() {
     assert_eq!(e.len(), 1, "{e:#?}");
     assert_eq!(
         (e[0]["ev"].as_str(), e[0]["why"].as_str()),
-        (Some("auth.cancelled"), Some("timeout"))
+        (Some("auth.cancelled"), Some("user"))
     );
 }
 

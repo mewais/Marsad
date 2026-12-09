@@ -9,8 +9,8 @@
 //! with the same `request_id`, and the re-sent call joins the gate already raised. So each gate
 //! has a keeper that follows the session for the gate's answer for as long as the gate is open,
 //! whether or not a call is waiting: an answer that comes while the caller is gone is kept for
-//! the re-sent call. The gate is withdrawn at its deadline, and only if no call is waiting for
-//! it then; a call that returns after that is told so.
+//! the re-sent call. Nothing withdraws a gate on a timer: it stays open until the user answers
+//! it, or the session withdraws it (the turn ends or is interrupted, the session ends).
 //!
 //! The gate belongs to the turn that asked: it is raised bound to that turn, and the session
 //! itself resolves it when the user interrupts the turn (at the interrupt, ahead of anything the
@@ -23,27 +23,21 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use std::time::Duration;
 
-use marsad_proto::ask::{AskUserReply, AskUserRequest};
+use marsad_proto::ask::{AskCancelRequest, AskUserReply, AskUserRequest};
 use marsad_proto::runtime::SessionEventKind;
 use marsad_proto::{AgentEvent, Command, MarsadError, SessionId};
 use tokio::sync::{mpsc, watch};
-use tokio::time::Instant;
 use wasit_core::{GateOwner, GateReason, GateRequest, QuestionPrompt, TurnBinding};
 use wasit_runtime::{SessionManager, StreamEnd};
 use wasl_proto::{End, EndCode};
 
-/// How long a question waits for its answer, counted from when the gate is raised. The MCP
-/// server gives up at the same length of time.
-pub const ANSWER_DEADLINE: Duration = Duration::from_secs(24 * 3600);
-
+/// What the gate says when the agent cancels its call (`ask.cancel`).
+const CALLER_CANCELLED: &str = "the caller cancelled the question";
 /// What the tool call is told, and the gate says, when the asking turn is interrupted.
 const INTERRUPTED: &str = "the user interrupted the turn";
 /// The same when the asking turn ends without an answer.
 const TURN_ENDED: &str = "the turn ended before an answer";
-/// The same when the deadline passes with no call waiting for the answer.
-const NOT_ANSWERED: &str = "the question was not answered before its deadline";
 
 /// The gate lives as long as the turn that asked.
 fn turn_binding() -> TurnBinding {
@@ -122,7 +116,7 @@ pub trait Gateway: Send + Sync + 'static {
         session: &'a SessionId,
         from: u64,
     ) -> Fut<'a, Result<mpsc::Receiver<GateEvent>, String>>;
-    /// Take the gate down, with `detail` as its reason.
+    /// Take the gate down, with `detail` as its reason. A gate that is not pending is left alone.
     fn withdraw<'a>(
         &'a self,
         session: &'a SessionId,
@@ -229,85 +223,25 @@ struct Gate {
     gateway: Arc<dyn Gateway>,
     session: SessionId,
     request_id: String,
-    /// When the gate stops waiting for an answer.
-    deadline: Instant,
-    state: watch::Sender<GateState>,
-}
-
-#[derive(Default)]
-struct GateState {
-    /// Calls waiting for the answer now. Zero while the MCP caller is gone.
-    callers: usize,
-    /// Set once: the answer, or why there is none.
-    outcome: Option<AskUserReply>,
+    /// Set once, by the keeper: the answer, or why there is none. Calls wait on it.
+    outcome: watch::Sender<Option<AskUserReply>>,
 }
 
 type GateKey = (SessionId, String);
 
-/// The open gates of this daemon. A gate leaves here once its deadline has passed and nothing
-/// waits for it, so a re-sent call inside the deadline finds it.
+/// The gates of this daemon, by session and request id. An entry leaves here when its outcome has
+/// been delivered to a call (see [`ask_through`]), or when the agent cancelled the call (see
+/// [`cancel_through`]). Until then a call re-sent after a dropped connection finds the outcome
+/// and is not asked again.
+///
+/// Limits: an answer that no call collects (the caller went away and never re-sent, or its reply
+/// was lost on the wire) keeps its entry until the daemon restarts. A reply lost on the wire
+/// after delivery is not recoverable: the re-sent call finds no entry and the question is raised
+/// again. The turn binding still withdraws any gate whose turn ends.
 static GATES: LazyLock<Mutex<HashMap<GateKey, Arc<Gate>>>> = LazyLock::new(Default::default);
 
 fn gates() -> MutexGuard<'static, HashMap<GateKey, Arc<Gate>>> {
     GATES.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// One call waiting on a gate. Dropping it (the caller went away, or it has its answer) counts
-/// it out; the gate is withdrawn only when nothing waits for it and its deadline has passed.
-struct Attached(Arc<Gate>);
-
-impl Attached {
-    /// Call with the registry lock held, so a gate cannot be forgotten between lookup and join.
-    fn join(gate: Arc<Gate>) -> Attached {
-        gate.state.send_modify(|s| s.callers += 1);
-        Attached(gate)
-    }
-}
-
-impl Drop for Attached {
-    fn drop(&mut self) {
-        self.0.state.send_modify(|s| s.callers -= 1);
-        let idle_past_deadline =
-            self.0.state.borrow().callers == 0 && Instant::now() >= self.0.deadline;
-        if idle_past_deadline {
-            if let Ok(h) = tokio::runtime::Handle::try_current() {
-                h.spawn(settle(self.0.clone()));
-            }
-        }
-    }
-}
-
-/// Runs at the deadline, and when the last call leaves after it. Withdraws the gate if nothing
-/// waits for it and it has no answer; forgets it once nothing waits for it past its deadline.
-async fn settle(gate: Arc<Gate>) {
-    let unclaimed = {
-        let s = gate.state.borrow();
-        s.callers == 0 && s.outcome.is_none()
-    };
-    if unclaimed {
-        gate.gateway
-            .withdraw(&gate.session, &gate.request_id, NOT_ANSWERED)
-            .await;
-        // The session reports the withdrawal to the keeper too; setting it here means a call
-        // that returns later never waits on an event that may not come.
-        gate.state.send_modify(|s| {
-            if s.outcome.is_none() {
-                s.outcome = Some(AskUserReply::cancelled(NOT_ANSWERED));
-            }
-        });
-    }
-    let mut registry = gates();
-    let key = (gate.session.clone(), gate.request_id.clone());
-    let idle = gate.state.borrow().callers == 0;
-    let ours = registry.get(&key).is_some_and(|g| Arc::ptr_eq(g, &gate));
-    if idle && ours && Instant::now() >= gate.deadline {
-        registry.remove(&key);
-    }
-}
-
-async fn settle_at_deadline(gate: Arc<Gate>) {
-    tokio::time::sleep_until(gate.deadline).await;
-    settle(gate).await;
 }
 
 /// Follows the session for the gate's answer, for as long as the gate is open. Raises the
@@ -315,9 +249,12 @@ async fn settle_at_deadline(gate: Arc<Gate>) {
 /// cannot be missed).
 async fn keep(gate: Arc<Gate>, from: u64, question: Option<QuestionPrompt>) {
     let outcome = watch_gate(&gate, from, question).await;
-    gate.state.send_modify(|s| {
-        if s.outcome.is_none() {
-            s.outcome = Some(outcome);
+    gate.outcome.send_if_modified(|s| {
+        if s.is_none() {
+            *s = Some(outcome);
+            true
+        } else {
+            false
         }
     });
 }
@@ -374,12 +311,12 @@ async fn watch_gate(
     }
 }
 
-/// `ask.user` with the production deadline.
+/// `ask.user` in production: see [`ask_through`].
 pub async fn ask_user(
     manager: &SessionManager,
     r: AskUserRequest,
 ) -> Result<AskUserReply, MarsadError> {
-    ask_through(Arc::new(manager.clone()), r, ANSWER_DEADLINE).await
+    ask_through(Arc::new(manager.clone()), r).await
 }
 
 /// `ask.user` against `gateway`: joins the gate for the request id, or raises it. Returns when
@@ -388,7 +325,6 @@ pub async fn ask_user(
 pub async fn ask_through(
     gateway: Arc<dyn Gateway>,
     r: AskUserRequest,
-    answer_deadline: Duration,
 ) -> Result<AskUserReply, MarsadError> {
     let AskUserRequest {
         session: session_str,
@@ -406,9 +342,9 @@ pub async fn ask_through(
         question.id = "answer".into();
     }
     let key = (session.clone(), request_id.clone());
-    let attached = {
+    let gate = {
         let mut registry = gates();
-        let gate = match registry.get(&key) {
+        match registry.get(&key) {
             Some(gate) => gate.clone(),
             None => {
                 let (from, pending) =
@@ -421,27 +357,62 @@ pub async fn ask_through(
                     gateway: gateway.clone(),
                     session: session.clone(),
                     request_id: request_id.clone(),
-                    deadline: Instant::now() + answer_deadline,
-                    state: watch::channel(GateState::default()).0,
+                    outcome: watch::channel(None).0,
                 });
-                registry.insert(key, gate.clone());
-                tokio::spawn(settle_at_deadline(gate.clone()));
+                registry.insert(key.clone(), gate.clone());
                 let raise = (!pending).then_some(question);
                 tokio::spawn(keep(gate.clone(), from, raise));
                 gate
             }
-        };
-        Attached::join(gate)
+        }
     };
-    let mut rx = attached.0.state.subscribe();
-    // The keeper or the deadline always sets the outcome, and this call holds the gate open.
+    // The keeper sets the outcome when the owner answers or the session withdraws the gate, and
+    // until then this call waits: a question has no deadline.
+    let mut rx = gate.outcome.subscribe();
     let reply = rx
-        .wait_for(|s| s.outcome.is_some())
+        .wait_for(Option::is_some)
         .await
         .ok()
-        .and_then(|s| s.outcome.clone())
-        .unwrap_or_else(|| AskUserReply::cancelled("the question was lost"));
-    Ok(reply)
+        .and_then(|s| (*s).clone());
+    // Delivered: nothing needs the gate any more (a call re-sent after this raises it again).
+    forget(&key, &gate);
+    Ok(reply.unwrap_or_else(|| AskUserReply::cancelled("the question was lost")))
+}
+
+/// Drops `gate`'s registry entry, if it is still the entry for `key`.
+fn forget(key: &GateKey, gate: &Arc<Gate>) {
+    let mut registry = gates();
+    if registry.get(key).is_some_and(|g| Arc::ptr_eq(g, gate)) {
+        registry.remove(key);
+    }
+}
+
+/// `ask.cancel` in production: see [`cancel_through`].
+pub async fn ask_cancel(manager: &SessionManager, r: AskCancelRequest) -> Result<(), MarsadError> {
+    cancel_through(Arc::new(manager.clone()), r).await
+}
+
+/// `ask.cancel` against `gateway`: the agent cancelled its call, so the gate for the request id
+/// is withdrawn if it is still pending, and its registry entry is forgotten (nothing will take
+/// the answer). Idempotent: a gate that was answered or is gone is left as it is.
+///
+/// Limit: a cancel that overtakes its own `ask.user` (both on one connection, handled
+/// concurrently) finds no gate yet; the question is then raised and stays open until the turn
+/// ends.
+pub async fn cancel_through(
+    gateway: Arc<dyn Gateway>,
+    r: AskCancelRequest,
+) -> Result<(), MarsadError> {
+    let session = SessionId::parse(&r.session)
+        .ok_or_else(|| MarsadError::invalid(format!("{:?} is not a session id", r.session)))?;
+    if r.request_id.trim().is_empty() {
+        return Err(MarsadError::invalid("a request id is required"));
+    }
+    gates().remove(&(session.clone(), r.request_id.clone()));
+    gateway
+        .withdraw(&session, &r.request_id, CALLER_CANCELLED)
+        .await;
+    Ok(())
 }
 
 trait Cancelled {
@@ -460,12 +431,12 @@ impl Cancelled for AskUserReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     const SESSION: &str = "abcdefghijkl";
-    const LONG: Duration = Duration::from_secs(60);
 
     /// A session stand-in. The test plays the owner by sending events into the live
-    /// subscription, and watches what the gate raised and withdrew.
+    /// subscription, and watches what the gate raised.
     struct Fake {
         pending_at_start: bool,
         feed: Mutex<Option<mpsc::Sender<GateEvent>>>,
@@ -473,6 +444,7 @@ mod tests {
         withdrawn: mpsc::UnboundedSender<String>,
     }
 
+    /// The gate requests raised, and the gate withdrawals (by reason), as the session saw them.
     type Seen = mpsc::UnboundedReceiver<String>;
 
     impl Fake {
@@ -499,6 +471,28 @@ mod tests {
     }
 
     impl Gateway for Fake {
+        fn withdraw<'a>(
+            &'a self,
+            _: &'a SessionId,
+            request_id: &'a str,
+            detail: &'static str,
+        ) -> Fut<'a, ()> {
+            Box::pin(async move {
+                let _ = self.withdrawn.send(detail.to_string());
+                // The session reports a withdrawal as a resolution, as the real one does.
+                let tx = self.feed.lock().unwrap().clone();
+                if let Some(tx) = tx {
+                    let _ = tx
+                        .send(GateEvent::Resolved {
+                            cursor: 99,
+                            request_id: request_id.to_string(),
+                            detail: detail.to_string(),
+                        })
+                        .await;
+                }
+            })
+        }
+
         fn snapshot_gate(&self, _: &SessionId, _: &str) -> Result<(u64, bool), String> {
             Ok((7, self.pending_at_start))
         }
@@ -526,28 +520,6 @@ mod tests {
                 Ok(rx)
             })
         }
-
-        fn withdraw<'a>(
-            &'a self,
-            _: &'a SessionId,
-            request_id: &'a str,
-            detail: &'static str,
-        ) -> Fut<'a, ()> {
-            Box::pin(async move {
-                let _ = self.withdrawn.send(detail.to_string());
-                // The session reports a withdrawal as a resolution, as the real one does.
-                let tx = self.feed.lock().unwrap().clone();
-                if let Some(tx) = tx {
-                    let _ = tx
-                        .send(GateEvent::Resolved {
-                            cursor: 99,
-                            request_id: request_id.to_string(),
-                            detail: detail.to_string(),
-                        })
-                        .await;
-                }
-            })
-        }
     }
 
     fn request(request_id: &str) -> AskUserRequest {
@@ -571,9 +543,9 @@ mod tests {
     /// question is not raised a second time.
     #[tokio::test]
     async fn a_dropped_caller_re_attaches_to_its_gate_and_gets_the_owners_answer() {
-        let (fake, mut raised, mut withdrawn) = Fake::new(false);
+        let (fake, mut raised, _) = Fake::new(false);
         let gw: Arc<dyn Gateway> = fake.clone();
-        let first = tokio::spawn(ask_through(gw.clone(), request("ask-reattach"), LONG));
+        let first = tokio::spawn(ask_through(gw.clone(), request("ask-reattach")));
         assert_eq!(raised.recv().await.as_deref(), Some("ask-reattach"));
         first.abort();
         let _ = first.await;
@@ -584,7 +556,7 @@ mod tests {
             answers: vec!["postgres".into()],
         })
         .await;
-        let reply = ask_through(gw, request("ask-reattach"), LONG)
+        let reply = ask_through(gw, request("ask-reattach"))
             .await
             .expect("the re-sent call is accepted");
         assert_eq!(reply.answers, ["postgres"]);
@@ -593,31 +565,120 @@ mod tests {
             raised.try_recv().is_err(),
             "the re-sent call must join the gate, not raise the question again"
         );
-        assert!(withdrawn.try_recv().is_err());
     }
 
-    /// With no call waiting, the gate is withdrawn at its deadline, and not before.
-    #[tokio::test]
-    async fn an_unclaimed_gate_is_withdrawn_at_its_deadline_and_not_before() {
-        let deadline = Duration::from_millis(400);
-        let (fake, mut raised, mut withdrawn) = Fake::new(false);
+    /// A gate outlives its caller, and has no deadline. With no call waiting, the gate stays
+    /// open however long the owner takes: a call re-sent 25 hours later still waits on it, and
+    /// is answered when the owner answers, without a second question.
+    #[tokio::test(start_paused = true)]
+    async fn an_unclaimed_gate_stays_open_until_answered() {
+        let (fake, mut raised, _) = Fake::new(false);
         let gw: Arc<dyn Gateway> = fake.clone();
-        let started = Instant::now();
-        let first = tokio::spawn(ask_through(gw, request("ask-deadline"), deadline));
-        assert_eq!(raised.recv().await.as_deref(), Some("ask-deadline"));
-        // The caller goes away well before the deadline.
+        let first = tokio::spawn(ask_through(gw.clone(), request("ask-unclaimed")));
+        assert_eq!(raised.recv().await.as_deref(), Some("ask-unclaimed"));
+        // The caller goes away, and the owner does not answer for 25 hours.
         first.abort();
         let _ = first.await;
+        tokio::time::advance(Duration::from_secs(25 * 3600)).await;
 
-        let detail = tokio::time::timeout(LONG, withdrawn.recv())
-            .await
-            .expect("the gate is withdrawn")
-            .expect("the withdrawal is reported");
+        let resent = tokio::spawn(ask_through(gw.clone(), request("ask-unclaimed")));
+        // Let every task that woke at the advance run before looking at the re-sent call.
+        tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(
-            started.elapsed() >= deadline,
-            "withdrawn after {:?}, before the {deadline:?} deadline",
-            started.elapsed()
+            !resent.is_finished(),
+            "the gate was closed while nothing waited for it"
         );
-        assert_eq!(detail, NOT_ANSWERED);
+
+        fake.play(GateEvent::Answered {
+            cursor: 8,
+            request_id: "ask-unclaimed".into(),
+            answers: vec!["sqlite".into()],
+        })
+        .await;
+        let reply = resent.await.unwrap().expect("the re-sent call is accepted");
+        assert_eq!(reply.answers, ["sqlite"]);
+        assert!(raised.try_recv().is_err(), "the question was raised again");
+    }
+
+    fn registered(session: &str, request_id: &str) -> bool {
+        let key = (SessionId::parse(session).unwrap(), request_id.to_string());
+        gates().contains_key(&key)
+    }
+
+    /// The agent cancels its call: the pending gate is withdrawn with the cancel's reason, and
+    /// nothing is left in the registry for it.
+    #[tokio::test]
+    async fn a_cancelled_question_is_withdrawn_and_forgotten() {
+        let (fake, mut raised, mut withdrawn) = Fake::new(false);
+        let gw: Arc<dyn Gateway> = fake.clone();
+        let call = tokio::spawn(ask_through(gw.clone(), request("ask-cancel")));
+        assert_eq!(raised.recv().await.as_deref(), Some("ask-cancel"));
+        assert!(registered(SESSION, "ask-cancel"));
+
+        cancel_through(
+            gw,
+            AskCancelRequest {
+                session: SESSION.into(),
+                request_id: "ask-cancel".into(),
+            },
+        )
+        .await
+        .expect("the cancel is accepted");
+        assert_eq!(withdrawn.recv().await.as_deref(), Some(CALLER_CANCELLED));
+        assert!(
+            !registered(SESSION, "ask-cancel"),
+            "the entry outlived its gate"
+        );
+        // The caller is not waiting on a question that was withdrawn for its own cancel.
+        call.abort();
+    }
+
+    /// Cancelling a question nobody holds is accepted and changes nothing else.
+    #[tokio::test]
+    async fn cancelling_an_unknown_question_is_harmless() {
+        let (fake, _raised, mut withdrawn) = Fake::new(false);
+        let gw: Arc<dyn Gateway> = fake.clone();
+        cancel_through(
+            gw,
+            AskCancelRequest {
+                session: SESSION.into(),
+                request_id: "ask-never-raised".into(),
+            },
+        )
+        .await
+        .expect("accepted");
+        // The session was still asked to withdraw it (a replayed gate may be pending).
+        assert_eq!(withdrawn.recv().await.as_deref(), Some(CALLER_CANCELLED));
+        assert!(!registered(SESSION, "ask-never-raised"));
+    }
+
+    /// Once the answer is delivered to a call, the registry forgets the gate. A call re-sent
+    /// after that is a new question: the documented limit of delivery-based removal.
+    #[tokio::test]
+    async fn a_delivered_answer_leaves_the_registry() {
+        let (fake, mut raised, _) = Fake::new(false);
+        let gw: Arc<dyn Gateway> = fake.clone();
+        let call = tokio::spawn(ask_through(gw.clone(), request("ask-delivered")));
+        assert_eq!(raised.recv().await.as_deref(), Some("ask-delivered"));
+        fake.play(GateEvent::Answered {
+            cursor: 8,
+            request_id: "ask-delivered".into(),
+            answers: vec!["yes".into()],
+        })
+        .await;
+        let reply = call.await.unwrap().expect("accepted");
+        assert_eq!(reply.answers, ["yes"]);
+        assert!(
+            !registered(SESSION, "ask-delivered"),
+            "delivered, yet still registered"
+        );
+
+        let again = tokio::spawn(ask_through(gw, request("ask-delivered")));
+        assert_eq!(
+            raised.recv().await.as_deref(),
+            Some("ask-delivered"),
+            "a call after delivery raises the question again"
+        );
+        again.abort();
     }
 }

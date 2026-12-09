@@ -45,6 +45,7 @@
 //! | [`methods::HOSTS_SIGNOUT`] | [`hosts::HostRef`] | [`Ack`] |
 //! | [`methods::HOSTS_AUTH_ANSWER`] | [`hosts::AuthAnswer`] | [`Ack`] |
 //! | [`methods::HOSTS_AUTH_CANCEL`] | [`hosts::AuthCancel`] | [`Ack`] |
+//! | [`methods::ASK_CANCEL`] | [`ask::AskCancelRequest`] | [`Ack`] |
 //! | [`methods::HOSTS_ASKPASS`] (internal) | [`hosts::AskpassRequest`] | [`hosts::AskpassReply`] |
 //! | [`methods::HOSTS_ENVIRONMENT_GET`] | [`hosts::HostRef`] | [`hosts::HostEnvSettings`] (secret values left out) |
 //! | [`methods::HOSTS_ENVIRONMENT_SET`] | [`hosts::HostEnvSettings`] | [`hosts::HostEnvSaved`] (stored; applied when the host is connected) |
@@ -177,6 +178,8 @@ pub mod methods {
 
     /// An agent asks the user a question (host; see [`crate::ask`]).
     pub const ASK_USER: &str = "ask.user";
+    /// An agent cancelled its question: the daemon withdraws the gate (see [`crate::ask`]).
+    pub const ASK_CANCEL: &str = "ask.cancel";
 
     pub const AGENTCONFIG_BASE: &str = "agentconfig.base";
     pub const AGENTCONFIG_EFFECTIVE: &str = "agentconfig.effective";

@@ -1,5 +1,5 @@
 //! Services every daemon serves for its own host: `git.*`, `pty.*`, `host.exec.*`, `fs.*`,
-//! `ask.user`, `agentconfig.base`, `daemon.*`.
+//! `ask.user`, `ask.cancel`, `agentconfig.base`, `daemon.*`.
 
 pub mod ask;
 pub mod exec;
@@ -218,6 +218,11 @@ impl Service for HostServices {
                 methods::ASK_USER => {
                     let r: marsad_proto::ask::AskUserRequest = params(p).map_err(rpc_to)?;
                     ok(ask::ask_user(&self.manager, r).await?).map_err(rpc_to)?
+                }
+                methods::ASK_CANCEL => {
+                    let r: marsad_proto::ask::AskCancelRequest = params(p).map_err(rpc_to)?;
+                    ask::ask_cancel(&self.manager, r).await?;
+                    ok(Ack {}).map_err(rpc_to)?
                 }
                 methods::AGENTCONFIG_BASE => {
                     let r: BaseRequest = params(p).map_err(rpc_to)?;

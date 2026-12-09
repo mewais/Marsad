@@ -18,8 +18,10 @@ prompt: string, kind: PromptKind,
 attempt: number, 
 /**
  * When the prompt gives up (ms since the Unix epoch); the link then goes `auth_needed`.
+ * Absent: the prompt has no deadline (the user may take as long as they need), so there is
+ * no countdown to show.
  */
-expires_at_ms: number, 
+expires_at_ms?: number, 
 /**
  * Set when this prompt comes from a second connection within one sign-in (the user was
  * already asked on the first): why the hub connected again.

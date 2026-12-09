@@ -17,6 +17,17 @@ pub struct AskUserRequest {
     pub question: QuestionPrompt,
 }
 
+/// `ask.cancel`: the agent cancelled its `ask.user` call (the MCP client sent
+/// `notifications/cancelled`), so the question is no longer wanted. The daemon withdraws the gate
+/// of `request_id` on `session` if it is still pending, and forgets the request id. Answered with
+/// [`crate::Ack`]; cancelling a question that is already answered or gone is not an error.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AskCancelRequest {
+    pub session: String,
+    pub request_id: String,
+}
+
 /// The user's answer (`answers`: the chosen option labels, or the typed text), or why there
 /// is none (`cancelled`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

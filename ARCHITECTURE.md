@@ -126,7 +126,7 @@ agents are a later round (`hub::workstreams::Workstreams::edit` is the extension
   step elsewhere). ssh runs with `SSH_ASKPASS=<marsad-agent>` and `SSH_ASKPASS_REQUIRE=force`;
   every prompt (password, passphrase, OTP, keyboard-interactive, host key) is published as the
   host's `auth_prompt` in the `fleet` topic and answered with `hosts.auth_answer` /
-  `hosts.auth_cancel`, or times out (`--auth-prompt-timeout-ms`). Answers are never logged or
+  `hosts.auth_cancel`. A prompt has no deadline: it waits for the user. Answers are never logged or
   stored. Prompt state lives in Marsad (`FleetHost.auth_prompt`), next to Wasit's `LinkState`.
 * A host that has needed an interactive answer (`HostEntry.interactive_auth`) never
   starts a sign-in on its own: when no shared connection is open (always, on a Windows hub), a

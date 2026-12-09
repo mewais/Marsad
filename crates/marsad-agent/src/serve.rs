@@ -455,8 +455,7 @@ async fn start_hub(
     let fleet = Fleet::spawn();
     let entries = Arc::new(RwLock::new(Default::default()));
     let (ltx, lrx) = tokio::sync::mpsc::channel(16);
-    let prompt_timeout = o.auth_prompt_timeout.unwrap_or(Duration::from_secs(120));
-    let prompts = Prompts::new(fleet.clone(), prompt_timeout);
+    let prompts = Prompts::new(fleet.clone());
     // The shared ssh connections of the hub's ssh hosts live in `<run>/ssh` and outlive this
     // daemon (ssh owns them); this only finds them again. Those of hosts removed or edited
     // while no hub ran are ended now, before any link starts.
@@ -1023,7 +1022,8 @@ pub(crate) async fn stop_daemon(o: &Options) -> Stopped {
 }
 
 /// The `SSH_ASKPASS` helper: forward `prompt` to the hub (which shows it to the user) and
-/// print the answer. Exit 1 on cancel, timeout or any failure (ssh then gives up that prompt).
+/// print the answer. Exit 1 on cancel or any failure (ssh then gives up that prompt); it waits
+/// for the user as long as the user takes.
 /// Its record names the host's id and the outcome; never the prompt, never the answer.
 pub async fn askpass(prompt: String) -> ExitCode {
     use crate::hub::provision::{ASKPASS_ATTEMPT_ENV, ASKPASS_HOST_ENV, ASKPASS_SOCKET_ENV};
@@ -1066,7 +1066,8 @@ pub async fn askpass(prompt: String) -> ExitCode {
                 attempt,
                 prompt,
             },
-            Duration::from_secs(24 * 3600),
+            // The user answers when they answer: the call has no deadline (see `hub::auth`).
+            Duration::MAX,
         )
         .await;
     match r {

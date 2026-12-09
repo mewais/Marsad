@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { AuthPrompt, LinkState } from "../../src/bridge/wire";
+import type { AuthPrompt, FleetEvent, HostId, LinkState } from "../../src/bridge/wire";
 import { linkView, NO_SCREEN, reconcileSignInScreen, signInRepeatWords, type SignInQuestion, type SignInScreen } from "../../src/state";
 import { hold, mountApp, quietBackend, renderApp } from "../helpers";
 
@@ -356,6 +356,26 @@ describe("the sign-in dialog", () => {
     const dlg = await screen.findByRole("dialog", { name: "Sign in to gpu-box" });
     // The fixture's prompt gives up 120 s after the (shifted) daemon clock: about 30 s from now.
     expect(within(dlg).getByText(/Gives up in (29|30|31)s/)).toBeInTheDocument();
+  });
+
+  it("a prompt without a deadline has no countdown and no expiry, and stays answerable", async () => {
+    const backend = quietBackend({ now: () => Date.now() - 90_000 });
+    mountApp("/config", backend);
+    const user = userEvent.setup();
+    await user.click(within(await screen.findByTestId("signin-strip")).getByRole("button", { name: "Sign in" }));
+    const dlg = await screen.findByRole("dialog", { name: "Sign in to gpu-box" });
+    expect(within(dlg).getByText(/Gives up in/)).toBeInTheDocument();
+    // The fixture gives every prompt a deadline. Re-send this one as the daemon sends a prompt
+    // without one: the same prompt, no `expires_at_ms`.
+    const fixture = backend as unknown as { hosts: Map<HostId, { prompt: AuthPrompt | null }>; fleet(e: FleetEvent): void };
+    const [host, rec] = [...fixture.hosts.entries()].find(([, h]) => h.prompt !== null)!;
+    const prompt: Partial<AuthPrompt> = { ...rec.prompt! };
+    delete prompt.expires_at_ms;
+    act(() => fixture.fleet({ kind: "auth_prompt", host, prompt: prompt as AuthPrompt }));
+    await waitFor(() => expect(within(dlg).queryByText(/Gives up in/)).toBeNull());
+    expect(within(dlg).queryByText("Expired")).toBeNull();
+    expect(within(dlg).getByTestId("auth-prompt-text")).toBeInTheDocument();
+    expect(within(dlg).getByRole("button", { name: "Cancel sign-in" })).toBeEnabled();
   });
 
   it("never keeps what was typed: cleared when sent and when the question changes, absent from the store", async () => {

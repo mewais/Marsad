@@ -8,92 +8,125 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use marsad_proto::ask::{AskUserReply, AskUserRequest};
+use marsad_proto::ask::{AskCancelRequest, AskUserReply, AskUserRequest};
 use marsad_proto::methods;
 use rmcp::handler::server::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, Content, Implementation, ServerCapabilities, ServerInfo};
 use rmcp::schemars::{self, JsonSchema};
-use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler};
+use rmcp::service::RequestContext;
+use rmcp::{tool, tool_handler, tool_router, ErrorData as McpError, RoleServer, ServerHandler};
 use serde::Deserialize;
-use tokio::time::Instant;
 use wasit_control::{
     connector, local_endpoint, CallError, ClientOptions, ControlClient, Hello, RequestOpts,
     Supervised, SupervisedOptions,
 };
 use wasit_core::{McpServerConfig, McpTransport, QuestionOption, QuestionPrompt};
 
-use crate::host::ask::ANSWER_DEADLINE;
-
 /// Name of the MCP server as agents see it (the tool appears as `marsad_ask_user` in
 /// OpenCode / Kilo).
 pub const SERVER_NAME: &str = "marsad";
 
 /// The link the `ask.user` calls go over: the supervised daemon link in production, a fake in
-/// tests.
+/// tests. Neither call has a deadline: a question waits for the user, however long that takes.
 pub trait AskLink: Sync {
-    /// Wait up to `max` for a live connection. Event-driven: returns as soon as one is up.
-    fn connected(&self, max: Duration) -> impl Future<Output = Result<(), CallError>> + Send;
-    /// One `ask.user` call over the live connection, bounded by `deadline`.
+    /// Wait for a live connection. Returns as soon as one is up; fails only when the link is
+    /// shut down for good.
+    fn connected(&self) -> impl Future<Output = Result<(), CallError>> + Send;
+    /// One `ask.user` call over the live connection. Fails when the connection drops, or when
+    /// the daemon refuses the call.
     fn send(
         &self,
         req: &AskUserRequest,
-        deadline: Duration,
     ) -> impl Future<Output = Result<AskUserReply, CallError>> + Send;
+    /// Tell the daemon the call was cancelled (`ask.cancel`). Fails when the connection drops,
+    /// or when the daemon refuses it.
+    fn cancel(&self, req: &AskCancelRequest) -> impl Future<Output = Result<(), CallError>> + Send;
 }
+
+/// No deadline on a call or a wait: `tokio::time::timeout` never fires for a duration that
+/// overflows the clock, so this is an unbounded wait.
+const NO_DEADLINE: Duration = Duration::MAX;
 
 impl AskLink for Supervised {
-    async fn connected(&self, max: Duration) -> Result<(), CallError> {
-        self.wait_connected(max).await.map(|_| ())
+    async fn connected(&self) -> Result<(), CallError> {
+        self.wait_connected(NO_DEADLINE).await.map(|_| ())
     }
 
-    async fn send(
-        &self,
-        req: &AskUserRequest,
-        deadline: Duration,
-    ) -> Result<AskUserReply, CallError> {
+    async fn send(&self, req: &AskUserRequest) -> Result<AskUserReply, CallError> {
         let client = self.current().ok_or(CallError::NotConnected)?;
         client
-            .request_with(methods::ASK_USER, req, RequestOpts::new(deadline))
+            .request_with(methods::ASK_USER, req, RequestOpts::new(NO_DEADLINE))
             .await
+    }
+
+    async fn cancel(&self, req: &AskCancelRequest) -> Result<(), CallError> {
+        let client = self.current().ok_or(CallError::NotConnected)?;
+        let _: marsad_proto::Ack = client
+            .request_with(methods::ASK_CANCEL, req, RequestOpts::new(NO_DEADLINE))
+            .await?;
+        Ok(())
     }
 }
 
-/// Asks `req` until the user answers or `deadline` passes. A lost connection is waited out (for
-/// the link to come back), not counted: each attempt re-sends the same request id, so the daemon
-/// waits for the gate it already raised instead of asking twice. The error text is what the
-/// agent is told when the deadline passes, naming what was last wrong.
+/// Asks `req` until the user answers. A lost connection is waited out, not counted: once the
+/// link is back, the same request is re-sent with the same request id, and the daemon joins the
+/// gate it already raised instead of asking the user a second time. This is a resume of the
+/// wait, not a retry: the re-send only follows a live connection, never a timer.
+///
+/// Nothing here gives up on its own. The call ends with the user's answer, with the daemon's
+/// reply that the question was withdrawn (see `host::ask`), with a refusal, or when the link is
+/// shut down for good.
 pub async fn ask_until_answered<L: AskLink>(
     link: &L,
     req: &AskUserRequest,
-    deadline: Duration,
 ) -> Result<AskUserReply, String> {
-    const LOST: &str = "the connection to Marsad was lost and not restored in time";
-    const SILENT: &str = "Marsad did not answer in time";
-    let until = Instant::now() + deadline;
-    let mut last = SILENT;
     loop {
-        let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(format!("no answer within {deadline:?}; {last}"));
-        }
-        if let Err(e) = link.connected(left).await {
-            // `connected` only fails at its own limit (the deadline) or when the link is stopped.
-            if Instant::now() < until {
-                return Err(format!("the link to Marsad stopped ({e})"));
-            }
-            last = LOST;
-            continue;
-        }
-        let left = until.saturating_duration_since(Instant::now());
-        match link.send(req, left).await {
+        link.connected()
+            .await
+            .map_err(|e| format!("the link to Marsad stopped ({e})"))?;
+        match link.send(req).await {
             Ok(reply) => return Ok(reply),
-            Err(CallError::ConnectionLost(_) | CallError::NotConnected) => last = LOST,
-            Err(CallError::Timeout) => {
-                return Err(format!("no answer within {deadline:?}; {SILENT}"))
-            }
+            Err(CallError::ConnectionLost(_) | CallError::NotConnected) => continue,
             Err(CallError::Rpc(e)) => return Err(e.message),
             Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// Asks `req` until the user answers, or until `cancelled` resolves (the agent cancelled the MCP
+/// call). A cancelled question is withdrawn on the daemon, so the user is not left answering a
+/// question nobody waits for.
+pub async fn ask_or_cancel<L: AskLink>(
+    link: &L,
+    req: &AskUserRequest,
+    cancelled: impl Future<Output = ()>,
+) -> Result<AskUserReply, String> {
+    tokio::select! {
+        reply = ask_until_answered(link, req) => reply,
+        () = cancelled => {
+            withdraw_until_sent(link, &AskCancelRequest {
+                session: req.session.clone(),
+                request_id: req.request_id.clone(),
+            })
+            .await;
+            Err("the call was cancelled".into())
+        }
+    }
+}
+
+/// Sends the cancel of a call. Like a re-sent ask it waits for a live connection and is re-sent
+/// after a drop (the same request id, so a repeat is harmless). It gives up only when the link is
+/// shut down, or when the daemon refuses it (then there is nothing left to withdraw).
+async fn withdraw_until_sent<L: AskLink>(link: &L, req: &AskCancelRequest) {
+    loop {
+        if link.connected().await.is_err() {
+            return;
+        }
+        match link.cancel(req).await {
+            Ok(()) => return,
+            Err(CallError::ConnectionLost(_) | CallError::NotConnected) => continue,
+            Err(_) => return,
         }
     }
 }
@@ -210,6 +243,7 @@ impl AskMcp {
     async fn ask_user(
         &self,
         Parameters(a): Parameters<AskArgs>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
         let question = match a.prompt() {
             Ok(q) => q,
@@ -220,7 +254,7 @@ impl AskMcp {
             request_id: format!("ask-{:016x}", fastrand::u64(..)),
             question,
         };
-        let reply = ask_until_answered(&self.link, &req, ANSWER_DEADLINE).await;
+        let reply = ask_or_cancel(&self.link, &req, context.ct.cancelled()).await;
         Ok(match reply {
             Ok(AskUserReply {
                 cancelled: Some(why),
@@ -389,19 +423,31 @@ mod tests {
         );
     }
 
-    /// A link that plays a script of `send` results. `up` says whether `connected` succeeds at
-    /// once; when it does not, `connected` waits out its limit, as the real link does.
+    /// A link that plays a script of `send` results on a virtual clock. It comes up after
+    /// `connect_after`, and each `send` takes `send_after` to answer. `stopped` is a link that is
+    /// shut down for good.
     struct FakeLink {
-        up: bool,
+        connect_after: Duration,
+        send_after: Duration,
+        stopped: bool,
         script: std::sync::Mutex<std::collections::VecDeque<Result<AskUserReply, CallError>>>,
+        /// Results of `cancel` calls, in order; once empty, a cancel is accepted.
+        cancels: std::sync::Mutex<std::collections::VecDeque<Result<(), CallError>>>,
         log: std::sync::Mutex<Vec<String>>,
     }
 
     impl FakeLink {
-        fn new(up: bool, script: Vec<Result<AskUserReply, CallError>>) -> FakeLink {
+        fn new(
+            connect_after: Duration,
+            send_after: Duration,
+            script: Vec<Result<AskUserReply, CallError>>,
+        ) -> FakeLink {
             FakeLink {
-                up,
+                connect_after,
+                send_after,
+                stopped: false,
                 script: std::sync::Mutex::new(script.into()),
+                cancels: Default::default(),
                 log: Default::default(),
             }
         }
@@ -410,30 +456,37 @@ mod tests {
         }
     }
 
+    const NOW: Duration = Duration::ZERO;
+
     impl AskLink for FakeLink {
-        async fn connected(&self, max: Duration) -> Result<(), CallError> {
+        async fn connected(&self) -> Result<(), CallError> {
             self.log.lock().unwrap().push("connected".into());
-            if self.up {
-                return Ok(());
+            if self.stopped {
+                return Err(CallError::NotConnected);
             }
-            tokio::time::sleep(max).await;
-            Err(CallError::NotConnected)
+            tokio::time::sleep(self.connect_after).await;
+            Ok(())
         }
 
-        async fn send(
-            &self,
-            req: &AskUserRequest,
-            _deadline: Duration,
-        ) -> Result<AskUserReply, CallError> {
+        async fn send(&self, req: &AskUserRequest) -> Result<AskUserReply, CallError> {
             self.log
                 .lock()
                 .unwrap()
                 .push(format!("send {}", req.request_id));
+            tokio::time::sleep(self.send_after).await;
             self.script
                 .lock()
                 .unwrap()
                 .pop_front()
                 .unwrap_or(Err(CallError::Timeout))
+        }
+
+        async fn cancel(&self, req: &AskCancelRequest) -> Result<(), CallError> {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("cancel {}", req.request_id));
+            self.cancels.lock().unwrap().pop_front().unwrap_or(Ok(()))
         }
     }
 
@@ -456,10 +509,25 @@ mod tests {
         CallError::ConnectionLost(wasit_control::ConnClose::Eof)
     }
 
+    /// The owner answers 25 hours after the question: the link is down for 12 of them, and the
+    /// answer takes 13 more. Nothing in the call may give up before the answer comes.
+    #[tokio::test(start_paused = true)]
+    async fn ask_waits_past_old_deadline() {
+        let link = FakeLink::new(
+            Duration::from_secs(12 * 3600),
+            Duration::from_secs(13 * 3600),
+            vec![Ok(answered("b"))],
+        );
+        let reply = ask_until_answered(&link, &ask_request())
+            .await
+            .expect("the owner's answer, however long it takes");
+        assert_eq!(reply.answers, ["b"]);
+    }
+
     #[tokio::test]
     async fn a_call_is_re_sent_with_its_request_id_after_the_connection_drops() {
-        let link = FakeLink::new(true, vec![Err(dropped()), Ok(answered("b"))]);
-        let reply = ask_until_answered(&link, &ask_request(), Duration::from_secs(60))
+        let link = FakeLink::new(NOW, NOW, vec![Err(dropped()), Ok(answered("b"))]);
+        let reply = ask_until_answered(&link, &ask_request())
             .await
             .expect("the owner's answer");
         assert_eq!(reply.answers, ["b"]);
@@ -475,38 +543,91 @@ mod tests {
         );
     }
 
+    /// Every drop re-sends the same request id, which the daemon joins to the gate it already
+    /// raised; no drop is counted against the call.
     #[tokio::test]
-    async fn drops_are_not_counted_only_the_deadline_ends_the_wait() {
+    async fn ask_survives_a_link_drop_without_reraising() {
         let mut script: Vec<_> = (0..7).map(|_| Err(dropped())).collect();
         script.push(Ok(answered("a")));
-        let link = FakeLink::new(true, script);
-        let reply = ask_until_answered(&link, &ask_request(), Duration::from_secs(60))
+        let link = FakeLink::new(NOW, NOW, script);
+        let reply = ask_until_answered(&link, &ask_request())
             .await
             .expect("the owner's answer after seven drops");
         assert_eq!(reply.answers, ["a"]);
+        let sends: Vec<_> = link
+            .log()
+            .into_iter()
+            .filter(|l| l.starts_with("send"))
+            .collect();
+        assert_eq!(sends, vec!["send ask-0123456789abcdef".to_string(); 8]);
+    }
+
+    /// A link that is shut down for good ends the call at once, with nothing sent.
+    #[tokio::test]
+    async fn a_stopped_link_ends_the_call_at_once() {
+        let link = FakeLink {
+            stopped: true,
+            ..FakeLink::new(NOW, NOW, vec![])
+        };
+        let err = ask_until_answered(&link, &ask_request())
+            .await
+            .expect_err("no link, so no answer");
+        assert!(err.starts_with("the link to Marsad stopped"), "{err}");
+        assert_eq!(link.log(), ["connected"], "nothing was sent");
+    }
+
+    /// The agent cancels the call while the owner has not answered: the question is withdrawn on
+    /// the daemon (`ask.cancel` with the same request id), and the call ends with the cancel.
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_call_withdraws_its_question() {
+        let link = FakeLink::new(NOW, Duration::from_secs(3600), vec![]);
+        let cancelled = tokio::time::sleep(Duration::from_secs(10));
+        let err = ask_or_cancel(&link, &ask_request(), cancelled)
+            .await
+            .expect_err("the call ends with the cancel");
+        assert_eq!(err, "the call was cancelled");
         assert_eq!(
-            link.log().iter().filter(|l| l.starts_with("send")).count(),
-            8
+            link.log(),
+            [
+                "connected",
+                "send ask-0123456789abcdef",
+                "connected",
+                "cancel ask-0123456789abcdef",
+            ]
         );
     }
 
-    #[tokio::test]
-    async fn failure_is_reported_only_when_the_deadline_passes() {
-        let link = FakeLink::new(false, vec![]);
-        let started = Instant::now();
-        let deadline = Duration::from_millis(150);
-        let err = ask_until_answered(&link, &ask_request(), deadline)
-            .await
-            .expect_err("no link, so no answer");
-        assert!(started.elapsed() >= deadline, "gave up before the deadline");
+    /// The cancel is not lost when the link drops before the daemon has it: it waits for the
+    /// link and is sent again with the same request id.
+    #[tokio::test(start_paused = true)]
+    async fn a_cancel_waits_for_the_link_and_is_sent_again_after_a_drop() {
+        let link = FakeLink {
+            cancels: std::sync::Mutex::new(vec![Err(dropped())].into()),
+            ..FakeLink::new(NOW, Duration::from_secs(3600), vec![])
+        };
+        let cancelled = tokio::time::sleep(Duration::from_secs(10));
+        let _ = ask_or_cancel(&link, &ask_request(), cancelled).await;
         assert_eq!(
-            err,
-            "no answer within 150ms; the connection to Marsad was lost and not restored in time"
-        );
-        assert!(
-            link.log().iter().all(|l| l == "connected"),
-            "nothing was sent without a connection: {:?}",
+            link.log()
+                .iter()
+                .filter(|l| l.starts_with("cancel"))
+                .count(),
+            2,
+            "{:?}",
             link.log()
         );
+        assert_eq!(link.log().last().unwrap(), "cancel ask-0123456789abcdef");
+    }
+
+    /// An answer that arrives first is the call's result; no cancel is sent.
+    #[tokio::test]
+    async fn an_answer_before_the_cancel_is_the_result_and_nothing_is_withdrawn() {
+        let link = FakeLink::new(NOW, NOW, vec![Ok(answered("a"))]);
+        let never = std::future::pending::<()>();
+        let reply = ask_or_cancel(&link, &ask_request(), never)
+            .await
+            .expect("the answer");
+        assert_eq!(reply.answers, ["a"]);
+        assert!(link.log().iter().all(|l| !l.starts_with("cancel")));
     }
 }

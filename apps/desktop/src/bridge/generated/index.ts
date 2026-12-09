@@ -7,6 +7,7 @@ export type * from "./AgentId";
 export type * from "./AnomalyKind";
 export type * from "./ApprovalVia";
 export type * from "./Artifact";
+export type * from "./AskCancelRequest";
 export type * from "./AskUserReply";
 export type * from "./AskUserRequest";
 export type * from "./Attachment";

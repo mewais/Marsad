@@ -635,8 +635,6 @@ impl Registry {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use async_trait::async_trait;
     use marsad_proto::fleet::FleetHost;
     use wasit_control::{Attempt, ClientOptions, ConnectError, ControlClient, Hello, HubConfig};
@@ -677,7 +675,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(dir.join("store")).await.unwrap();
         let fleet = Fleet::spawn();
-        let prompts = Prompts::new(fleet.clone(), Duration::from_secs(5));
+        let prompts = Prompts::new(fleet.clone());
         let masters = Masters::new(dir.join("ssh"));
         masters.prepare().await.unwrap();
         let hub = Hub::new(

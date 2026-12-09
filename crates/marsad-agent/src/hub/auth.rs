@@ -3,13 +3,13 @@
 //! ssh runs with `SSH_ASKPASS=<this binary>` and `SSH_ASKPASS_REQUIRE=force`; every prompt it
 //! has (password, passphrase, one-time code, keyboard-interactive, host-key confirmation)
 //! becomes a `marsad-agent askpass` process that calls `hosts.askpass` here and waits. The
-//! prompt is published (fleet `auth_prompt`) until a client answers, cancels, or it times out.
+//! prompt is published (fleet `auth_prompt`) until a client answers or cancels it. A prompt has
+//! no deadline: the user may take as long as they need.
 //! Answers are handed to the waiting helper only: never logged, never stored; every answer is
 //! registered with the diagnostics scrubber before anything else can see it, so that a text
 //! that echoes it (an ssh message, a banner) is masked in records. A prompt's life is recorded
-//! (`auth.prompt`, then `auth.answered` or `auth.cancelled` with why: the user, the timeout, a
-//! newer prompt, the helper going away, or its attempt ending), never its text and never the
-//! answer.
+//! (`auth.prompt`, then `auth.answered` or `auth.cancelled` with why: the user, a newer prompt,
+//! the helper going away, or its attempt ending), never its text and never the answer.
 //!
 //! Prompts belong to a connect attempt. The connector begins one ([`Prompts::begin_attempt`])
 //! and holds the returned [`SignInAttempt`] for as long as the attempt lives; its number goes to
@@ -27,7 +27,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use marsad_proto::diag::{CancelWhy, MarsadEvent};
 use marsad_proto::hosts::{AuthPrompt, PromptKind, SignInRepeat};
@@ -37,7 +37,6 @@ use wasit_diag::Ident;
 
 use super::fleet::Fleet;
 use crate::diag::{self, emit};
-use crate::util::now_ms;
 
 /// How a pending prompt was resolved by someone other than the waiting helper.
 enum Resolution {
@@ -126,7 +125,6 @@ struct State {
 pub struct Prompts {
     state: Arc<Mutex<State>>,
     fleet: Fleet,
-    pub timeout: Duration,
 }
 
 fn lock(m: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -134,11 +132,10 @@ fn lock(m: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl Prompts {
-    pub fn new(fleet: Fleet, timeout: Duration) -> Self {
+    pub fn new(fleet: Fleet) -> Self {
         Prompts {
             state: Arc::default(),
             fleet,
-            timeout,
         }
     }
 
@@ -266,7 +263,8 @@ impl Prompts {
                 kind,
                 prompt: text,
                 attempt: again,
-                expires_at_ms: now_ms() + self.timeout.as_millis() as u64,
+                // A prompt has no deadline, so there is no expiry to report.
+                expires_at_ms: None,
                 repeat: h.repeat,
             };
             // A newer prompt replaces an older one (ssh asks one at a time).
@@ -290,43 +288,35 @@ impl Prompts {
         // dropped before then, the helper that asked is gone (its connection closed).
         let mut waiting = Waiting::new(self.clone(), host.clone(), id);
         self.fleet.show_prompt(host.clone(), prompt).await;
-        let r = tokio::time::timeout(self.timeout, rx).await;
+        // No deadline: the prompt waits for an answer, or for its cancellation (the user's, a
+        // newer prompt's, or the attempt's end), which is what resolves `rx`.
+        let r = rx.await;
         {
             let mut s = lock(&self.state);
             if let Some(h) = s.hosts.get_mut(&host) {
                 if h.pending.as_ref().is_some_and(|p| p.prompt.id == id) {
                     h.pending = None;
                 }
-                // Nobody answered: the attempt this prompt belongs to is cancelled, no other.
-                if r.is_err() && h.attempt == attempt && !h.ended {
-                    h.cancelled = true;
-                }
             }
         }
         // This prompt's end, whoever caused it. A newer prompt of the host is not touched.
         self.fleet.end_prompt(host.clone(), id).await;
         match r {
-            Ok(Ok(Resolution::Answer(answer))) => {
+            Ok(Resolution::Answer(answer)) => {
                 // Recorded before the answer goes to ssh's helper, so an attempt that fails
                 // afterwards already knows whether the host key was accepted.
                 self.record_answer(&host, attempt, id, &answer);
                 waiting.end(Ending::Answered);
                 Ok(answer)
             }
-            Ok(Ok(Resolution::Cancelled(why))) => {
+            Ok(Resolution::Cancelled(why)) => {
                 waiting.end(Ending::Cancelled(why));
                 Err(MarsadError::invalid("sign-in was cancelled"))
             }
             // The sender was dropped unanswered: nobody can answer this prompt any more.
-            Ok(Err(_)) => {
+            Err(_) => {
                 waiting.end(Ending::Cancelled(CancelWhy::AttemptEnded));
                 Err(MarsadError::invalid("sign-in was cancelled"))
-            }
-            Err(_) => {
-                waiting.end(Ending::Cancelled(CancelWhy::Timeout));
-                Err(MarsadError::Timeout {
-                    what: format!("sign-in prompt for {host}"),
-                })
             }
         }
     }
@@ -557,6 +547,7 @@ mod tests {
     use futures::StreamExt as _;
     use marsad_proto::fleet::FleetLink;
     use marsad_proto::hosts::{HostEntry, HostKind};
+    use std::time::Duration;
 
     const T: Duration = Duration::from_secs(5);
 
@@ -590,11 +581,7 @@ mod tests {
                 },
             )
             .await;
-        (
-            Prompts::new(fleet.clone(), Duration::from_secs(30)),
-            fleet,
-            id,
-        )
+        (Prompts::new(fleet.clone()), fleet, id)
     }
 
     async fn showing(fleet: &Fleet, host: &HostId) -> Option<AuthPrompt> {
@@ -680,24 +667,39 @@ mod tests {
         assert!(!prompts.state.lock().unwrap().hosts[&host].ended);
     }
 
-    #[tokio::test]
-    async fn a_timeout_cancels_its_own_attempt_only() {
+    /// A sign-in prompt has no deadline: the user may take as long as they like. It stays up,
+    /// and its helper keeps waiting, until the user answers or cancels it.
+    #[tokio::test(start_paused = true)]
+    async fn auth_prompt_has_no_deadline() {
         let (prompts, fleet, host) = setup("h").await;
-        let short = Prompts::new(fleet.clone(), Duration::from_millis(20));
-        // `short` has its own state: use it for the timeout, and check the flag it sets.
-        let a = short.begin_attempt(&host, None);
-        let r = short.ask(host.clone(), a.tag(), "password:".into()).await;
-        assert!(matches!(r, Err(MarsadError::Timeout { .. })));
-        // Further prompts of the same attempt fail at once; a new attempt asks again.
-        let again = short.ask(host.clone(), a.tag(), "password:".into()).await;
-        assert!(again.is_err());
-        let b = short.begin_attempt(&host, None);
-        let r = short.ask(host.clone(), b.tag(), "password:".into()).await;
+        let a = prompts.begin_attempt(&host, None);
+        let (p2, h2, t) = (prompts.clone(), host.clone(), a.tag());
+        let asking = tokio::spawn(async move { p2.ask(h2, t, "password:".into()).await });
+        let shown = until_showing(&fleet, &host, Option::is_some).await.unwrap();
+        // Two days on, the prompt is still up and the helper still waits for the answer.
+        tokio::time::advance(Duration::from_secs(2 * 24 * 3600)).await;
         assert!(
-            matches!(r, Err(MarsadError::Timeout { .. })),
-            "the new attempt's prompt was asked, not refused as cancelled"
+            showing(&fleet, &host).await.is_some(),
+            "the prompt was withdrawn"
         );
-        let _ = prompts;
+        assert!(!asking.is_finished(), "the helper gave up on the prompt");
+        prompts.answer(&host, shown.id, "pw".into()).unwrap();
+        assert_eq!(asking.await.unwrap().unwrap(), "pw");
+    }
+
+    /// The user can still cancel a prompt that has waited a long time; the helper is refused and
+    /// the attempt is cancelled.
+    #[tokio::test(start_paused = true)]
+    async fn a_long_wait_ends_when_the_user_cancels() {
+        let (prompts, fleet, host) = setup("h").await;
+        let a = prompts.begin_attempt(&host, None);
+        let (p2, h2, t) = (prompts.clone(), host.clone(), a.tag());
+        let asking = tokio::spawn(async move { p2.ask(h2, t, "password:".into()).await });
+        let shown = until_showing(&fleet, &host, Option::is_some).await.unwrap();
+        tokio::time::advance(Duration::from_secs(25 * 3600)).await;
+        prompts.cancel(&host, shown.id).unwrap();
+        assert!(asking.await.unwrap().is_err());
+        until_showing(&fleet, &host, Option::is_none).await;
     }
 
     #[tokio::test]

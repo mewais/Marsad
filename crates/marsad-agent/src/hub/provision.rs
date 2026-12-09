@@ -2370,7 +2370,7 @@ mod tests {
         };
         let entries: Entries = Arc::new(RwLock::new(HashMap::from([(id.clone(), entry.clone())])));
         let (learned, _learned_rx) = mpsc::channel(8);
-        let prompts = Prompts::new(crate::hub::fleet::Fleet::spawn(), Duration::from_secs(5));
+        let prompts = Prompts::new(crate::hub::fleet::Fleet::spawn());
         let connector = BootstrapConnector {
             entries,
             learned,
@@ -2912,7 +2912,7 @@ mod tests {
         let id = entry.id.clone();
         let entries: Entries = Arc::new(RwLock::new(HashMap::from([(id, entry)])));
         let (learned, _rx) = mpsc::channel(8);
-        let prompts = Prompts::new(crate::hub::fleet::Fleet::spawn(), Duration::from_secs(5));
+        let prompts = Prompts::new(crate::hub::fleet::Fleet::spawn());
         let connector = BootstrapConnector {
             entries,
             learned,

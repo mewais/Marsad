@@ -68,9 +68,10 @@ export function AuthPromptDialog({ prompt, hostName, others, settle }: { prompt:
   const answering = !!usePending(pk);
   const cancelling = !!usePending(`${pk}:cancel`);
   const asksEachTime = useAppState((s) => !!s.hosts[prompt.host]?.entry.interactive_auth);
-  const now = useNow(true);
-  // The daemon's own deadline for this question; the countdown is only its difference to now.
-  const left = Math.max(0, Math.round((prompt.expires_at_ms - now) / 1000));
+  // A prompt has a countdown only when the daemon gave it a deadline; without one there is nothing to count.
+  const expires = prompt.expires_at_ms;
+  const now = useNow(expires !== undefined);
+  const left = expires === undefined ? null : Math.max(0, Math.round((expires - now) / 1000));
   const again = signInRepeatWords(prompt.repeat);
 
   /** One request about this question, bound to its id; the daemon's refusal is shown here, not in a toast behind the dialog. */
@@ -102,7 +103,7 @@ export function AuthPromptDialog({ prompt, hostName, others, settle }: { prompt:
     <Dialog open persistent onClose={stay} title={`Sign in to ${hostName}`} width={500} initialFocus={typed ? input : text}
       footer={
         <>
-          <span className="faint small authp-timer tnum" aria-live="polite">{left > 0 ? `Gives up in ${left >= 60 ? `${Math.floor(left / 60)}m ${left % 60}s` : `${left}s`}` : "Expired"}</span>
+          {left === null ? null : <span className="faint small authp-timer tnum" aria-live="polite">{left > 0 ? `Gives up in ${left >= 60 ? `${Math.floor(left / 60)}m ${left % 60}s` : `${left}s`}` : "Expired"}</span>}
           <div className="authp-acts">
             <Button pending={cancelling} disabled={answering} onClick={cancel}>Cancel sign-in</Button>
             {typed ? <Button variant="primary" disabled={!value || cancelling} pending={answering} onClick={() => answer(value)}>Sign in</Button> : null}
