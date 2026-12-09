@@ -376,6 +376,22 @@ describe("VirtualList onReachStart", () => {
     expect(onReachStart).toHaveBeenCalledTimes(2);
   });
 
+  it("older rows inserted below a fixed head row at the top keep the reader's row on screen, so the start is reached again", () => {
+    // The transcript's shape: a head entry that stays first, older rows paged in right after it.
+    const head = { id: "head" };
+    const onReachStart = vi.fn();
+    const { rerender } = render(list([head, ...rows(50, 100)], { onReachStart, keepAnchor: true }));
+    scrollBox(0);
+    expect(onReachStart).toHaveBeenCalledTimes(1);
+    rerender(list([head, ...rows(30, 100)], { onReachStart, keepAnchor: true }));
+    // r50 was just below the head at the top; 20 rows went in above it, so the view moves down by them and r50 stays put.
+    expect(box().scrollTop).toBe(20 * ROW);
+    expect(screen.getByText("r50")).toBeInTheDocument();
+    // Away from the start now: scrolling back up is a new reach, which asks for the next page.
+    scrollBox(0);
+    expect(onReachStart).toHaveBeenCalledTimes(2);
+  });
+
   it("does not fire while the reader is away from the start", () => {
     const onReachStart = vi.fn();
     render(list(rows(0, 100), { onReachStart, stickToEnd: true, anchor: "end" }));

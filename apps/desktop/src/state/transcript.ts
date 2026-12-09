@@ -16,11 +16,13 @@ const LATER_BYTES = 1024 * 1024;
 /**
  * Events kept resident in a session's own transcript. The background pager stops once it holds this many; live appends trim the
  * oldest back to it once the list exceeds it by `TRIM_SLACK`, unless the reader has paged up (`extended`). Releasing the transcript
- * keeps only the newest `RELEASE_KEEP`; what is trimmed is paged back in from the host when it is asked for.
+ * (switching to another session) keeps its resident window, so coming back shows what was there. Only the least recently closed
+ * transcripts beyond `CLOSED_KEEP` are evicted to their newest `RELEASE_KEEP`; reopening one pages the rest back in the background.
  */
 export const RESIDENT = 4000;
 export const TRIM_SLACK = 1000;
 export const RELEASE_KEEP = 200;
+export const CLOSED_KEEP = 8;
 
 const lastCursor = (events: readonly SessionEvent[]): number => events[events.length - 1]?.cursor ?? -1;
 
@@ -69,6 +71,8 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
   }
   const live = new Map<SessionKey, Feed>();
   const subs = new Map<string, Sub>();
+  /** Session transcripts that are closed but still hold their resident window, least recently closed first. */
+  const closed = new Set<SessionKey>();
   /** An older page being fetched, so a second request for the same page waits for it instead of returning early. */
   const paging = new Map<string, Promise<void>>();
   /** The earlier list's work, one job at a time per transcript (fetching the newest items, paging older ones), so they never interleave. */
@@ -225,16 +229,29 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     if (--e.n <= 0) {
       e.off();
       live.delete(key);
-      // Closed: the resident window shrinks to the newest few; the rest is paged back in from the host if it is asked for.
-      store.set((s) => {
-        const t = s.transcripts[key];
-        if (!t) return s;
-        const trim = t.events.length > RELEASE_KEEP;
-        if (!trim && !t.extended) return s;
-        const events = trim ? t.events.slice(t.events.length - RELEASE_KEEP) : t.events;
-        return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, events, hasMore: t.hasMore || trim, extended: false } } };
-      });
+      // Closed: it keeps its resident window (pages the reader added beyond it are dropped), so switching back shows what was
+      // there. The least recently closed beyond CLOSED_KEEP are evicted to their newest few.
+      shrink(key, RESIDENT);
+      closed.delete(key);
+      closed.add(key);
+      while (closed.size > CLOSED_KEEP) {
+        const oldest = closed.values().next().value as SessionKey;
+        closed.delete(oldest);
+        shrink(oldest, RELEASE_KEEP);
+      }
     }
+  }
+
+  /** Keep the newest `keep` events of a closed transcript, mark what was dropped as the host's (`hasMore`), clear the paging. */
+  function shrink(key: SessionKey, keep: number) {
+    store.set((s) => {
+      const t = s.transcripts[key];
+      if (!t) return s;
+      const trim = t.events.length > keep;
+      if (!trim && !t.extended) return s;
+      const events = trim ? t.events.slice(t.events.length - keep) : t.events;
+      return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, events, hasMore: t.hasMore || trim, extended: false } } };
+    });
   }
 
   /** Start the session's subscription from `entry.last`; restarted from wherever it has got to if it ends. */
@@ -300,6 +317,7 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     let started!: (ok: boolean) => void;
     const entry: Feed = { n: 1, off: () => undefined, last: 0, started: new Promise<boolean>((r) => (started = r)), held: null, before: null };
     live.set(key, entry);
+    closed.delete(key);
     const snapshot = store.get().sessions[key];
     const existing = store.get().transcripts[key];
     // Snapshot loaded and nothing held: subscribe from its cursor now, and read the newest page beside it (no waiting in between).
@@ -320,7 +338,10 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       entry.last = from;
       subscribe(key, entry);
       started(true);
-      void reconcile(key, key, MAIN);
+      // Reopened after it was evicted: page its own history back to the resident window, as a first open does. Older pages are
+      // prepended (the list holds the reader's place), so the reader never has to ask for them.
+      if (existing?.events.length) await pageInBackground(key, entry);
+      if (live.get(key) === entry) void reconcile(key, key, MAIN);
     })();
     return () => releaseFeed(key);
   }

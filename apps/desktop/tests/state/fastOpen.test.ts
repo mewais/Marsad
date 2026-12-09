@@ -3,7 +3,7 @@ import type { Api } from "../../src/bridge/api";
 import type { HistoryRequest, SessionEvent, SessionSnapshot } from "../../src/bridge/wire";
 import { createAppStore } from "../../src/state/model";
 import type { Feeds } from "../../src/state/feeds";
-import { createTranscripts, RELEASE_KEEP, RESIDENT, TRIM_SLACK } from "../../src/state/transcript";
+import { CLOSED_KEEP, createTranscripts, RELEASE_KEEP, RESIDENT, TRIM_SLACK } from "../../src/state/transcript";
 
 /*
  * The open of a session at its snapshot's cursor (D6): the subscription starts from the cursor at once, the newest page is read
@@ -207,19 +207,74 @@ describe("a session opened at its snapshot's cursor", () => {
     close();
   });
 
-  it("on release the transcript keeps its newest events, marks what it trimmed as held by the host, and clears the paging", async () => {
+  it("on release the transcript keeps its resident window, drops the pages the reader added past it, and clears the paging", async () => {
     const { t, daemon, slice } = setup(C);
     const close = await openToResident(daemon, t);
     const p = t.loadEarlier(KEY);
     await settle();
     daemon.answer();
     await p;
-    const newest = cursors(slice()!.events).slice(-RELEASE_KEEP);
+    const newest = cursors(slice()!.events).slice(-RESIDENT);
     expect(slice()!.extended).toBe(true);
     close();
     expect(cursors(slice()!.events)).toEqual(newest);
     expect(slice()!.hasMore).toBe(true);
     expect(slice()!.extended).toBe(false);
+  });
+
+  it("switching_back_keeps_loaded_history", async () => {
+    const { t, daemon, slice } = setup(C);
+    daemon.automatic();
+    const close = t.open(KEY);
+    await settle();
+    const loaded = cursors(slice()!.events);
+    expect(loaded).toHaveLength(RESIDENT);
+    close(); // switch to another session
+    expect(cursors(slice()!.events)).toEqual(loaded);
+    const calls = daemon.calls.length;
+    const again = t.open(KEY); // switch back
+    await settle();
+    expect(cursors(slice()!.events)).toEqual(loaded);
+    // Nothing had to be fetched again, and the subscription resumes after what is held.
+    expect(daemon.calls).toHaveLength(calls);
+    expect(daemon.open()[0].from).toBe(C);
+    again();
+  });
+
+  it("evicted_history_reloads_in_background_without_moving_view", async () => {
+    const { t, daemon, slice, store } = setup(C);
+    daemon.automatic();
+    const first = t.open(KEY);
+    await settle();
+    expect(slice()!.events).toHaveLength(RESIDENT);
+    first();
+    // Other sessions are opened and closed after it until it is the least recently closed past CLOSED_KEEP: it is evicted.
+    for (let i = 0; i < CLOSED_KEEP; i++) {
+      const other = `host1/other${i}`;
+      store.set((s) => ({ ...s, transcripts: { ...s.transcripts, [other]: { events: [ev(1)], hasMore: false, loading: false, earlier: { events: [], hasMore: false, loading: false } } } }));
+      t.open(other)();
+      await settle();
+    }
+    expect(slice()!.events).toHaveLength(RELEASE_KEEP);
+    expect(slice()!.hasMore).toBe(true);
+    const tail = slice()!.events;
+    const tailCursors = cursors(tail);
+    const seen: number[][] = [];
+    const unsub = store.subscribe(() => seen.push(cursors(store.get().transcripts[KEY]?.events ?? []).slice(-RELEASE_KEEP)));
+    const close = t.open(KEY);
+    await settle();
+    unsub();
+    // Paged back to the resident window by itself, with no request from the reader.
+    expect(slice()!.events).toHaveLength(RESIDENT);
+    expect(ascending(slice()!.events)).toBe(true);
+    expect(cursors(slice()!.events).slice(-RELEASE_KEEP)).toEqual(tailCursors);
+    // The view does not move: every step only prepended older events; the rows on screen (the newest) never changed or left.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((c) => c.length === RELEASE_KEEP && c.every((x, i) => x === tailCursors[i]))).toBe(true);
+    expect(slice()!.events.slice(-RELEASE_KEEP).every((e, i) => e === tail[i])).toBe(true);
+    // Paging went backwards from the oldest held, never re-reading the newest.
+    expect(daemon.calls.filter((r) => r.before === tailCursors[0]).length).toBe(1);
+    close();
   });
 
   it("without a loaded snapshot the open is sequential: the page first, then the subscription from its last cursor", async () => {

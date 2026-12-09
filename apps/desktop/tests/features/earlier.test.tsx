@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EARLIER_SPECS } from "../../src/bridge/fixture/earlier";
@@ -51,9 +51,13 @@ describe("a resumed conversation shows its earlier messages above the session's 
   it("in the same scrolling list: the earlier part, then the divider, then the session's own rows", async () => {
     const b = backend();
     await open(b, COMPLETE);
-    const earlier = await part();
-    // The top of the earlier part, the divider and the session's own rows are all in the transcript's one list.
-    expect(earlier.closest(".transcript")).toBe(transcript());
+    // The top of the earlier part, the divider and the session's own rows are all in the transcript's one list. (Checked when it is
+    // found: reaching the top pages older rows in above the reader's row, which the list keeps on screen, so the top then moves
+    // out of the mounted window.)
+    await reach(() => {
+      const top = screen.queryByTestId("earlier-part");
+      return top && top.closest(".transcript") === transcript() ? top : null;
+    });
     expect(document.querySelectorAll(".transcript")).toHaveLength(1);
     const div = await divider();
     expect(div).toHaveTextContent("Earlier in this conversation — before this session");
@@ -117,15 +121,20 @@ describe("a resumed conversation shows its earlier messages above the session's 
   });
 
   it("keeps a subagent's lines out of the list and reaches them the way a live subagent's are reached: its own transcript, with its earlier lines above its live part", async () => {
-    const user = userEvent.setup();
     const b = backend();
     const { history } = await open(b, COMPLETE);
     await part();
     expect(earlierByText(/Three callers: the invoice list/)).toHaveLength(0);
-    const card = await reach(() => earlierByTestId("subagent")[0] ?? null);
+    // Opened the moment it is found: a page that comes in at the top later keeps the reader's row on screen and may unmount this one.
+    let card: HTMLElement | null = null;
+    await reach(() => {
+      if (card) return card;
+      card = earlierByTestId("subagent")[0] ?? null;
+      if (card) fireEvent.click(within(card).getByTestId("subagent-open"));
+      return card;
+    });
     expect(card).toHaveTextContent("Subagent · Explore");
     expect(card).toHaveTextContent("Find every caller of total()");
-    await user.click(within(card).getByTestId("subagent-open"));
     await waitFor(() => expect(history.store.get()).toMatch(/\?.*sub=h-sub/));
     const sub = await reach(() => screen.queryByTestId("earlier-part"));
     expect(await earlierText(/Three callers: the invoice list, the PDF and the CSV export\./)).toBeInTheDocument();
@@ -263,7 +272,8 @@ describe("Load earlier messages: one control, up through the session and on into
     // The session's own events reached the start: only now is the earlier conversation asked for (the divider was absent at every own page above).
     expect(gate.pending()[0].earlier).toBe(true);
     await gate.release();
-    await divider();
+    // The earlier page goes in above the row the reader is on, which stays on screen: the divider is just above it.
+    await reach(() => screen.queryByTestId("earlier-divider"));
     const order = asked().map((p) => (p.earlier ? "earlier" : "live"));
     expect(order[order.length - 1]).toBe("earlier");
     expect(order.slice(0, -1).every((k) => k === "live")).toBe(true);
@@ -281,6 +291,8 @@ describe("Load earlier messages: one control, up through the session and on into
     }
     await toTop();
     await waitFor(() => expect(load()).toBeNull());
+    // The last page went in above the reader's row, which stayed on screen: the oldest row is reached by scrolling up once more.
+    toTop();
     expect(earlierByText(/^Round 1: please look at module 0/)).toHaveLength(1);
   });
 });

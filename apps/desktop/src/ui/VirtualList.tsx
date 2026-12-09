@@ -262,6 +262,10 @@ function VirtualListInner<T>(
       if (lay.offsets[mid + 1] <= top) lo = mid + 1;
       else hi = mid;
     }
+    // At the very top the first row is often a fixed header (the transcript's head) that stays first when older rows are
+    // inserted after it; holding it would keep the reader pinned at the top while the rows they were reading slide down, and
+    // the start would never be reached again. Hold the next visible row instead: it moves with whatever is inserted above it.
+    if (lo === 0 && lay.keys.length > 1 && lay.offsets[1] < top + vh) lo = 1;
     f.anchor = lo < lay.keys.length ? { key: lay.keys[lo], screen: lay.offsets[lo] - top } : null;
     // Without a layout (no viewport yet) there is no start to reach. A list that is following its end is not at its start, even
     // on the first frame before the follow jump has run, so it never reaches the start while following.
