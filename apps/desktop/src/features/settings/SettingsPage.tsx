@@ -13,6 +13,7 @@ import { prettyKey, shortcutStore } from "../../shortcuts/registry";
 import { DEVELOPER_MODE, linkView, useActions, useApi, useApp, useAppState, useHosts, usePending, useReach, type LoadKey } from "../../state";
 import { Button, Card, Icon, Kbd, Segmented, Select, type IconName } from "../../ui";
 import { ExportCard } from "../diagnostics/ExportCard";
+import { keepTranscripts, setKeepTranscripts } from "../../lib/keepTranscripts";
 import "./settings.css";
 
 const SECTIONS: { id: string; label: string; icon: IconName }[] = [
@@ -257,7 +258,47 @@ function General() {
       </Card>
       <SchemePicker />
       </Loaded>
+      <TranscriptCacheCard />
     </>
+  );
+}
+
+const sizeWords = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`);
+
+/**
+ * The transcript cache on this device (`desktop.cache.*`): a device setting, so it needs no hub. Its size is read when the card
+ * shows and after a clear; a browser (no shell) has no cache and shows none.
+ */
+function TranscriptCacheCard() {
+  const api = useApi();
+  const keep = useStore(keepTranscripts, (s) => s);
+  const [stats, setStats] = useState<{ bytes: number; sessions: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => void api.desktop.cache.stats().then(setStats, () => setStats(null));
+  useEffect(refresh, [api]);
+  const clear = async () => {
+    setBusy(true);
+    try {
+      await api.desktop.cache.drop();
+      toast({ tone: "ok", title: "Cached transcripts cleared" });
+    } catch (e) {
+      toast({ tone: "err", title: "Could not clear cached transcripts", detail: errorMessage(e) });
+    }
+    setBusy(false);
+    refresh();
+  };
+  const toggle = (on: boolean) => {
+    setKeepTranscripts(on);
+    // Turning it off clears what was kept (`createApp`); the size shown follows.
+    if (!on) setTimeout(refresh, 0);
+  };
+  return (
+    <Card className="setcard">
+      <Toggle label="Keep transcripts on this device" hint="Sessions open at once from what was last loaded here; the host is still asked for anything newer. Off: nothing is kept, and what was kept is deleted." on={keep} onChange={toggle} />
+      <div className="setrow"><div className="setrow-t"><div className="h3">Cached transcripts</div>
+        <div className="faint small" data-testid="cache-size">{stats ? `${sizeWords(stats.bytes)} in ${stats.sessions} session${stats.sessions === 1 ? "" : "s"}` : "No cache on this device."}</div></div>
+        <Button size="sm" disabled={busy || !stats} onClick={() => void clear()}>Clear cached transcripts</Button></div>
+    </Card>
   );
 }
 

@@ -15,6 +15,7 @@ import pkg from "../../../package.json";
 import { DRIVERS, FIXTURE_HOSTS, driverDef, inventoryFor, type FixtureHost } from "./catalog";
 import { advanceEarlier, failEarlier, historyRounds, journalEarlier, type HistoryItem } from "./earlier";
 import { FixtureExports } from "./exports";
+import { FixtureTranscriptCache } from "./cache";
 import { FixtureSessionExports } from "./sessionExport";
 import { FixtureLog, scriptedTrail, seedHost, seedHub, trailOf } from "./diagnostics";
 import { fsExists, fsHome, fsList } from "./fs";
@@ -92,6 +93,8 @@ export class FixtureBackend implements Backend {
   readonly sessionExports: FixtureSessionExports;
   /** What `desktop.download_choose` answers (tests set `{ saved: false }` for a cancelled Save dialog). */
   saveAsAnswer: (name: string) => ExportSaved = (name) => ({ path: `/home/me/Downloads/${name}` });
+  /** The desktop shell's transcript cache (`desktop.cache.*`), in memory. */
+  readonly transcriptCache = new FixtureTranscriptCache();
   /** The files the shell was given chunks for (`desktop.download_chunk`), by path, as base64 chunks in order. */
   readonly downloads = new Map<string, string[]>();
   /** How far each host's wall clock is ahead of this computer's, in ms (what `diag.sources` reveals to a reader that measures it). */
@@ -210,6 +213,8 @@ export class FixtureBackend implements Backend {
 
   request<T>(method: string, params?: unknown, opts: RequestOptions = {}): Promise<T> {
     this.reqLog.push({ method, params, host: opts.host, ...(opts.trace ? { trace: opts.trace } : {}) });
+    // The transcript cache is the shell's own disk, not a daemon: it answers without the network's latency (still asynchronously).
+    if (method.startsWith("desktop.cache.")) return Promise.resolve().then(() => this.transcriptCache.handle(method, params) as T);
     return new Promise<T>((resolve, reject) => {
       this.later(this.opts.latencyMs, () => {
         // The shell answers `desktop.*` itself; everything else needs the local daemon.

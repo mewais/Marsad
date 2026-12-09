@@ -5,6 +5,7 @@ import { splitKey } from "../bridge/wire";
 import type { Feeds } from "./feeds";
 import { hasOlder, type AppStore, type EventList, type TranscriptSlice } from "./model";
 import { admits, MAIN, scopeKey, type TranscriptScope } from "./scope";
+import type { CachedPage, TranscriptCache } from "./transcriptCache";
 
 const PAGE = 60;
 /** The first page of a session opened at its snapshot: read beside the subscription, so it is small in bytes as well as events. */
@@ -53,7 +54,7 @@ function mergeByCursor(...lists: readonly SessionEvent[][]): SessionEvent[] {
  * each time the count of history items changes, the newest items are fetched and joined to what is held. The live stream
  * never carries history items; it only says that the loading moved, and so does the snapshot, which is what is followed.
  */
-export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
+export function createTranscripts(store: AppStore, api: Api, feeds: Feeds, cache: TranscriptCache | null = null) {
   /** The one subscription of a session, shared by every transcript of it that is open. */
   interface Feed {
     n: number;
@@ -80,6 +81,13 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
      * read-only until its snapshot is loaded (`resumeLoaded`). `open`: subscribed at a loaded snapshot.
      */
     phase: "prefix" | "waiting" | "open";
+    /**
+     * The window was painted from the on-device cache and the host has not confirmed it yet (the gap page's epoch does that). Until
+     * then it is only shown: nothing of it is written back, and if it does not validate it is dropped and replaced.
+     */
+    unverified: boolean;
+    /** A page the host sent is among `pages` (so committing them is worth a write to the cache). */
+    fetched: boolean;
     /** Settles `started`. */
     markStarted: (ok: boolean) => void;
   }
@@ -103,6 +111,26 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
   const waiting = new Set<string>();
   /** How many history items the daemon reported when each transcript's earlier list was last fetched: asked again only when that moves. */
   const asked = new Map<string, number>();
+
+  /**
+   * Write a session's window (both parts) to the cache. Called at checkpoints only — a page committed, a turn completed, the
+   * transcript released, the window hidden — never per live event. The window is read now; the writes run in the background.
+   */
+  function persist(key: SessionKey) {
+    if (!cache || live.get(key)?.unverified) return;
+    const t = store.get().transcripts[key];
+    if (!t?.epoch) return;
+    void cache.save(key, "main", t.epoch, t.events, t.hasMore);
+    void cache.save(key, "earlier", t.epoch, t.earlier.events, t.earlier.hasMore);
+  }
+  /** A page of the session's own events: from the cache when it holds that page, else from the host. */
+  async function readOlder(key: SessionKey, before: number, limit: number, scope: TranscriptScope): Promise<CachedPage & { local: boolean }> {
+    const fromCache = scope.kind === "main" && cache && !live.get(key)?.unverified ? await cache.page(key, "main", store.get().transcripts[key]?.epoch, before, limit, LATER_BYTES) : null;
+    if (fromCache) return { ...fromCache, local: true };
+    const { host, id } = splitKey(key);
+    const page = await api.history(host, { id, before, limit, scope, max_bytes: LATER_BYTES });
+    return { events: page.events, hasMore: page.has_more, local: false };
+  }
 
   const none: EventList = { events: [], hasMore: false, loading: false };
   const blank: TranscriptSlice = { ...none, earlier: none };
@@ -179,6 +207,8 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     if (admits(MAIN, ev)) {
       if (feed.held) feed.held.push(ev);
       else append(key, ev);
+      // A turn's end is a checkpoint: written once the burst is in the store (the flush is queued before this).
+      if (ev.kind === "agent" && (ev.event as { type?: string }).type === "turn_completed") queueMicrotask(() => persist(key));
     }
     for (const [tk, sub] of subs) {
       if (sub.key !== key || !admits(sub.scope, ev)) continue;
@@ -227,6 +257,7 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
         const last = cur.events.length ? cur.events[cur.events.length - 1].cursor : -1;
         return cur.events.length ? { events: [...cur.events, ...fresh.filter((e) => e.cursor > last)], loading: false } : { events: fresh, hasMore, loading: false };
       });
+      if (tk === key) persist(key);
     } catch (e) {
       patchEarlier(tk, { loading: false, error: errorMessage(e) });
     }
@@ -239,8 +270,11 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     const { host, id } = splitKey(key);
     patchEarlier(tk, { loading: true, error: undefined });
     try {
-      const page = await api.history(host, { id, before: cur.events[0].cursor, limit: PAGE, scope, earlier: true });
-      patchEarlier(tk, (c) => ({ events: [...page.events, ...c.events], hasMore: page.has_more, loading: false }));
+      const before = cur.events[0].cursor;
+      const local = scope.kind === "main" && cache ? await cache.page(key, "earlier", store.get().transcripts[tk]?.epoch, before, PAGE, LATER_BYTES) : null;
+      const page: CachedPage = local ?? (await api.history(host, { id, before, limit: PAGE, scope, earlier: true }).then((p) => ({ events: p.events, hasMore: p.has_more })));
+      patchEarlier(tk, (c) => ({ events: [...page.events, ...c.events], hasMore: page.hasMore, loading: false }));
+      if (!local && tk === key) persist(key);
     } catch (e) {
       patchEarlier(tk, { loading: false, error: errorMessage(e) });
     }
@@ -278,6 +312,8 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     const e = live.get(key);
     if (!e) return;
     if (--e.n <= 0) {
+      flush();
+      persist(key);
       e.off();
       live.delete(key);
       // A subagent's transcript that waits for a feed which never opened (closed while its session was loading) stops waiting.
@@ -343,6 +379,10 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       const events = mergeByCursor(page.events ?? [], held);
       return { ...s, transcripts: { ...s.transcripts, [key]: { ...cur, events, hasMore: page.hasMore, loading: false, error: page.error, ...(page.epoch !== undefined ? { epoch: page.epoch } : {}) } } };
     });
+    if (page.events) {
+      entry.unverified = false;
+      persist(key);
+    }
   }
 
   /**
@@ -350,7 +390,6 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
    * `RESIDENT` are held. It stops at the first failure (which is left for the reader to retry) and when the feed is closed.
    */
   async function pageInBackground(key: SessionKey, entry: Feed) {
-    const { host, id } = splitKey(key);
     entry.pages = [];
     let error: string | undefined;
     try {
@@ -364,10 +403,11 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
         if (!more || held >= RESIDENT || bound === undefined) break;
         // The last page is sized to the room left, so the list lands on RESIDENT exactly rather than a page past it.
         // The page in flight is the reader's next step too: "Load earlier" meanwhile waits for it (`paging`) rather than asking twice.
-        const step = api.history(host, { id, before: bound, limit: Math.min(LATER_PAGE, RESIDENT - held), scope: MAIN, max_bytes: LATER_BYTES });
+        const step = readOlder(key, bound, Math.min(LATER_PAGE, RESIDENT - held), MAIN);
         const landed = step.then((page) => {
           entry.pages = [...page.events, ...(entry.pages ?? [])];
-          entry.pagesMore = page.has_more;
+          entry.pagesMore = page.hasMore;
+          if (!page.local) entry.fetched = true;
           if (entry.wanted) commitPages(key, entry);
           return page;
         });
@@ -404,6 +444,11 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       const next = pages.length ? { events: mergeByCursor(pages, t.events), hasMore: older ? entry.pagesMore : t.hasMore } : {};
       return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, ...next, ...(error !== undefined ? { error } : {}) } } };
     });
+    // Pages that came from the cache are already there: only what the host sent is written.
+    if (entry.fetched) {
+      entry.fetched = false;
+      persist(key);
+    }
   }
 
   function acquireFeed(key: SessionKey): () => void {
@@ -413,12 +458,49 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       return () => releaseFeed(key);
     }
     let started!: (ok: boolean) => void;
-    const entry: Feed = { n: 1, off: () => undefined, last: 0, started: new Promise<boolean>((r) => (started = r)), held: null, before: null, pages: null, pagesMore: false, wanted: false, phase: "open", markStarted: (ok) => started(ok) };
+    const entry: Feed = { n: 1, off: () => undefined, last: 0, started: new Promise<boolean>((r) => (started = r)), held: null, before: null, pages: null, pagesMore: false, wanted: false, phase: "open", unverified: false, fetched: false, markStarted: (ok) => started(ok) };
     live.set(key, entry);
     closed.delete(key);
+    // Nothing held: the cache is read first and what it has is painted at once; then on as if that window were held.
+    if (cache?.enabled() && !store.get().transcripts[key]?.events.length) {
+      entry.phase = "prefix";
+      void openFromCache(key, entry);
+      return () => releaseFeed(key);
+    }
+    proceed(key, entry);
+    return () => releaseFeed(key);
+  }
+
+  /** Paint the cached window (read-only until the host validates it), then open as for a held window (or a first open). */
+  async function openFromCache(key: SessionKey, entry: Feed) {
+    patch(key, { loading: true, error: undefined });
+    const o = await cache!.open(key);
+    if (live.get(key) !== entry) return;
+    if (o && o.epoch && !store.get().transcripts[key]?.events.length) {
+      entry.unverified = true;
+      patch(key, { events: o.events, hasMore: o.has_more_local || o.host_has_more, loading: false, error: undefined, epoch: o.epoch });
+      if (o.earlier.count > 0) {
+        const earlier = await cache!.page(key, "earlier", o.epoch, null, LATER_PAGE, LATER_BYTES);
+        if (live.get(key) !== entry) return;
+        if (earlier) patchEarlier(key, { events: earlier.events, hasMore: earlier.hasMore });
+      }
+    }
+    proceed(key, entry);
+  }
+
+  /** The cached window did not validate (another epoch, a gap too wide, the session is gone): forget it, its earlier list too. */
+  function discardCached(key: SessionKey, entry: Feed) {
+    if (!entry.unverified) return;
+    entry.unverified = false;
+    cache?.drop(key);
+    asked.delete(key);
+    patchEarlier(key, { events: [], hasMore: false });
+  }
+
+  function proceed(key: SessionKey, entry: Feed) {
     if (store.get().sessions[key]?.loaded) {
       openAtSnapshot(key, entry);
-      return () => releaseFeed(key);
+      return;
     }
     // Still loading: whatever is held stays as it is, or the newest page of the durable prefix is read, and nothing is subscribed
     // (a loading session publishes nothing). `resumeLoaded` opens it at its snapshot once that is loaded.
@@ -427,7 +509,6 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       entry.phase = "prefix";
       void readPrefix(key, entry);
     }
-    return () => releaseFeed(key);
   }
 
   /** The newest page of a loading session, read-only; then on to the snapshot if it was loaded meanwhile. */
@@ -487,14 +568,19 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       page = after === c ? { events: [], has_more: false, epoch } : await api.history(host, { id, after, before: c + 1, limit: GAP_PAGE, scope: MAIN, max_bytes: GAP_BYTES });
     } catch {
       // The gap could not be read: what is held cannot be joined to the live events, so it is read afresh.
-      if (live.get(key) === entry) await openLatest(key, entry, c);
+      if (live.get(key) !== entry) return;
+      discardCached(key, entry);
+      await openLatest(key, entry, c);
       return;
     }
     if (live.get(key) !== entry) return;
     if (page.has_more || (page.epoch ?? undefined) !== epoch) {
+      discardCached(key, entry);
       await openLatest(key, entry, c);
       return;
     }
+    // The host answered in the window's epoch: a cached window is the host's.
+    entry.unverified = false;
     const arrived = entry.held ?? [];
     entry.held = null;
     store.set((s) => {
@@ -502,6 +588,7 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       if (!t) return s;
       return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, events: mergeByCursor(t.events, page.events, arrived), loading: false, error: undefined } } };
     });
+    if (page.events.length) persist(key);
     // Reopened after it was evicted: page its own history back to the resident window, as a first open does. Older pages are
     // prepended (the list holds the reader's place), so the reader never has to ask for them.
     if (live.get(key) === entry) await pageInBackground(key, entry);
@@ -565,7 +652,6 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     const tk = scopeKey(key, scope);
     const pending = paging.get(tk);
     if (pending) return pending;
-    const { host, id } = splitKey(key);
     const cur = store.get().transcripts[tk];
     if (!cur || cur.loading) return Promise.resolve();
     // Where the first page reads before, while no event is held (a failed first page): the subscription delivers from there on.
@@ -575,13 +661,14 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       patch(tk, { loading: true, error: undefined });
       p = (async () => {
         try {
-          const page = await api.history(host, { id, before: bound, limit, scope, max_bytes: LATER_BYTES });
+          const page = await readOlder(key, bound, limit, scope);
           store.set((s) => {
             const t = s.transcripts[tk];
             // A subagent's transcript that was closed meanwhile is gone.
             if (!t) return s;
-            return { ...s, transcripts: { ...s.transcripts, [tk]: { ...t, events: mergeByCursor(page.events, t.events), hasMore: page.has_more, loading: false } } };
+            return { ...s, transcripts: { ...s.transcripts, [tk]: { ...t, events: mergeByCursor(page.events, t.events), hasMore: page.hasMore, loading: false } } };
           });
+          if (!page.local && scope.kind === "main") persist(key);
         } catch (e) {
           if (store.get().transcripts[tk]) patch(tk, { loading: false, error: errorMessage(e) });
         }
@@ -597,6 +684,11 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
   }
 
   return {
+    /** Write every open session's window to the cache (the app window is being hidden or closed). */
+    persistAll() {
+      flush();
+      for (const key of live.keys()) persist(key);
+    },
     /** Ref-counted: returns a release function. The session's own transcript, or with `scope` a subagent's (which keeps the session's subscription open too). */
     open(key: SessionKey, scope: TranscriptScope = MAIN): () => void {
       const releaseFeedRef = acquireFeed(key);

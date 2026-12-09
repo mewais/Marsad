@@ -13,6 +13,8 @@ import { reachBlock, selectCounts, selectSignInQueue, selectWaitingHosts, select
 import { createTails, createTrails, type Tails, type Trails } from "./diagnostics";
 import { createExports, type Exports } from "./exports";
 import { createTranscripts, type Transcripts } from "./transcript";
+import { createTranscriptCache } from "./transcriptCache";
+import { keepTranscripts } from "../lib/keepTranscripts";
 import { MAIN, subagentScope, type TranscriptScope } from "./scope";
 import type { SessionView } from "./domain";
 import type { HostView } from "./hosts";
@@ -51,16 +53,37 @@ export function createApp(backend: Backend, partial?: Partial<AppState>): AppCon
   const api = createApi(withRpcOutcomes(backend, diag.log));
   const feeds = createFeeds(store);
   const controller = connectStore(store, api, feeds);
+  const transcripts = createTranscripts(store, api, feeds, createTranscriptCache(api, () => keepTranscripts.get()));
+  // "Keep transcripts on this device" turned off: what was kept goes too.
+  const offKeep = keepTranscripts.subscribe(() => {
+    if (!keepTranscripts.get()) void api.desktop.cache.drop().catch(() => undefined);
+  });
+  // The window being hidden (minimised, another desktop) or closed is a checkpoint: the open transcripts are written to the cache.
+  // `beforeunload`, not `pagehide`: the test environment fires `pagehide` while tearing the document down.
+  const checkpoint = () => transcripts.persistAll();
+  const onVisibility = () => document.visibilityState === "hidden" && checkpoint();
+  const hasDom = typeof window !== "undefined" && typeof document !== "undefined";
+  if (hasDom) {
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("beforeunload", checkpoint);
+  }
   return {
     store,
     backend,
     api,
     actions: createActions(store, api, controller, { trace: createTracer(diag.log), log: diag.log }),
-    transcripts: createTranscripts(store, api, feeds),
+    transcripts,
     trails: createTrails(store, api, feeds),
     tails: createTails(store, api, feeds),
     exports: createExports(store, api, feeds, diag.log),
-    dispose: controller.dispose,
+    dispose: () => {
+      offKeep();
+      if (hasDom) {
+        document.removeEventListener("visibilitychange", onVisibility);
+        window.removeEventListener("beforeunload", checkpoint);
+      }
+      controller.dispose();
+    },
   };
 }
 

@@ -28,6 +28,44 @@ export const SESSIONS_FORK = M.SESSIONS_FORK;
 export const execOutputTopic = (execId: string) => `${topicPrefixes.EXEC_OUTPUT}${execId}`;
 
 /** A file chosen in the desktop shell's native picker. */
+/** The shell's transcript cache (`desktop.cache.*`, `src-tauri/src/cache.rs`): the last loaded window of a session, per part. */
+export type CachePart = "main" | "earlier";
+export interface CacheOpened {
+  /** Null: nothing cached for the session. */
+  epoch: string | null;
+  /** The newest cached main events, oldest first. */
+  events: W.SessionEvent[];
+  has_more_local: boolean;
+  host_has_more: boolean;
+  earlier: { count: number; host_has_more: boolean };
+}
+export interface CachePage {
+  events: W.SessionEvent[];
+  has_more_local: boolean;
+  host_has_more: boolean;
+}
+export interface CachePut {
+  host: W.HostId;
+  session: W.SessionId;
+  epoch: string;
+  part: CachePart;
+  mode: "replace" | "prepend" | "append";
+  /** The cached window's edge being extended (its first cursor for a prepend, its last for an append); null for a replace. */
+  anchor: number | null;
+  events: W.SessionEvent[];
+  host_has_more: boolean;
+}
+/** A refusal (`anchor`, `order`, `epoch`) is a normal answer: the caller replaces. */
+export interface CacheStored {
+  stored: boolean;
+  reason?: "anchor" | "order" | "epoch";
+}
+export interface CacheStats {
+  sessions: number;
+  bytes: number;
+  limit_bytes: number;
+}
+
 export interface PickedFile {
   path: string;
   name: string;
@@ -132,6 +170,7 @@ type End = (end: SubscriptionEnd) => void;
 /** Typed wrappers: components never write method or topic strings. */
 export function createApi(b: Backend) {
   const on = (host?: W.HostId): RequestOptions | undefined => (host ? { host } : undefined);
+  const dropCache = (p: { host?: W.HostId; session?: W.SessionId }) => void b.request("desktop.cache.drop", p).catch(() => undefined);
   return {
     hostInfo: (host: W.HostId) => call(b, M.HOST_INFO, undefined, { host }),
     inventory: (host: W.HostId, project?: string | null) => call(b, M.DRIVERS_INVENTORY, { project: project ?? null }, { host }),
@@ -149,7 +188,12 @@ export function createApi(b: Backend) {
     forkSession: (host: W.HostId, r: W.ForkSession) => call(b, M.SESSIONS_FORK, r, { host }),
     continueSession: (host: W.HostId, id: W.SessionId, trace?: string) => call(b, M.SESSIONS_CONTINUE, { id }, { host, trace }),
     stopSession: (host: W.HostId, id: W.SessionId, trace?: string) => call(b, M.SESSIONS_STOP, { id }, { host, trace }),
-    deleteSession: (host: W.HostId, id: W.SessionId) => call(b, M.SESSIONS_DELETE, { id }, { host }),
+    /** A deleted session's cached transcript goes with it (best effort: the cache is disposable). */
+    deleteSession: async (host: W.HostId, id: W.SessionId) => {
+      const r = await call(b, M.SESSIONS_DELETE, { id }, { host });
+      dropCache({ host, session: id });
+      return r;
+    },
     renameSession: (host: W.HostId, id: W.SessionId, display_name: string | null) => call(b, M.SESSIONS_RENAME, { id, display_name }, { host }),
     refreshGit: (host: W.HostId, cwd: string) => call(b, M.FLEET_GIT_REFRESH, { host, cwd }),
     launch: (r: W.LaunchRequest, trace?: string) => call(b, M.SESSIONS_LAUNCH, r, { trace }),
@@ -186,6 +230,15 @@ export function createApi(b: Backend) {
        * topic) where the user chooses, through the OS "Save as" dialog; `{saved: false}` when they cancel.
        */
       exportSave: (id: string) => b.request<ExportSaved>("desktop.export_save", { id }),
+      /** The transcript cache on this device. Use it through `state/transcriptCache`, which honours the user's setting. */
+      cache: {
+        open: (host: W.HostId, session: W.SessionId) => b.request<CacheOpened>("desktop.cache.open", { host, session }),
+        page: (r: { host: W.HostId; session: W.SessionId; part: CachePart; before: number | null; limit: number; max_bytes: number }) => b.request<CachePage>("desktop.cache.page", r),
+        put: (r: CachePut) => b.request<CacheStored>("desktop.cache.put", r),
+        /** No host: everything; a host: its sessions; both: one session. */
+        drop: (r: { host?: W.HostId; session?: W.SessionId } = {}) => b.request<{ dropped: number }>("desktop.cache.drop", r),
+        stats: () => b.request<CacheStats>("desktop.cache.stats"),
+      },
     },
     /**
      * A session's conversation export, written on the session's host (`session.export.*`). Progress is on
@@ -243,7 +296,12 @@ export function createApi(b: Backend) {
     hosts: {
       add: (d: W.HostDraft) => call(b, M.HOSTS_ADD, d),
       update: (e: W.HostEntry) => call(b, M.HOSTS_UPDATE, e),
-      remove: (id: W.HostId) => call(b, M.HOSTS_REMOVE, { id }),
+      /** A removed host's cached transcripts go with it (best effort: the cache is disposable). */
+      remove: async (id: W.HostId) => {
+        const r = await call(b, M.HOSTS_REMOVE, { id });
+        dropCache({ host: id });
+        return r;
+      },
       importSuggestions: () => call(b, M.HOSTS_IMPORT_SUGGESTIONS, undefined),
       wslDistros: () => call(b, M.HOSTS_WSL_DISTROS, undefined),
       reconnect: (id: W.HostId) => call(b, M.HOSTS_RECONNECT, { id }),
