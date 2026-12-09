@@ -148,6 +148,8 @@ pub fn mcp_server_config(program: &str, socket: &str, session: &str) -> McpServe
         },
         // Asking the user is what the tool is for; a permission prompt first is redundant.
         trusted: true,
+        // The call blocks until the human answers, which can take arbitrarily long.
+        waits_for_user: true,
     }
 }
 
@@ -418,6 +420,7 @@ mod tests {
         assert!(parse(&a[..2]).is_err());
         let c = mcp_server_config("/bin/marsad-agent", "/d/s.sock", "abc");
         assert!(c.trusted);
+        assert!(c.waits_for_user);
         assert!(
             matches!(c.transport, McpTransport::Stdio { ref args, .. } if args[0] == "ask-mcp")
         );

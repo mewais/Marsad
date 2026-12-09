@@ -2295,6 +2295,7 @@ mod connect {
                             args: vec![],
                             env: [("LEAK_MCP_ENV".to_string(), MCP_ENV.to_string())].into(),
                         },
+                        waits_for_user: false,
                     },
                 },
             }],

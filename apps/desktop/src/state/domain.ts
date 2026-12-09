@@ -116,8 +116,8 @@ export function interruptWords(s: Pick<SessionSnapshot, "turn" | "background_run
   return !s.turn && s.background_running > 0 ? "Stop background work" : "Interrupt";
 }
 
-/** The word for a session whose phase is more specific than its status ("Starting" while the agent's process comes up), else `undefined`: the status label stands. */
-export const phaseWord = (v: Pick<SessionView, "phase">): string | undefined => (v.phase === "starting" ? "Starting" : undefined);
+/** The word for a session whose phase is more specific than its status ("Starting" while the agent's process comes up, "Still starting…" once it is past the handshake deadline: `slowStart`), else `undefined`: the status label stands. */
+export const phaseWord = (v: Pick<SessionView, "phase">, slowStart = false): string | undefined => (v.phase === "starting" ? (slowStart ? "Still starting…" : "Starting") : undefined);
 
 export const keyOf = (host: HostId, s: SessionSnapshot): SessionKey => sessionKey(host, s.id);
 

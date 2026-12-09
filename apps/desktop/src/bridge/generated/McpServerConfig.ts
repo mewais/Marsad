@@ -13,4 +13,9 @@ name: string,
  * (the server does its own gating, e.g. the orchestration layer's handoff gates).
  * Drivers that cannot pre-allow a server's tools report it as [`Unsupported`].
  */
-trusted?: boolean, } & ({ "transport": "stdio", command: string, args: Array<string>, env: { [key in string]: string }, } | { "transport": "http", url: string, headers: { [key in string]: string }, });
+trusted?: boolean, 
+/**
+ * Tool calls on this server may wait indefinitely for a human; drivers must not let the
+ * agent's MCP client time them out.
+ */
+waits_for_user?: boolean, } & ({ "transport": "stdio", command: string, args: Array<string>, env: { [key in string]: string }, } | { "transport": "http", url: string, headers: { [key in string]: string }, });

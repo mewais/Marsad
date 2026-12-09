@@ -100,6 +100,7 @@ impl AutomaticItems for WaslMcp {
             name: cfg.name,
             value: marsad_proto::agentconfig::ItemValue::McpServer {
                 server: cfg.transport,
+                waits_for_user: cfg.waits_for_user,
             },
         }]
     }
@@ -125,6 +126,7 @@ impl AutomaticItems for AskUserMcp {
             name: cfg.name,
             value: marsad_proto::agentconfig::ItemValue::McpServer {
                 server: cfg.transport,
+                waits_for_user: cfg.waits_for_user,
             },
         }]
     }

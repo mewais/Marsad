@@ -43,6 +43,9 @@ function gateSummary(kinds: string[]): string {
   return [c("permission", "permission"), c("question", "question"), c("plan", "plan"), c("handoff", "handoff"), c("spawn", "spawn request")].filter(Boolean).join(", ");
 }
 
+/** Why a starting session is marked "Still starting…": the agent may just be slow, so the user is told what to do about it. */
+const STILL_STARTING_HINT = "No response from the agent yet — it may be loading a long conversation. Stop the session if it's stuck.";
+
 /** `sub`: the call id of the subagent whose transcript is open in Activity (instead of the session's own). */
 export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id: string; tab: string; sub?: string }) {
   // An address that names a section this version does not have (an old `?tab=usage` link, or Diagnostics with Developer mode off) opens the first one.
@@ -120,7 +123,8 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
   const doneN = plan.filter((p) => p.status === "completed").length;
   const usage = usageSummary(snap);
   const mins = Math.max(1, Math.round((Date.now() - snap.created_at_ms) / 60000));
-  const pillLabel = v.status === "needs" && gates.length ? `Waiting for you · ${gateSummary(gates.map((g) => g.gate.gate_type))}` : v.backgroundOnly ? backgroundWords(v.backgroundOnly) : phaseWord(v);
+  const slowStart = snap.slow_start;
+  const pillLabel = v.status === "needs" && gates.length ? `Waiting for you · ${gateSummary(gates.map((g) => g.gate.gate_type))}` : v.backgroundOnly ? backgroundWords(v.backgroundOnly) : phaseWord(v, slowStart);
   const cont = v.cont;
 
   return (
@@ -141,7 +145,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
             <h1 className="h1" title={snap.display_name ? `First prompt: ${snap.title ?? ""}` : undefined}>{v.name}</h1>
           )}
           {renaming == null ? <IconButton icon="edit" label="Rename session" disabled={!!reach} title={reach ?? "Rename session"} onClick={() => setRenaming(snap.display_name ?? "")} /> : null}
-          <StatusPill status={v.status} label={pillLabel} stale={v.stale} />{v.stale ? <span className="lk">last known</span> : null}
+          <span title={slowStart && v.phase === "starting" ? STILL_STARTING_HINT : undefined}><StatusPill status={v.status} label={pillLabel} stale={v.stale} /></span>{v.stale ? <span className="lk">last known</span> : null}
           <div className="sd-acts">
             {cont.kind === "running" ? (
               <>

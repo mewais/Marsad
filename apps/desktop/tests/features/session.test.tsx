@@ -117,6 +117,25 @@ describe("Session view", () => {
     expect(screen.getByRole("button", { name: "Mode: Not reported" })).toBeInTheDocument();
   });
 
+  it("slow_start_shows_still_starting", async () => {
+    const hint = "No response from the agent yet — it may be loading a long conversation. Stop the session if it's stuck.";
+    const backend = quietBackend();
+    const s = sessionByName(backend, "docs-search-index");
+    backend.patchSession(s.host, s.id, { phase: { state: "starting" }, slow_start: false });
+    const r = await open("docs-search-index", backend);
+    expect(screen.getByText("Starting")).toBeInTheDocument();
+    expect(screen.queryByText("Still starting…")).toBeNull();
+    r.unmount();
+
+    backend.patchSession(s.host, s.id, { phase: { state: "starting" }, slow_start: true });
+    await renderApp(`/session/${s.host}/${s.id}`, backend);
+    await screen.findByRole("heading", { name: "docs-search-index" });
+    const word = await screen.findByText("Still starting…");
+    expect(word.closest("[title]")).toHaveAttribute("title", hint);
+    expect(screen.queryByText("Starting")).toBeNull();
+    expect(screen.getByRole("button", { name: /End session/ })).toBeEnabled();
+  });
+
   it("model_shown_as_reported_no_alias: the current model is shown as the CLI reports it, never matched to a listed alias", () => {
     const model = (id: string) => ({ id, display_name: id, description: "", is_default: false });
     const snap = (over: Partial<SessionSnapshot>) => ({ available_models: [model("haiku"), model("default")], model: null, ...over }) as SessionSnapshot;

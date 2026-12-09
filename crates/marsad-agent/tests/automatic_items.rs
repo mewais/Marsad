@@ -68,6 +68,7 @@ fn stdio_server(items: Vec<marsad_proto::agentconfig::AutomaticItem>) -> (String
     match items.into_iter().next().unwrap().value {
         ItemValue::McpServer {
             server: McpTransport::Stdio { command, args, .. },
+            ..
         } => (command, args),
         other => panic!("not a stdio MCP server: {other:?}"),
     }
@@ -105,4 +106,24 @@ fn a_new_session_runs_ask_mcp_through_the_stable_pointer() {
         "the spec names the pointer, not the build"
     );
     assert_eq!(args.first().map(String::as_str), Some("ask-mcp"));
+}
+
+/// Whether the MCP server item an automatic provider gives is one whose calls wait for a human.
+fn waits_for_user(items: Vec<marsad_proto::agentconfig::AutomaticItem>) -> bool {
+    assert_eq!(items.len(), 1, "one MCP server item");
+    match items.into_iter().next().unwrap().value {
+        ItemValue::McpServer { waits_for_user, .. } => waits_for_user,
+        other => panic!("not an MCP server: {other:?}"),
+    }
+}
+
+#[test]
+fn ask_user_item_waits_for_user() {
+    assert!(waits_for_user(AskUserMcp.items(&launch(false))));
+    assert!(waits_for_user(AskUserMcp.items(&launch_with(false, Some(POINTER)))));
+}
+
+#[test]
+fn wasl_item_waits_for_user() {
+    assert!(waits_for_user(WaslMcp.items(&launch(true))));
 }

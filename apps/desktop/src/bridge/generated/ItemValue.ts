@@ -4,4 +4,4 @@ import type { McpTransport } from "./McpTransport";
 /**
  * A value for an item an override sets (changes an inherited one, or adds one).
  */
-export type ItemValue = { "kind": "mcp_server", server: McpTransport, } | { "kind": "skill", root: string, } | { "kind": "plugin", path: string, };
+export type ItemValue = { "kind": "mcp_server", server: McpTransport, waits_for_user?: boolean, } | { "kind": "skill", root: string, } | { "kind": "plugin", path: string, };

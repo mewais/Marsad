@@ -36,6 +36,12 @@ command?: string | null, capabilities: DriverCapabilities,
  */
 prompt_input: PromptInput, phase: Phase, 
 /**
+ * The process is alive past the handshake deadline and has not completed its handshake:
+ * it is still starting, and is flagged rather than killed. Cleared when the handshake
+ * completes or the process ends.
+ */
+slow_start?: boolean, 
+/**
  * Process generations so far (1 after create; +1 per continue).
  */
 generation: number, pid?: number | null, 

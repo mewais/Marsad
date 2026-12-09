@@ -345,6 +345,7 @@ async fn launch_prompt_gate_answer_and_kill9_restart() {
                         args: vec![],
                         env: Default::default(),
                     },
+                    waits_for_user: false,
                 },
             },
         }],
