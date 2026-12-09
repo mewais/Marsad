@@ -85,6 +85,21 @@ export function MediaImage({ target, mime, alt, width, height, size }: { target:
   );
 }
 
+/**
+ * An image an agent's message names by path (absolute, `~/`, or relative to the session's cwd). It is read through the
+ * session's files, the way a tool-result image is, because the app cannot load a path on the session's host itself. The
+ * host resolves a relative path against the cwd and refuses paths outside the session's roots, so a refused or missing
+ * image is named inline instead of left broken. Shows the image placeholder while it loads.
+ */
+export function LocalImage({ path, alt }: { path: string; alt: string }) {
+  const scope = useMediaScope();
+  const { url, error } = useObjectUrl(scope ? { path } : null, undefined, !!scope);
+  const name = baseName(path);
+  if (url) return <img src={url} alt={alt} loading="lazy" decoding="async" draggable={false} data-testid="local-image" />;
+  if (!scope || error) return <span className="media-err fs12" data-testid="local-image-missing" title={error ?? path}>image not available: {name}</span>;
+  return <span className="media-ph" aria-label={`Loading ${name}`} data-testid="local-image-loading" />;
+}
+
 const fileIcon = (mime?: string | null) => (mime?.startsWith("image/") ? "eye" : "file");
 
 /** A file chip: name, type and size; click previews it. `note` explains how it was sent. */

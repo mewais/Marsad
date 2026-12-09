@@ -3,6 +3,7 @@ import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { copyName, useCopy } from "../../ui/CopyButton";
 import { Code } from "../highlight/Code";
+import { LocalImage } from "../media/Parts";
 import { remarkHtmlAsText, remarkSoftBreaks } from "./markdownPlugins";
 import { InLink, SafeLink } from "./SafeLink";
 import "./markdown.css";
@@ -63,6 +64,20 @@ function InlineCode({ children, className }: { children?: ReactNode; className?:
   );
 }
 
+/**
+ * A path an image names on the session's host (absolute, `~/`, or relative), as opposed to a URL. A scheme (`https:`,
+ * `data:`, `blob:`), a protocol-relative `//host` or a bare fragment or query is not a path.
+ */
+export function isLocalImagePath(src: string): boolean {
+  return src !== "" && !/^[a-z][a-z0-9+.-]*:/i.test(src) && !src.startsWith("//") && !src.startsWith("#") && !src.startsWith("?");
+}
+
+/** An image in an agent's message: a path is read through the session's files, a URL is shown as written. */
+function ChatImage({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
+  if (src && isLocalImagePath(src)) return <LocalImage path={src} alt={alt ?? ""} />;
+  return <img src={src} alt={alt} title={title} />;
+}
+
 const COMMON: Components = {
   pre: FencedCode,
   // Inline code (fenced code never reaches here: `pre` takes it).
@@ -73,6 +88,7 @@ const COMMON: Components = {
 const CHAT: Components = {
   ...COMMON,
   a: SafeLink,
+  img: ChatImage,
 };
 
 /** A file from disk: links are inert, images never load (no remote content), raw HTML is dropped. */
