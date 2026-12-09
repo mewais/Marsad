@@ -118,13 +118,14 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
       </div>
     );
   }
-  const gates = snap.pending_gates;
+  // From the view: a snapshot still being rebuilt shows no gates (see `SessionView.catchingUp`).
+  const gates = v.gates;
   const plan = snap.plan;
   const doneN = plan.filter((p) => p.status === "completed").length;
   const usage = usageSummary(snap);
   const mins = Math.max(1, Math.round((Date.now() - snap.created_at_ms) / 60000));
   const slowStart = snap.slow_start;
-  const pillLabel = v.status === "needs" && gates.length ? `Waiting for you · ${gateSummary(gates.map((g) => g.gate.gate_type))}` : v.backgroundOnly ? backgroundWords(v.backgroundOnly) : phaseWord(v, slowStart);
+  const pillLabel = v.catchingUp ? "Catching up" : v.status === "needs" && gates.length ? `Waiting for you · ${gateSummary(gates.map((g) => g.gate.gate_type))}` : v.backgroundOnly ? backgroundWords(v.backgroundOnly) : phaseWord(v, slowStart);
   const cont = v.cont;
 
   return (

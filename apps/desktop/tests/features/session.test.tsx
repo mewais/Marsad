@@ -40,6 +40,19 @@ describe("Session view", () => {
     expect(screen.getByText(/Plan · 3 of 6/i)).toBeInTheDocument();
   });
 
+  it("unloaded_snapshot_shows_no_gate_and_catching_up", async () => {
+    const backend = quietBackend();
+    // The same session as above (it has a permission and a question pending), but its snapshot is still being rebuilt.
+    const m = sessionByName(backend, "migrate-auth-middleware");
+    backend.patchSession(m.host, m.id, { loaded: false });
+    await open("migrate-auth-middleware", backend);
+    expect((await screen.findAllByText(/find every place that reads/)).length).toBeGreaterThan(0);
+    expect(screen.getByText("Catching up")).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for you/)).toBeNull();
+    expect(screen.queryByText(/Question from Claude Code/)).toBeNull();
+    expect(screen.queryByText(/Permission needed · Bash/)).toBeNull();
+  });
+
   it("terminal tab is honest when the host cannot give a terminal", async () => {
     const user = userEvent.setup();
     const backend = quietBackend();

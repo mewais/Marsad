@@ -37,6 +37,11 @@ export interface SessionView {
    * link. Its status then says where the session was, not what it is doing.
    */
   stale: boolean;
+  /**
+   * The snapshot is still being rebuilt (`loaded === false`): its gates and "needs you" are not known yet, so none are shown and
+   * the pill says "Catching up" instead.
+   */
+  catchingUp: boolean;
 }
 
 /**
@@ -177,14 +182,18 @@ export function diffStat(g: GitSummary | null | undefined): SessionView["stat"] 
   return st;
 }
 
+const NO_GATES: PendingGate[] = [];
+
 export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | undefined, git: GitSummary | null | undefined, workstream: string, stale = false): SessionView {
   const unseen = isUnseenFinish(s, mark);
+  const catchingUp = !s.loaded;
+  const status = phaseToStatus(s.phase.state, unseen);
   return {
     key: keyOf(host, s),
     host,
     id: s.id,
     name: sessionName(s),
-    status: phaseToStatus(s.phase.state, unseen),
+    status: catchingUp && status === "needs" ? "working" : status,
     phase: s.phase.state,
     driver: s.driver,
     project: basename(s.cwd ?? undefined),
@@ -192,13 +201,14 @@ export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | und
     workstream,
     lastMs: s.last_activity_ms,
     cost: shownUsage(s).cost_usd,
-    line: sessionLine(s),
+    line: catchingUp ? "Catching up" : sessionLine(s),
     stat: diffStat(git),
     unseen,
-    gates: s.pending_gates,
+    gates: catchingUp ? NO_GATES : s.pending_gates,
     cont: continueState(s),
     backgroundOnly: backgroundOnly(s),
     stale,
+    catchingUp,
   };
 }
 

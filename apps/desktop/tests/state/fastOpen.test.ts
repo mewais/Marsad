@@ -141,6 +141,7 @@ describe("a session opened at its snapshot's cursor", () => {
     expect(slice()).toMatchObject({ loading: false, error: "boom", hasMore: true });
     expect(cursors(slice()!.events)).toEqual([C + 1]);
     deliver(daemon, C + 2);
+    await settle();
     expect(cursors(slice()!.events)).toEqual([C + 1, C + 2]);
 
     const retry = t.loadEarlier(KEY);
@@ -184,8 +185,10 @@ describe("a session opened at its snapshot's cursor", () => {
     const close = await openToResident(daemon, t);
     const held = slice()!.events.length; // RESIDENT
     for (let i = 1; i <= RESIDENT + TRIM_SLACK - held; i++) deliver(daemon, C + i);
+    await settle();
     expect(slice()!.events).toHaveLength(RESIDENT + TRIM_SLACK);
     deliver(daemon, C + (RESIDENT + TRIM_SLACK - held) + 1);
+    await settle();
     expect(slice()!.events).toHaveLength(RESIDENT);
     expect(slice()!.events[slice()!.events.length - 1].cursor).toBe(C + (RESIDENT + TRIM_SLACK - held) + 1);
     expect(slice()!.hasMore).toBe(true);
@@ -203,6 +206,7 @@ describe("a session opened at its snapshot's cursor", () => {
     const held = slice()!.events.length; // RESIDENT + one page
     expect(held).toBe(RESIDENT + 500);
     for (let i = 1; i <= 1000; i++) deliver(daemon, C + i);
+    await settle();
     expect(slice()!.events).toHaveLength(held + 1000);
     close();
   });
@@ -288,5 +292,75 @@ describe("a session opened at its snapshot's cursor", () => {
     expect(daemon.calls[0].limit).toBe(60);
     expect(daemon.subs).toHaveLength(1);
     expect(daemon.subs[0].from).toBe(N);
+  });
+});
+
+describe("live events and background pages reach the store in batches (D7)", () => {
+  it("burst_of_events_is_one_store_update", async () => {
+    const run = async (burst: boolean) => {
+      const { store, t, daemon, slice } = setup(C);
+      const close = await openToResident(daemon, t);
+      let updates = 0;
+      const off = store.subscribe(() => updates++);
+      for (let i = 1; i <= 50; i++) {
+        deliver(daemon, C + i);
+        if (!burst) await settle();
+      }
+      await settle();
+      off();
+      const got = cursors(slice()!.events);
+      close();
+      return { updates, got };
+    };
+    const burst = await run(true);
+    const single = await run(false);
+    expect(burst.updates).toBe(1);
+    expect(single.updates).toBe(50);
+    expect(burst.got).toEqual(single.got);
+    expect(burst.got.slice(-2)).toEqual([C + 49, C + 50]);
+  });
+
+  it("background_paging_commits_once", async () => {
+    const { store, t, daemon, slice } = setup(C);
+    t.open(KEY);
+    await settle();
+    daemon.answer();
+    await settle();
+    let updates = 0;
+    const off = store.subscribe(() => updates++);
+    while (daemon.pending.length) {
+      daemon.answer();
+      await settle();
+    }
+    off();
+    expect(updates).toBeLessThanOrEqual(2);
+    expect(cursors(slice()!.events)).toEqual(Array.from({ length: RESIDENT }, (_, i) => C - RESIDENT + 1 + i));
+    expect(slice()!.hasMore).toBe(true);
+  });
+
+  it("load_earlier_during_background_paging_shows_held_pages", async () => {
+    const { t, daemon, slice } = setup(C);
+    t.open(KEY);
+    await settle();
+    daemon.answer();
+    await settle();
+    // Two background pages are in, but held (not yet committed); the third is in flight.
+    daemon.answer();
+    await settle();
+    daemon.answer();
+    await settle();
+    expect(slice()!.events).toHaveLength(60);
+    expect(daemon.pending).toHaveLength(1);
+    const p = t.loadEarlier(KEY);
+    // The held pages show at once, before anything more arrives.
+    expect(slice()!.events).toHaveLength(60 + 1000);
+    expect(ascending(slice()!.events)).toBe(true);
+    // The reader's step is the page in flight: no second request, and it shows when it lands.
+    await settle();
+    expect(daemon.pending).toHaveLength(1);
+    daemon.answer();
+    await p;
+    expect(slice()!.events).toHaveLength(60 + 1500);
+    expect(ascending(slice()!.events)).toBe(true);
   });
 });

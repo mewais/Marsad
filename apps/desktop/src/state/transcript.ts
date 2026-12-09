@@ -60,6 +60,15 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
     held: SessionEvent[] | null;
     /** Opened at a snapshot's cursor: the first page reads before this cursor (the subscription delivers from it on). Null when opened sequentially. */
     before: number | null;
+    /**
+     * The background pager's pages, oldest first, not yet in the store: committed in one update when it finishes, fails or reaches
+     * the start, or when the reader asks for earlier events (`loadEarlier`). Null while it is not running.
+     */
+    pages: SessionEvent[] | null;
+    /** The host's `has_more` after the oldest page in `pages`. */
+    pagesMore: boolean;
+    /** The reader asked for earlier events while the background pager's page was in flight: it is committed as soon as it is in. */
+    wanted: boolean;
   }
   /** A subagent's transcript that is open. `pending`: its history is being fetched, live events wait here. `failed`: it could not be loaded. */
   interface Sub {
@@ -94,19 +103,48 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       return { ...s, transcripts: { ...s.transcripts, [tk]: { ...t, earlier: { ...t.earlier, ...(typeof p === "function" ? p(t.earlier) : p) } } } };
     });
 
-  const append = (tk: string, ev: SessionEvent) =>
+  /**
+   * Live events not yet in the store, per transcript. A subscription delivers in bursts; each burst is put in with one store update
+   * (one copy of each list, one render) instead of one per event. The flush is queued as a microtask: it runs as soon as the burst's
+   * synchronous delivery is done, before anything is painted, so nothing waits on time.
+   */
+  const queued = new Map<string, SessionEvent[]>();
+  let flushQueued = false;
+  const append = (tk: string, ev: SessionEvent) => {
+    const q = queued.get(tk);
+    if (q) q.push(ev);
+    else queued.set(tk, [ev]);
+    if (!flushQueued) {
+      flushQueued = true;
+      queueMicrotask(flush);
+    }
+  };
+  function flush() {
+    flushQueued = false;
+    if (!queued.size) return;
+    const batch = [...queued];
+    queued.clear();
     store.set((s) => {
-      const cur = s.transcripts[tk];
-      if (!cur || ev.cursor <= lastCursor(cur.events)) return s;
-      let events = [...cur.events, ev];
-      let hasMore = cur.hasMore;
-      // Bounded while live: what is trimmed is older than the resident window, and the host still has it (`hasMore`).
-      if (!cur.extended && events.length > RESIDENT + TRIM_SLACK) {
-        events = events.slice(events.length - RESIDENT);
-        hasMore = true;
+      let transcripts = s.transcripts;
+      for (const [tk, evs] of batch) {
+        const cur = transcripts[tk];
+        if (!cur) continue;
+        let last = lastCursor(cur.events);
+        const fresh = evs.filter((e) => e.cursor > last && ((last = e.cursor), true));
+        if (!fresh.length) continue;
+        let events = [...cur.events, ...fresh];
+        let hasMore = cur.hasMore;
+        // Bounded while live: what is trimmed is older than the resident window, and the host still has it (`hasMore`).
+        if (!cur.extended && events.length > RESIDENT + TRIM_SLACK) {
+          events = events.slice(events.length - RESIDENT);
+          hasMore = true;
+        }
+        if (transcripts === s.transcripts) transcripts = { ...transcripts };
+        transcripts[tk] = { ...cur, events, hasMore };
       }
-      return { ...s, transcripts: { ...s.transcripts, [tk]: { ...cur, events, hasMore } } };
+      return transcripts === s.transcripts ? s : { ...s, transcripts };
     });
+  }
 
   /** The latest page of `scope`'s history; the cursor it ends at, or null when it failed. */
   async function load(key: SessionKey, scope: TranscriptScope, tk = scopeKey(key, scope)) {
@@ -297,15 +335,60 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
    * `RESIDENT` are held. It stops at the first failure (which is left for the reader to retry) and when the feed is closed.
    */
   async function pageInBackground(key: SessionKey, entry: Feed) {
-    for (;;) {
-      const before = store.get().transcripts[key];
-      if (live.get(key) !== entry || !before || !before.hasMore || before.error || before.events.length >= RESIDENT) return;
-      // The last page is sized to the room left, so the list lands on RESIDENT exactly rather than a page past it.
-      await pageEarlier(key, MAIN, Math.min(LATER_PAGE, RESIDENT - before.events.length));
-      const after = store.get().transcripts[key];
-      // No progress (nothing came, or the page failed): stop rather than ask again.
-      if (!after || after.error || after.events[0]?.cursor === before.events[0]?.cursor) return;
+    const { host, id } = splitKey(key);
+    entry.pages = [];
+    let error: string | undefined;
+    try {
+      for (;;) {
+        const t = store.get().transcripts[key];
+        const pages = entry.pages;
+        if (live.get(key) !== entry || !t || t.error) break;
+        const more = pages.length ? entry.pagesMore : t.hasMore;
+        const held = t.events.length + pages.length;
+        const bound = pages[0]?.cursor ?? t.events[0]?.cursor;
+        if (!more || held >= RESIDENT || bound === undefined) break;
+        // The last page is sized to the room left, so the list lands on RESIDENT exactly rather than a page past it.
+        // The page in flight is the reader's next step too: "Load earlier" meanwhile waits for it (`paging`) rather than asking twice.
+        const step = api.history(host, { id, before: bound, limit: Math.min(LATER_PAGE, RESIDENT - held), scope: MAIN, max_bytes: LATER_BYTES });
+        const landed = step.then((page) => {
+          entry.pages = [...page.events, ...(entry.pages ?? [])];
+          entry.pagesMore = page.has_more;
+          if (entry.wanted) commitPages(key, entry);
+          return page;
+        });
+        const done = landed.then(() => undefined, () => undefined);
+        paging.set(key, done);
+        let page;
+        try {
+          page = await landed;
+        } finally {
+          if (paging.get(key) === done) paging.delete(key);
+          entry.wanted = false;
+        }
+        // No progress (nothing came): stop rather than ask again.
+        if (!page.events.length) break;
+      }
+    } catch (e) {
+      // Left for the reader to retry ("Load earlier").
+      error = errorMessage(e);
     }
+    commitPages(key, entry, error);
+    entry.pages = null;
+  }
+
+  /** Put the background pager's held pages in with one store update (and its failure, if it failed). */
+  function commitPages(key: SessionKey, entry: Feed, error?: string) {
+    const pages = entry.pages ?? [];
+    if (entry.pages) entry.pages = [];
+    if (!pages.length && error === undefined) return;
+    store.set((s) => {
+      const t = s.transcripts[key];
+      if (!t) return s;
+      // `hasMore` is the pages' only when they reach past what is held (the reader may have paged further meanwhile).
+      const older = pages.length > 0 && (!t.events.length || pages[0].cursor < t.events[0].cursor);
+      const next = pages.length ? { events: mergeByCursor(pages, t.events), hasMore: older ? entry.pagesMore : t.hasMore } : {};
+      return { ...s, transcripts: { ...s.transcripts, [key]: { ...t, ...next, ...(error !== undefined ? { error } : {}) } } };
+    });
   }
 
   function acquireFeed(key: SessionKey): () => void {
@@ -315,7 +398,7 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
       return () => releaseFeed(key);
     }
     let started!: (ok: boolean) => void;
-    const entry: Feed = { n: 1, off: () => undefined, last: 0, started: new Promise<boolean>((r) => (started = r)), held: null, before: null };
+    const entry: Feed = { n: 1, off: () => undefined, last: 0, started: new Promise<boolean>((r) => (started = r)), held: null, before: null, pages: null, pagesMore: false, wanted: false };
     live.set(key, entry);
     closed.delete(key);
     const snapshot = store.get().sessions[key];
@@ -451,6 +534,12 @@ export function createTranscripts(store: AppStore, api: Api, feeds: Feeds) {
      */
     loadEarlier(key: SessionKey, scope: TranscriptScope = MAIN): Promise<void> {
       const tk = scopeKey(key, scope);
+      // The background pager's pages go in first: the reader sees what is already here before anything more is asked for.
+      const feed = scope.kind === "main" ? live.get(key) : undefined;
+      if (feed?.pages) {
+        commitPages(key, feed);
+        if (paging.has(tk)) feed.wanted = true;
+      }
       const cur = store.get().transcripts[tk];
       if (cur && hasOlder(cur)) patch(tk, { extended: true });
       return pageEarlier(key, scope);
