@@ -11,9 +11,8 @@ test("inbox to answered gate to session to prompt", async ({ page }) => {
   // Answer the permission gate (Claude sends no wording, so Marsad labels it "Allow").
   const pdf = page.locator('[data-session^="hz/"]', { hasText: "pdf-renderer-worker" });
   await expect(pdf).toHaveAttribute("data-status", "needs");
-  // The row is found by its name, not its place (rows are ordered by start time). On the selected row the choices also show
-  // their shortcut digit, which is part of the button's name ("Allow 1"); the choice is still exactly "Allow".
-  await pdf.getByRole("button", { name: /^Allow(?: \d)?$/ }).click();
+  // The row is found by its name, not its place (rows are ordered by start time).
+  await pdf.getByRole("button", { name: /^Allow$/ }).click();
   await expect(pdf).not.toHaveAttribute("data-status", "needs");
   await expect(page.getByText("3 need you")).toBeVisible();
 

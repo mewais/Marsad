@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use marsad_proto::ask::{AskCancelRequest, AskUserReply, AskUserRequest};
@@ -225,19 +226,48 @@ struct Gate {
     request_id: String,
     /// Set once, by the keeper: the answer, or why there is none. Calls wait on it.
     outcome: watch::Sender<Option<AskUserReply>>,
+    /// Calls waiting on `outcome`. Only changed while holding the registry lock, so that "no call
+    /// is waiting" and "forget the entry" are decided together.
+    waiters: AtomicUsize,
+}
+
+/// A call's claim on a gate. Dropping it (the call returned, or its future was dropped with the
+/// connection) releases the claim, and forgets the gate if it has an outcome nobody else needs.
+struct Waiter {
+    gate: Arc<Gate>,
+    /// The call received the outcome: it was delivered, so the gate is done with.
+    delivered: bool,
+}
+
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        let mut registry = gates();
+        if self.gate.waiters.fetch_sub(1, Ordering::Relaxed) == 1 {
+            let done = self
+                .gate
+                .outcome
+                .borrow()
+                .as_ref()
+                .is_some_and(|r| self.delivered || r.cancelled.is_some());
+            if done {
+                forget(&mut registry, &self.gate);
+            }
+        }
+    }
 }
 
 type GateKey = (SessionId, String);
 
 /// The gates of this daemon, by session and request id. An entry leaves here when its outcome has
-/// been delivered to a call (see [`ask_through`]), or when the agent cancelled the call (see
-/// [`cancel_through`]). Until then a call re-sent after a dropped connection finds the outcome
-/// and is not asked again.
+/// been delivered to a call (see [`ask_through`]), when the agent cancelled the call (see
+/// [`cancel_through`]), or when the session withdrew the gate with no call waiting (see [`keep`]).
+/// Until then a call re-sent after a dropped connection finds the outcome and is not asked again.
 ///
 /// Limits: an answer that no call collects (the caller went away and never re-sent, or its reply
-/// was lost on the wire) keeps its entry until the daemon restarts. A reply lost on the wire
-/// after delivery is not recoverable: the re-sent call finds no entry and the question is raised
-/// again. The turn binding still withdraws any gate whose turn ends.
+/// was lost on the wire) keeps its entry until the daemon restarts; it is kept on purpose, so a
+/// re-sent call still gets the owner's answer rather than a second question. A reply lost on the
+/// wire after delivery is not recoverable: the re-sent call finds no entry and the question is
+/// raised again. The turn binding still withdraws any gate whose turn ends.
 static GATES: LazyLock<Mutex<HashMap<GateKey, Arc<Gate>>>> = LazyLock::new(Default::default);
 
 fn gates() -> MutexGuard<'static, HashMap<GateKey, Arc<Gate>>> {
@@ -249,6 +279,8 @@ fn gates() -> MutexGuard<'static, HashMap<GateKey, Arc<Gate>>> {
 /// cannot be missed).
 async fn keep(gate: Arc<Gate>, from: u64, question: Option<QuestionPrompt>) {
     let outcome = watch_gate(&gate, from, question).await;
+    let withdrawn = outcome.cancelled.is_some();
+    let mut registry = gates();
     gate.outcome.send_if_modified(|s| {
         if s.is_none() {
             *s = Some(outcome);
@@ -257,6 +289,11 @@ async fn keep(gate: Arc<Gate>, from: u64, question: Option<QuestionPrompt>) {
             false
         }
     });
+    // A withdrawn gate with no call waiting has nothing left to deliver, so it leaves now: nothing
+    // would ever read it. An answer is kept for a re-sent call (see the module limits).
+    if withdrawn && gate.waiters.load(Ordering::Relaxed) == 0 {
+        forget(&mut registry, &gate);
+    }
 }
 
 async fn watch_gate(
@@ -344,7 +381,7 @@ pub async fn ask_through(
     let key = (session.clone(), request_id.clone());
     let gate = {
         let mut registry = gates();
-        match registry.get(&key) {
+        let gate = match registry.get(&key) {
             Some(gate) => gate.clone(),
             None => {
                 let (from, pending) =
@@ -358,13 +395,20 @@ pub async fn ask_through(
                     session: session.clone(),
                     request_id: request_id.clone(),
                     outcome: watch::channel(None).0,
+                    waiters: AtomicUsize::new(0),
                 });
                 registry.insert(key.clone(), gate.clone());
                 let raise = (!pending).then_some(question);
                 tokio::spawn(keep(gate.clone(), from, raise));
                 gate
             }
-        }
+        };
+        gate.waiters.fetch_add(1, Ordering::Relaxed);
+        gate
+    };
+    let mut waiter = Waiter {
+        gate: gate.clone(),
+        delivered: false,
     };
     // The keeper sets the outcome when the owner answers or the session withdraws the gate, and
     // until then this call waits: a question has no deadline.
@@ -374,16 +418,19 @@ pub async fn ask_through(
         .await
         .ok()
         .and_then(|s| (*s).clone());
-    // Delivered: nothing needs the gate any more (a call re-sent after this raises it again).
-    forget(&key, &gate);
+    waiter.delivered = reply.is_some();
+    // Dropping the claim forgets the gate once it is delivered (a call re-sent after this raises
+    // it again).
+    drop(waiter);
     Ok(reply.unwrap_or_else(|| AskUserReply::cancelled("the question was lost")))
 }
 
-/// Drops `gate`'s registry entry, if it is still the entry for `key`.
-fn forget(key: &GateKey, gate: &Arc<Gate>) {
-    let mut registry = gates();
-    if registry.get(key).is_some_and(|g| Arc::ptr_eq(g, gate)) {
-        registry.remove(key);
+/// Drops `gate`'s registry entry, if it is still the entry for its key. The caller holds the
+/// registry lock.
+fn forget(registry: &mut HashMap<GateKey, Arc<Gate>>, gate: &Arc<Gate>) {
+    let key = (gate.session.clone(), gate.request_id.clone());
+    if registry.get(&key).is_some_and(|g| Arc::ptr_eq(g, gate)) {
+        registry.remove(&key);
     }
 }
 
@@ -650,6 +697,41 @@ mod tests {
         // The session was still asked to withdraw it (a replayed gate may be pending).
         assert_eq!(withdrawn.recv().await.as_deref(), Some(CALLER_CANCELLED));
         assert!(!registered(SESSION, "ask-never-raised"));
+    }
+
+    /// The caller is gone and nothing waits on the gate when the session withdraws it: the entry
+    /// is forgotten at the withdrawal, not kept for a call that may never come.
+    #[tokio::test]
+    async fn resolved_gate_without_waiters_is_forgotten() {
+        let (fake, mut raised, _) = Fake::new(false);
+        let gw: Arc<dyn Gateway> = fake.clone();
+        let call = tokio::spawn(ask_through(gw.clone(), request("ask-resolved")));
+        assert_eq!(raised.recv().await.as_deref(), Some("ask-resolved"));
+        // The caller goes away before any answer.
+        call.abort();
+        let _ = call.await;
+        assert!(
+            registered(SESSION, "ask-resolved"),
+            "an open gate must stay registered while its caller is gone"
+        );
+
+        // The session resolves the gate (for example the turn ended) with nobody waiting.
+        fake.play(GateEvent::Resolved {
+            cursor: 9,
+            request_id: "ask-resolved".into(),
+            detail: "the turn ended".into(),
+        })
+        .await;
+        for _ in 0..200 {
+            if !registered(SESSION, "ask-resolved") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(
+            !registered(SESSION, "ask-resolved"),
+            "a resolved gate with no waiting call is still registered"
+        );
     }
 
     /// Once the answer is delivered to a call, the registry forgets the gate. A call re-sent

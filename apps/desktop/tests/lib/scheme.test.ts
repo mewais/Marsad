@@ -4,6 +4,8 @@ import {
   BUILTINS,
   fromVsCode,
   importVsCodeTheme,
+  isScheme,
+  loadCustomSchemes,
   MARSAD_DARK,
   MARSAD_LIGHT,
   parseTheme,
@@ -194,6 +196,70 @@ describe("scheme switching (applyScheme / schemeVars)", () => {
     applyScheme(null);
     expect(document.documentElement.style.getPropertyValue("--win")).toBe("");
     expect(document.documentElement.hasAttribute("data-scheme")).toBe(false);
+  });
+});
+
+describe("clearing and colour-scheme", () => {
+  beforeEach(() => {
+    document.documentElement.removeAttribute("data-scheme");
+    document.documentElement.removeAttribute("style");
+  });
+
+  it("clearing overrides also clears the colour-scheme the previous scheme set", () => {
+    applyScheme(MARSAD_LIGHT);
+    expect(document.documentElement.style.colorScheme).toBe("light");
+    applyScheme(null);
+    expect(document.documentElement.style.colorScheme).toBe("");
+  });
+});
+
+describe("stored schemes are validated", () => {
+  const KEY = "marsad.scheme.custom";
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.removeAttribute("data-scheme");
+    document.documentElement.removeAttribute("style");
+  });
+
+  it("accepts the importer's output and rejects a non-colour field", () => {
+    const good = fromVsCode(ONE_DARK, "vscode:one-dark");
+    expect(isScheme(good)).toBe(true);
+    expect(isScheme({ ...good, fg: "red" })).toBe(false);
+    expect(isScheme({ ...good, syn: { ...good.syn, keyword: "#1234g" } })).toBe(false);
+    expect(isScheme({ ...good, kind: "sepia" })).toBe(false);
+  });
+
+  it("corrupted_stored_scheme_is_dropped", () => {
+    const good = fromVsCode(ONE_DARK, "vscode:one-dark");
+    const corrupted = { ...good, id: "vscode:broken", win: "#zzzzzz" };
+    const missing = { id: "vscode:partial", name: "partial", kind: "dark" };
+    localStorage.setItem(KEY, JSON.stringify([good, corrupted, missing, "not a scheme", null]));
+
+    const loaded = loadCustomSchemes();
+    expect(loaded.map((s) => s.id)).toEqual([good.id]);
+    // the cleaned list is written back, so the corrupted entries do not return
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    expect(saved).toEqual([good]);
+  });
+
+  it("an unreadable stored list loads as empty and is replaced by an empty list", () => {
+    localStorage.setItem(KEY, "{not json");
+    expect(loadCustomSchemes()).toEqual([]);
+    expect(localStorage.getItem(KEY)).toBe("[]");
+  });
+
+  it("injected_css_value_is_rejected", () => {
+    const good = fromVsCode(ONE_DARK, "vscode:one-dark");
+    const injected = { ...good, id: "vscode:evil", win: "red; --evil: url(https://x.test/a)" };
+    localStorage.setItem(KEY, JSON.stringify([injected]));
+    expect(loadCustomSchemes()).toEqual([]);
+
+    // Even a scheme object handed straight to applyScheme never writes an unvalidated colour.
+    applyScheme(injected as unknown as typeof good);
+    const root = document.documentElement;
+    expect(root.style.getPropertyValue("--win")).toBe("");
+    expect(root.style.getPropertyValue("--evil")).toBe("");
+    expect(root.hasAttribute("data-scheme")).toBe(false);
   });
 });
 

@@ -86,10 +86,11 @@ export function ChoiceButtons({ choices, busy, blocked, onChoose, keys, size = "
   return (
     <div className="choices" role="group" aria-label="Answer choices" aria-busy={busy || undefined}>
       {choices.map((c, i) => (
-        <Button key={c.id} size={size} variant={c.kind} disabled={busy} blocked={blocked} icon={i === 0 ? "check" : undefined} onClick={() => onChoose(c)} className={size === "md" ? "lg" : undefined} title={c.description || undefined} aria-describedby={effectsPrefix && c.effects.length ? effectsId(effectsPrefix, c.id) : undefined} data-choice={c.id}>
+        <Button key={c.id} size={size} variant={c.kind} disabled={busy} blocked={blocked} icon={i === 0 ? "check" : undefined} onClick={() => onChoose(c)} className={size === "md" ? "lg" : undefined} title={c.description || undefined} aria-describedby={effectsPrefix && c.effects.length ? effectsId(effectsPrefix, c.id) : undefined} data-choice={c.id} aria-keyshortcuts={keys ? String(i + 1) : undefined}>
           <Label parts={c.label} />
           {c.text === "required" && size === "sm" ? "…" : null}
-          {keys ? <Kbd>{String(i + 1)}</Kbd> : null}
+          {/* The digit is shown, and announced as aria-keyshortcuts, but is not part of the button's name. */}
+          {keys ? <span aria-hidden="true"><Kbd>{String(i + 1)}</Kbd></span> : null}
         </Button>
       ))}
       {busy ? (

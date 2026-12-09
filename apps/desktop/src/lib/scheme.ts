@@ -181,7 +181,10 @@ export function parseTheme(text: string, file = "theme.json"): VsCodeTheme {
   return raw as VsCodeTheme;
 }
 
-const hexOf = (v: string | undefined): string | undefined => (v && /^#[0-9a-fA-F]{3,8}$/.test(v) ? v.slice(0, 7) : undefined);
+/** A colour as the importer accepts one: `#` and 3 to 8 hex digits. Nothing else reaches a CSS variable. */
+const HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
+const isColour = (v: unknown): v is string => typeof v === "string" && HEX_RE.test(v);
+const hexOf = (v: string | undefined): string | undefined => (isColour(v) ? v.slice(0, 7) : undefined);
 
 /**
  * VS Code colour theme → Marsad scheme. Every role has a fallback chain; alpha in the source is
@@ -261,6 +264,30 @@ export function fromVsCode(theme: VsCodeTheme, id: string): Scheme {
   };
 }
 
+/** The colour fields of a {@link Scheme}, and the syntax roles, as `applyScheme` and the store read them. */
+const COLOUR_FIELDS = [
+  "win", "panel", "hover", "sunken", "raised", "line", "line2", "fg", "fg2", "fg3", "accent", "accentFg",
+  "onNeeds", "needs", "failed", "done", "working", "badge", "mdCode",
+] as const;
+const SYN_FIELDS = ["comment", "keyword", "string", "number", "function", "type", "variable"] as const;
+
+/**
+ * Is `x` a well-formed scheme? Used for schemes read back from storage, which any code on the
+ * origin can write: every colour must pass the importer's colour check, and the kind and id must
+ * have their types. Nothing else is trusted.
+ */
+export function isScheme(x: unknown): x is Scheme {
+  if (!x || typeof x !== "object") return false;
+  const s = x as Record<string, unknown>;
+  if (typeof s.id !== "string" || !s.id || typeof s.name !== "string") return false;
+  if (s.kind !== "dark" && s.kind !== "light") return false;
+  if (s.imported !== undefined && typeof s.imported !== "boolean") return false;
+  if (!COLOUR_FIELDS.every((k) => isColour(s[k]))) return false;
+  const syn = s.syn;
+  if (!syn || typeof syn !== "object") return false;
+  return SYN_FIELDS.every((k) => isColour((syn as Record<string, unknown>)[k]));
+}
+
 /** Import a VS Code theme from its JSONC text, giving it a stable id. */
 export function importVsCodeTheme(text: string, file = "theme.json"): Scheme {
   const theme = parseTheme(text, file);
@@ -334,11 +361,15 @@ export function schemeVars(s: Scheme): Record<string, string> {
   return v;
 }
 
-/** Paint a scheme (or clear overrides to fall back to tokens.css when `null`). */
+/**
+ * Paint a scheme (or clear overrides to fall back to tokens.css when `null`). A value that is not a
+ * well-formed scheme is treated as `null`: only validated colours ever reach a CSS variable.
+ */
 export function applyScheme(s: Scheme | null) {
   const el = document.documentElement;
-  if (!s) {
+  if (!s || !isScheme(s)) {
     for (const k of VARS) el.style.removeProperty(k);
+    el.style.removeProperty("color-scheme");
     el.removeAttribute("data-scheme");
     return;
   }
@@ -363,15 +394,34 @@ export function loadSchemeChoice(): string {
   }
 }
 
+/**
+ * The imported schemes in storage. Storage is not trusted: entries that are not well-formed schemes
+ * are dropped, and when any were dropped the cleaned list is written back so they do not return.
+ */
 export function loadCustomSchemes(): Scheme[] {
+  let raw: string | null;
   try {
-    const raw = localStorage.getItem(KEY_CUSTOM);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Scheme[]).filter((s) => s && typeof s.id === "string") : [];
+    raw = localStorage.getItem(KEY_CUSTOM);
   } catch {
     return [];
   }
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    parsed = null;
+  }
+  const entries: unknown[] = Array.isArray(parsed) ? parsed : [];
+  const valid = entries.filter(isScheme);
+  if (!Array.isArray(parsed) || valid.length !== entries.length) {
+    try {
+      localStorage.setItem(KEY_CUSTOM, JSON.stringify(valid));
+    } catch {
+      /* storage unavailable: the cleaned list is used for this session only */
+    }
+  }
+  return valid;
 }
 
 export function cacheSchemeChoice(choice: string, custom: Scheme[]) {
