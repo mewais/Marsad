@@ -1,6 +1,6 @@
 import type { ForkSession } from "../api";
 import type {
-  AuthAnswer, AuthCancel, CreateSessionReply, EffectiveRequest, HostDraft, HostEntry, HostRef, LaunchReply, LaunchRequest, LayerScope, NotificationPrefs, RecentProject, SeenMark, SessionSnapshot,
+  AuthAnswer, AuthCancel, CreateSessionReply, EffectiveRequest, HostDraft, HostEntry, HostPin, HostRef, LaunchReply, LaunchRequest, LayerScope, NotificationPrefs, RecentProject, SeenMark, SessionSnapshot,
   SettingSet, StoredLayer, WorkstreamsEvent,
 } from "../wire";
 import { methods as M } from "../wire";
@@ -18,6 +18,7 @@ export interface HubCore {
   addHost(def: FixtureHost): void;
   removeHost(id: string): void;
   updateHost(entry: HostEntry): HostEntry;
+  pin(id: string, node: string | null): void;
   reconnect(id: string): void;
   signOut(id: string): void;
   answerAuth(a: AuthAnswer): void;
@@ -72,6 +73,11 @@ export class FixtureHub {
       case M.HOSTS_SIGNOUT:
         c.signOut((p as HostRef).id);
         return {};
+      case M.HOSTS_PIN: {
+        const r = p as HostPin;
+        c.pin(r.id, r.node);
+        return {};
+      }
       case M.HOSTS_AUTH_ANSWER:
         c.answerAuth(p as AuthAnswer);
         return {};

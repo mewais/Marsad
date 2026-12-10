@@ -89,6 +89,7 @@ export function HostChip({ host, showLink = false, shortLink }: HostChipProps) {
     <span className="host">
       <Icon name={hostIcon(host)} size="sm" />
       <span className="hn" title={host.name}>{host.name}</span>
+      {host.pinnedNode ? <span className="hn-node" title={`Connected to node ${host.pinnedNode.hostname}`} data-testid="host-node">{` · ${host.pinnedNode.hostname}`}</span> : null}
       {link ? <ConnState host={host} short={shortLink} /> : null}
     </span>
   );

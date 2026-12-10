@@ -1,6 +1,6 @@
 import { Button, Icon, Kbd } from "../../ui";
 import { sessionPath, useNavigate } from "../../router";
-import { continuePendingKey, notContinuableWords, useActions, usePending, useReach, useSessionReach, type SessionView } from "../../state";
+import { continuePendingKey, notContinuableWords, pinPendingKey, useActions, useHost, usePending, useReach, useSessionReach, type SessionView } from "../../state";
 
 export function WorkstreamTag({ name }: { name: string }) {
   return (
@@ -35,7 +35,7 @@ export function ContinueButton({ view, why = false }: { view: SessionView; why?:
   const reason = c.kind === "blocked" ? notContinuableWords(c.why) : null;
   return (
     <>
-      <Button size="sm" icon="refresh" pending={pending} blocked={blocked} disabled={!!reason} title={reason ?? "Start the agent again, with this session's earlier transcript"} onClick={() => void actions.continueSession(view.key)}>Continue</Button>
+      <Button size="sm" icon="refresh" pending={pending} blocked={blocked} disabled={!!reason} title={reason ?? (view.placement === "stopped_elsewhere" ? "Continue this session on this node" : "Start the agent again, with this session's earlier transcript")} onClick={() => void actions.continueSession(view.key)}>{view.placement === "stopped_elsewhere" ? "Continue here" : "Continue"}</Button>
       {why && reason ? <span className="faint small" data-testid="continue-why">{reason}</span> : null}
     </>
   );
@@ -76,3 +76,26 @@ export function DoneActions({ view, showStat = true, keys, seen = true }: { view
 }
 
 
+
+/**
+ * Switch the host to the node this session lives on (`hosts.pin` with its key), for a session that runs elsewhere. When the
+ * host does not know that node yet, the one offer is to connect to any node instead: the route decides which one answers.
+ */
+export function SwitchNodeButton({ view, label }: { view: SessionView; label?: string }) {
+  const actions = useActions();
+  const host = useHost(view.host);
+  const reach = useReach(view.host);
+  const pending = usePending(pinPendingKey(view.host)) === "pending";
+  if (view.placement !== "elsewhere" || !host) return null;
+  const known = host.nodes.some((n) => n.key === view.onNodeKey);
+  const name = view.onNode || "another node";
+  return known ? (
+    <Button size="sm" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, view.onNodeKey, host.name)}>
+      {label ?? `Switch to ${name}`}
+    </Button>
+  ) : (
+    <Button size="sm" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, null, host.name)}>
+      Connect to any node
+    </Button>
+  );
+}

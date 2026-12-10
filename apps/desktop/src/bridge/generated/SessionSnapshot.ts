@@ -9,11 +9,13 @@ import type { ModelUsage } from "./ModelUsage";
 import type { NotContinuable } from "./NotContinuable";
 import type { PendingGate } from "./PendingGate";
 import type { Phase } from "./Phase";
+import type { Placement } from "./Placement";
 import type { PlanEntry } from "./PlanEntry";
 import type { PromptInput } from "./PromptInput";
 import type { ResumeCommand } from "./ResumeCommand";
 import type { SessionId } from "./SessionId";
 import type { SessionMode } from "./SessionMode";
+import type { SessionNode } from "./SessionNode";
 import type { SlashCommandInfo } from "./SlashCommandInfo";
 import type { SubagentInfo } from "./SubagentInfo";
 import type { TaskInfo } from "./TaskInfo";
@@ -128,4 +130,13 @@ earlier: EarlierHistory,
  * The session this one forked from ([`ForkedFrom`]); `None` for a session that started its
  * own conversation or resumed one.
  */
-forked_from?: ForkedFrom | null, };
+forked_from?: ForkedFrom | null, 
+/**
+ * Which node the session belongs to, as this daemon sees it ([`Placement`]); `local` for
+ * the daemon's own sessions (omitted on the wire).
+ */
+placement?: Placement, 
+/**
+ * The node a foreign session belongs to (`None` for a local one).
+ */
+node?: SessionNode | null, };

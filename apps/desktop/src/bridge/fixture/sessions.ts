@@ -1,4 +1,4 @@
-import type { GateChoice, GateRequest, PlanEntry, SessionEvent, SessionSnapshot, Usage } from "../wire";
+import type { GateChoice, GateRequest, PlanEntry, Placement, SessionEvent, SessionNode, SessionSnapshot, Usage } from "../wire";
 import { type ConversationFacts, conversationFacts, driverDef } from "./catalog";
 import { NO_EARLIER, type BuiltEarlier, type EarlierKind } from "./earlier";
 import { buildTranscript, modelSplit } from "./transcripts";
@@ -32,6 +32,10 @@ export interface Spec {
   backgroundOnly?: boolean;
   /** Fixture: the session resumed a conversation, and its earlier history is complete, still arriving, or cannot be had (see `earlier.ts`). */
   earlier?: EarlierKind;
+  /** Fixture: the session lives on another node of its host (`elsewhere`, running) or stopped there (`stopped_elsewhere`; see `placed.ts`). */
+  placement?: Exclude<Placement, "local">;
+  /** Fixture: the node it lives on (with `placement`). */
+  node?: SessionNode;
 }
 
 /**
@@ -167,8 +171,11 @@ export function buildSession(spec: Spec, now: number): Built {
   const { events, pending, plan, earlier } = buildTranscript(spec, id, now);
   // What the session's events say about its subagents and background tasks, as the daemon's snapshot would.
   const work = foldWork(events);
+  // A session stopped on another node has exited there: its transcript is kept, and it can be continued.
+  const stopped = spec.placement === "stopped_elsewhere";
   const phase: SessionSnapshot["phase"] =
-    spec.kind === "needs" ? { state: "needs_you" }
+    stopped ? { state: "exited", code: 0 }
+    : spec.kind === "needs" ? { state: "needs_you" }
     : spec.kind === "failed" ? { state: "failed", reason: spec.line, stderr_tail: [spec.line] }
     : spec.kind === "working" ? { state: "working" }
     : { state: "idle" };
@@ -210,11 +217,12 @@ export function buildSession(spec: Spec, now: number): Built {
     plan: spec.kind === "working" && !spec.backgroundOnly ? [...planEntries.slice(0, 1), { content: spec.line, priority: "medium", status: "in_progress" }] : planEntries,
     last_activity_ms: last,
     external_activity_at: null,
-    exit: undefined,
+    exit: stopped ? { code: 0, at_ms: last, requested: true } : undefined,
     stderr_tail: spec.kind === "failed" ? [spec.line] : [],
     cursor: events[events.length - 1]?.cursor ?? 0,
     loaded: true,
     earlier: earlier?.info ?? NO_EARLIER,
+    ...(spec.placement ? { placement: spec.placement, node: spec.node } : {}),
   };
   return { snap: { ...facts, ...conversationFacts(facts) }, events, earlier: earlier?.items ?? [], earlierPlan: earlier?.plan };
 }

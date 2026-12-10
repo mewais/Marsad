@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import type { WslDistros } from "../../bridge/wire";
 import { useNavigate, sessionPath } from "../../router";
-import { askWords, backgroundWords, driverVersionState, droppedWords, keepRunningWords, linkView, NO_RETRY_WORDS, osWord, reconnectPendingKey, sameMachineAs, signOutPendingKey, useActions, useDeveloperMode, useReach, useSessionView, useApi, useAppState, usePending, useSignInQueue, type HostView } from "../../state";
-import { Button, Checkbox, ConfirmDialog, ConnState, ConnectingWords, DriverBadge, ErrorBoundary, Icon, STATUS, Wrap, hostIcon, makeDriver, useNow } from "../../ui";
+import { askWords, backgroundWords, driverVersionState, droppedWords, keepRunningWords, linkView, NO_RETRY_WORDS, osWord, pinPendingKey, reconnectPendingKey, sameMachineAs, signOutPendingKey, useActions, useDeveloperMode, useReach, useSessionView, useApi, useAppState, usePending, useSignInQueue, type HostView } from "../../state";
+import { Button, Checkbox, ConfirmDialog, ConnState, ConnectingWords, DriverBadge, ErrorBoundary, Icon, Menu, STATUS, Wrap, hostIcon, makeDriver, useNow, type MenuItem } from "../../ui";
 import { address, feedReason, linkSub } from "./linkText";
 import { SignInButton } from "./SignInButton";
 import { WslDistroPicker, defaultDistro } from "./WslDistroPicker";
@@ -22,6 +22,7 @@ export function HostDetail({ host }: { host: HostView }) {
   const [confirm, setConfirm] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const busy = !!usePending(reconnectPendingKey(host.id));
+  const pinning = !!usePending(pinPendingKey(host.id));
   const signingOut = !!usePending(signOutPendingKey(host.id));
   const askPendingKey = `ask_before_connecting:${host.id}`;
   const updatingAsk = !!usePending(askPendingKey);
@@ -68,6 +69,13 @@ export function HostDetail({ host }: { host: HostView }) {
       <div className="gate info"><div className="gate-h"><Icon name="working" size="sm" spin />{lv.detail}</div>
         <div className="small">{st.reason.kind === "build_mismatch" ? `Updating the Marsad helper from ${st.reason.found} to ${st.reason.expected}.` : st.reason.kind === "command_not_found" ? "Installing the Marsad helper on this host for the first time." : "Updating the helper to a compatible protocol."}</div>
         <div className="bar w indet" aria-hidden="true"><i /></div></div>
+    );
+  } else if (host.pinnedNode && st && (st.state === "failed" || st.state === "auth_needed") && st.problem === "unreachable") {
+    // The hub states the pinned node's failure in its own words (`lv.detail`) and never falls back to another node: the user decides.
+    card = (
+      <div className="gate bad" data-testid="pinned-unreachable"><div className="gate-h"><Icon name="failed" size="sm" />{lv.word}</div>
+        <div className="small">{lv.detail}</div>
+        <div className="acts"><Button size="sm" icon="refresh" pending={pinning} blocked={reach} onClick={() => void actions.pinNode(host.id, null, host.name)}>Connect to any node</Button></div></div>
     );
   } else if (host.askBeforeConnecting && st && !lv.connected) {
     card = (
@@ -122,6 +130,7 @@ export function HostDetail({ host }: { host: HostView }) {
         <dl className="kvl">
           <dt>Address</dt><dd className="mono"><Wrap text={entry ? address(entry) : ""} /></dd>
           {k?.kind === "ssh" ? <><dt>Key</dt><dd className="mono"><Wrap text={k.identity_file ?? "ssh default"} /></dd>{k.options?.length ? <><dt>Options</dt><dd className="mono"><Wrap text={k.options.join(" ")} /></dd></> : null}</> : null}
+          {host.nodes.length > 0 ? <><dt>Node</dt><dd data-testid="host-node-pinned"><NodeControls host={host} pinning={pinning} reach={reach} /></dd></> : null}
           <dt>Platform</dt><dd className="mono">{entry?.platform?.target ?? "not probed yet"}</dd>
           <dt>Status</dt><dd>{linkSub(host.link, now)}</dd>
           <dt>Sign-in</dt><dd>{host.interactiveAuth || host.authPrompt ? (host.sharedConnection ? "Interactive (asks when it signs in; the connection then stays open)" : "Interactive (asks each time)") : host.local ? "Not needed" : "Key or agent"}</dd>
@@ -184,6 +193,37 @@ export function HostDetail({ host }: { host: HostView }) {
         <p>Marsad stops connecting to {host.name}. Sessions already running there keep running; you can add the host again later.</p>
       </ConfirmDialog>
     </aside>
+  );
+}
+
+/**
+ * The node the host is connected to, and the host's node menu: switch to another known node (`hosts.pin` with its key) or
+ * connect to any node (`hosts.pin` with none). A node without an address cannot be pinned, so it is listed but not offered.
+ */
+function NodeControls({ host, pinning, reach }: { host: HostView; pinning: boolean; reach: string | null }) {
+  const actions = useActions();
+  const others = host.nodes.filter((n) => n.key !== host.pinnedNode?.key);
+  const items: MenuItem[] = [
+    ...others.map((n) => ({
+      id: `node:${n.key}`,
+      label: n.hostname,
+      description: n.address ? n.address : "No address: it cannot be pinned",
+      disabled: !n.address,
+      onSelect: () => void actions.pinNode(host.id, n.key, host.name),
+    })),
+    { id: "any", label: "Connect to any node", description: "The route decides which node answers", disabled: !host.pinnedNode, onSelect: () => void actions.pinNode(host.id, null, host.name) },
+  ];
+  return (
+    <span className="node-controls">
+      <span className="mono">{host.pinnedNode?.hostname ?? "any node the route reaches"}</span>
+      <Menu
+        label="Node menu"
+        items={items}
+        trigger={({ props }) => (
+          <button type="button" className="btn ghost sm" disabled={!!reach || pinning} {...props}>Switch node ▸</button>
+        )}
+      />
+    </span>
   );
 }
 

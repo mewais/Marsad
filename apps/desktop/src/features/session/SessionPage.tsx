@@ -4,7 +4,7 @@ import { money } from "../../lib/format";
 import { Link, sessionPath, useNavigate } from "../../router";
 import { isTyping } from "../../shortcuts/registry";
 import { useShortcut } from "../../shortcuts/useShortcut";
-import { backgroundWords, canInterrupt, endPendingKey, escapeInterrupts, interruptPendingKey, interruptWords, notContinuableWords, phaseWord, runningSubagents, selectView, useActions, useApi, useApp, useAppState, useDeveloperMode, useDriver, useHost, usePending, useSessionReach, useSessionView } from "../../state";
+import { backgroundWords, canInterrupt, endPendingKey, escapeInterrupts, interruptPendingKey, interruptWords, notContinuableWords, phaseWord, placementWords, runningSubagents, selectView, useActions, useApi, useApp, useAppState, useDeveloperMode, useDriver, useHost, usePending, useSessionReach, useSessionView } from "../../state";
 import { Button, ConfirmDialog, ConnState, DriverBadge, EmptyState, ErrorBoundary, HostChip, Icon, IconButton, Skeleton, StatusPill, Tabs, useEscape } from "../../ui";
 import { toast } from "../../ui/toast";
 import { ContinueButton } from "../common/SessionBits";
@@ -125,7 +125,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
   const usage = usageSummary(snap);
   const mins = Math.max(1, Math.round((Date.now() - snap.created_at_ms) / 60000));
   const slowStart = snap.slow_start;
-  const pillLabel = v.catchingUp ? "Catching up" : v.status === "needs" && gates.length ? `Waiting for you · ${gateSummary(gates.map((g) => g.gate.gate_type))}` : v.backgroundOnly ? backgroundWords(v.backgroundOnly) : phaseWord(v, slowStart);
+  const pillLabel = v.catchingUp ? "Catching up" : placementWords(v) ?? (v.status === "needs" && gates.length ? `Waiting for you · ${gateSummary(gates.map((g) => g.gate.gate_type))}` : v.backgroundOnly ? backgroundWords(v.backgroundOnly) : phaseWord(v, slowStart));
   const cont = v.cont;
 
   return (

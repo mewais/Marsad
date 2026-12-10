@@ -1,5 +1,5 @@
 import { permissionKind } from "../lib/gatewords";
-import type { DriverInventory, GitSummary, HostId, ModelInfo, NotContinuable, PendingGate, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
+import type { DriverInventory, GitSummary, HostId, ModelInfo, NotContinuable, PendingGate, Placement, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
 import { sessionKey } from "../bridge/wire";
 import { basename } from "../lib/format";
 import { shownUsage } from "../lib/shownUsage";
@@ -31,6 +31,15 @@ export interface SessionView {
   cont: ContinueState;
   /** Background tasks running while no turn is open (the session is Working only because of them); 0 otherwise. */
   backgroundOnly: number;
+  /**
+   * Where the session lives relative to the node this host's daemon serves (`local` unless the daemon lists it from a
+   * sibling node). A session elsewhere is read-only here: the node that owns it is the one that controls it.
+   */
+  placement: Placement;
+  /** The name of the node the session belongs to when it is not local ("" when local, or the node is not named). */
+  onNode: string;
+  /** The key of that node (`hosts.pin` takes it). "" when local. */
+  onNodeKey: string;
   /**
    * What this view shows is the last the app knew, not live: the app lost its link to the local
    * daemon, or the session's host is not connected / has not delivered its list over the current
@@ -184,10 +193,21 @@ export function diffStat(g: GitSummary | null | undefined): SessionView["stat"] 
 
 const NO_GATES: PendingGate[] = [];
 
+/**
+ * The status of a session that lives on another node: its gates are answered on that node, so nothing here reads as
+ * "Needs you" (it is working there); the other phases keep their meaning.
+ */
+function statusOf(s: SessionSnapshot, unseen: boolean, elsewhere: boolean): StatusKey {
+  const status = phaseToStatus(s.phase.state, unseen);
+  return elsewhere && status === "needs" ? "working" : status;
+}
+
 export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | undefined, git: GitSummary | null | undefined, workstream: string, stale = false): SessionView {
   const unseen = isUnseenFinish(s, mark);
   const catchingUp = !s.loaded;
-  const status = phaseToStatus(s.phase.state, unseen);
+  const placement = s.placement ?? "local";
+  const elsewhere = placement !== "local";
+  const status = statusOf(s, unseen, elsewhere);
   return {
     key: keyOf(host, s),
     host,
@@ -204,12 +224,37 @@ export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | und
     line: catchingUp ? "Catching up" : sessionLine(s),
     stat: diffStat(git),
     unseen,
-    gates: catchingUp ? NO_GATES : s.pending_gates,
+    gates: catchingUp || elsewhere ? NO_GATES : s.pending_gates,
     cont: continueState(s),
     backgroundOnly: backgroundOnly(s),
+    placement,
+    onNode: s.node?.hostname ?? "",
+    onNodeKey: s.node?.key ?? "",
     stale,
     catchingUp,
   };
+}
+
+/** Whether the session belongs to another node than the one this host serves. */
+export const isElsewhere = (v: Pick<SessionView, "placement">): boolean => v.placement !== "local";
+
+/**
+ * "Running on narval3" / "Stopped on narval3" for a session that lives on another node; undefined for a local one. The
+ * words name where the session is; they never say it is lost or dead.
+ */
+export function placementWords(v: Pick<SessionView, "placement" | "onNode">): string | undefined {
+  if (v.placement === "elsewhere") return `Running on ${v.onNode || "another node"}`;
+  if (v.placement === "stopped_elsewhere") return `Stopped on ${v.onNode || "another node"}`;
+  return undefined;
+}
+
+/**
+ * What a session on another node says about why it cannot be controlled here, for the controls that act on the running
+ * session (null: nothing blocks them for placement). A stopped one is continued here, so it is not blocked by placement.
+ */
+export function placementBlock(v: Pick<SessionView, "placement" | "onNode">): string | null {
+  if (v.placement !== "elsewhere") return null;
+  return `Runs on ${v.onNode || "another node"} — switch node to control`;
 }
 
 /** Picker options for models the CLI reports; a model shown by its bare id is set in mono. */

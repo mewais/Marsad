@@ -16,7 +16,7 @@ import { createTranscripts, type Transcripts } from "./transcript";
 import { createTranscriptCache } from "./transcriptCache";
 import { keepTranscripts } from "../lib/keepTranscripts";
 import { MAIN, subagentScope, type TranscriptScope } from "./scope";
-import type { SessionView } from "./domain";
+import { placementBlock, type SessionView } from "./domain";
 import type { HostView } from "./hosts";
 import { sameSignInQueue, sameWaitingHosts, type SignInQuestion, type WaitingHost } from "./signin";
 import type { DriverDescriptor } from "../ui/DriverBadge";
@@ -123,9 +123,11 @@ export const usePending = (k: string) => useAppState((s) => s.pending[k]);
 /** Why requests that need the daemon (and `host`, when given) cannot be made now, or `null`. Disable the control with it. */
 export const useReach = (host?: HostId): string | null => useAppState((s) => reachBlock(s, host));
 /** `useReach` for something about a session: also off while what is shown of it is last-known (the host has not reported yet). */
-export function useSessionReach(v: Pick<SessionView, "host" | "stale"> | undefined): string | null {
+export function useSessionReach(v: Pick<SessionView, "host" | "stale" | "placement" | "onNode"> | undefined): string | null {
   const reach = useReach(v?.host);
-  return reach ?? (v?.stale ? "This is the last known state of the session; wait for its host to report." : null);
+  if (reach) return reach;
+  if (v?.stale) return "This is the last known state of the session; wait for its host to report.";
+  return v ? placementBlock(v) : null;
 }
 /** Hosts that wait for the user to sign in (the hub's `held` link), oldest fleet order first. */
 export const useWaitingHosts = (): WaitingHost[] => useAppState(selectWaitingHosts, sameWaitingHosts);

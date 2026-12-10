@@ -178,6 +178,7 @@ export class FixtureBackend implements Backend {
       addHost: (def) => this.addHost(def),
       removeHost: (id) => this.removeHost(id),
       updateHost: (e) => this.updateHost(e),
+      pin: (id, node) => this.pin(id, node),
       reconnect: (id) => this.reconnect(id),
       signOut: (id) => this.signOut(id),
       answerAuth: (a) => this.answerAuth(a),
@@ -800,6 +801,24 @@ export class FixtureBackend implements Backend {
     h.def.entry = { ...entry, created_at_ms: h.def.entry.created_at_ms, ask_before_connecting: !!entry.ask_before_connecting };
     this.fleet({ kind: "host_upserted", host: h.def.entry });
     return h.def.entry;
+  }
+
+  /**
+   * `hosts.pin`: the host connects to its known node `node` (which needs an address, as the hub requires), or to any node
+   * (`null`), and reconnects at once.
+   */
+  private pin(id: HostId, node: string | null) {
+    const h = this.hosts.get(id);
+    if (!h) throw err("not_found", `No host ${id}`);
+    if (!h.def.link) throw err("invalid_params", "The local host has no nodes to pin.");
+    if (node !== null) {
+      const n = h.def.entry.nodes?.find((x) => x.key === node);
+      if (!n) throw err("invalid_params", `${h.def.entry.name} has not reached node ${node}`);
+      if (!n.address) throw err("invalid_params", `Node ${n.hostname} has no address, so it cannot be pinned`);
+    }
+    h.def.entry = { ...h.def.entry, pinned: node };
+    this.fleet({ kind: "host_upserted", host: h.def.entry });
+    this.reconnect(id);
   }
 
   private removeHost(id: HostId) {
