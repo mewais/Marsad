@@ -58,7 +58,7 @@ fn runtime_config(o: &Options) -> Result<RuntimeConfig, String> {
     // directory this daemon holds.
     cfg.node = Some(wasit_runtime::wire::NodeIdentity {
         key: layout.machine.clone(),
-        hostname: wasit_runtime::machine::kernel_host_name(),
+        hostname: marsad_proto::layout::node_hostname(),
         boot_id: wasit_runtime::machine::boot_id(),
     });
     for (d, p) in &o.driver_bin {

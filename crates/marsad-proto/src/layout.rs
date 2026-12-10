@@ -43,6 +43,10 @@ pub const LOG_MAX_BYTES: u64 = 1 << 20;
 
 /// Environment override of the machine key.
 pub const MACHINE_KEY_ENV: &str = "MARSAD_MACHINE_KEY";
+/// Environment override of this node's host name (the one its `node.json`/`owner.json` record
+/// and same-host rehoming matches on), for setups where the kernel host name isn't this node's
+/// identity, and for tests simulating several machines on one kernel.
+pub const NODE_HOSTNAME_ENV: &str = "MARSAD_NODE_HOSTNAME";
 /// Environment override of the runtime base directory.
 pub const RUNTIME_DIR_ENV: &str = "MARSAD_RUNTIME_DIR";
 
@@ -64,6 +68,20 @@ pub struct Layout {
 pub fn machine_key() -> io::Result<String> {
     let key_env = std::env::var(MACHINE_KEY_ENV).ok();
     machine::machine_key(key_env.as_deref())
+}
+
+/// This node's host name: the [`NODE_HOSTNAME_ENV`] override, else the kernel's
+/// (`wasit_runtime::machine::kernel_host_name`).
+pub fn node_hostname() -> String {
+    node_hostname_from(std::env::var(NODE_HOSTNAME_ENV).ok().as_deref())
+}
+
+/// [`node_hostname`] for the override value `explicit` (an empty one counts as unset).
+pub fn node_hostname_from(explicit: Option<&str>) -> String {
+    match explicit.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(h) => h.to_string(),
+        None => machine::kernel_host_name(),
+    }
 }
 
 impl Layout {

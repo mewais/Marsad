@@ -112,7 +112,7 @@ pub struct Report {
 }
 
 pub async fn run(layout: &Layout) -> Report {
-    let r = adopt_all(layout, &wasit_runtime::machine::kernel_host_name()).await;
+    let r = adopt_all(layout, &marsad_proto::layout::node_hostname()).await;
     if r != Report::default() {
         hub_events::migrate_adopted(&r);
     }

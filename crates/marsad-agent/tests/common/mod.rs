@@ -863,7 +863,13 @@ mod sshd {
 
         /// One "machine" of several that share the home directory `home`: its own machine key
         /// and runtime directory (the overrides Marsad honours), the same `HOME`.
-        pub fn start_machine(dir: &Path, name: &str, home: &Path, machine: &str) -> Sshd {
+        pub fn start_machine(
+            dir: &Path,
+            name: &str,
+            home: &Path,
+            machine: &str,
+            hostname: &str,
+        ) -> Sshd {
             let mut s = Self::start_custom(dir, name, "", true);
             let run = s.runtime_dir();
             let pubkey = std::fs::read_to_string(s.key.with_extension("pub")).unwrap();
@@ -877,6 +883,7 @@ mod sshd {
                     "environment=\"HOME={}\",environment=\"PATH={path}\",\
                      environment=\"SHELL={}/bin/loginsh\",\
                      environment=\"MARSAD_MACHINE_KEY={machine}\",\
+                     environment=\"MARSAD_NODE_HOSTNAME={hostname}\",\
                      environment=\"MARSAD_RUNTIME_DIR={}\" {pubkey}",
                     home.display(),
                     s.dir.display(),
@@ -889,6 +896,7 @@ mod sshd {
                 "environment=\"HOME={}\",environment=\"PATH={path}\",\
                  environment=\"SHELL={}/bin/loginsh\",\
                  environment=\"MARSAD_MACHINE_KEY={machine}\",\
+                 environment=\"MARSAD_NODE_HOSTNAME={hostname}\",\
                  environment=\"MARSAD_RUNTIME_DIR={}\" ",
                 home.display(),
                 s.dir.display(),

@@ -1,6 +1,7 @@
 //! Several machines sharing one home directory (NFS-style), and adopting the flat layout of
 //! earlier builds. The "machines" are localhost sshds whose logins share `HOME` but carry
-//! their own machine key and runtime directory (`MARSAD_MACHINE_KEY`, `MARSAD_RUNTIME_DIR`).
+//! their own machine key, host name and runtime directory (`MARSAD_MACHINE_KEY`,
+//! `MARSAD_NODE_HOSTNAME`, `MARSAD_RUNTIME_DIR`).
 #![cfg(unix)]
 
 mod common;
@@ -117,8 +118,8 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
     let d = TempDir::new();
     let home = d.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let a = Sshd::start_machine(d.path(), "a", &home, "mach-a");
-    let b = Sshd::start_machine(d.path(), "b", &home, "mach-b");
+    let a = Sshd::start_machine(d.path(), "a", &home, "mach-a", "node-a");
+    let b = Sshd::start_machine(d.path(), "b", &home, "mach-b", "node-b");
     let c = hub_client(&d.path().join("l"));
     let mut fleet = c.fleet(None);
     let (ha, hb) = (HostId::new("a"), HostId::new("b"));
@@ -271,6 +272,60 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
             .await
             .unwrap();
     }
+}
+
+/// The real-life rule the distinct host names above opt out of: two machine keys under one host
+/// name are one machine whose key changed, so the second daemon to start adopts (rehomes) the
+/// first one's session into its own directory.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn machines_with_the_same_host_name_are_one_machine_and_rehome() {
+    let d = TempDir::new();
+    let home = d.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let a = Sshd::start_machine(d.path(), "a", &home, "mach-a", "node-same");
+    let b = Sshd::start_machine(d.path(), "b", &home, "mach-b", "node-same");
+    let c = hub_client(&d.path().join("l"));
+    let mut fleet = c.fleet(None);
+    let (ha, hb) = (HostId::new("a"), HostId::new("b"));
+    c.add_host(HostDraft {
+        name: ha.to_string(),
+        kind: a.kind(&a.key),
+        id: Some(ha.clone()),
+    })
+    .await
+    .unwrap();
+    until(&mut fleet, "a connected", |e| host_connected(e, "a")).await;
+    let work = home.join("w");
+    std::fs::create_dir_all(&work).unwrap();
+    let env = scenario_env(d.path(), &idle_scenario());
+    let sa = launch(&c, &ha, &work, env).await;
+    let machines = home.join(".marsad/machines");
+    assert!(machines.join("mach-a/sessions").join(&sa).is_dir());
+    // The machine's key changes: its daemon under the old key is gone (it would hold the
+    // session's derived-log lock, which the rename carries along).
+    let ia = c.daemon_info(Some(&ha)).await.unwrap();
+    c.remove_host(&ha).await.unwrap();
+    stop_daemon(ia.pid).await;
+
+    // B's daemon starts on the "same machine" under another key: it takes A's session.
+    c.add_host(HostDraft {
+        name: hb.to_string(),
+        kind: b.kind(&b.key),
+        id: Some(hb.clone()),
+    })
+    .await
+    .unwrap();
+    until(&mut fleet, "b connected", |e| host_connected(e, "b")).await;
+    assert!(
+        machines
+            .join("mach-b/sessions")
+            .join(&sa)
+            .join("session.json")
+            .is_file(),
+        "a's session rehomed into mach-b"
+    );
+    assert!(!machines.join("mach-a/sessions").join(&sa).exists());
 }
 
 /// A session started by an earlier build (flat layout: `<root>/sessions/<id>` with its lock
