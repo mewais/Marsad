@@ -206,6 +206,8 @@ const NO_GATES: PendingGate[] = [];
  * "Needs you" (it is working there); the other phases keep their meaning.
  */
 function statusOf(s: SessionSnapshot, unseen: boolean, elsewhere: boolean): StatusKey {
+  // Its phase is a placeholder: nothing is known of it, so it never groups with working or failing sessions.
+  if (s.placement === "unknown_elsewhere") return "ended";
   const status = phaseToStatus(s.phase.state, unseen);
   return elsewhere && status === "needs" ? "working" : status;
 }
@@ -255,6 +257,7 @@ export function placementWords(v: Pick<SessionView, "placement" | "onNode" | "mo
   if (v.moved) return `Continued on ${v.moved.hostname}`;
   if (v.placement === "elsewhere") return `Running on ${v.onNode || "another node"}`;
   if (v.placement === "stopped_elsewhere") return `Stopped on ${v.onNode || "another node"}`;
+  if (v.placement === "unknown_elsewhere") return `From ${v.onNode || "another machine"} · state unknown`;
   return undefined;
 }
 
@@ -263,6 +266,8 @@ export function placementWords(v: Pick<SessionView, "placement" | "onNode" | "mo
  * session (null: nothing blocks them for placement). A stopped one is continued here, so it is not blocked by placement.
  */
 export function placementBlock(v: Pick<SessionView, "placement" | "onNode">): string | null {
+  // A session from another machine sharing this home, with no record of where it runs: read-only, and nothing says it runs.
+  if (v.placement === "unknown_elsewhere") return `From ${v.onNode || "another machine"} · state unknown — open it there`;
   if (v.placement !== "elsewhere") return null;
   return `Runs on ${v.onNode || "another node"} — switch node to control`;
 }

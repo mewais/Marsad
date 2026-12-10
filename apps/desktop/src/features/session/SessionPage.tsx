@@ -148,7 +148,8 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
           {renaming == null ? <IconButton icon="edit" label="Rename session" disabled={!!reach} title={reach ?? "Rename session"} onClick={() => setRenaming(snap.display_name ?? "")} /> : null}
           <span title={slowStart && v.phase === "starting" ? STILL_STARTING_HINT : undefined}><StatusPill status={v.status} label={pillLabel} stale={v.stale} /></span>{v.stale ? <span className="lk">last known</span> : null}
           <div className="sd-acts">
-            {cont.kind === "running" ? (
+            {/* Nothing is known of a session from another machine sharing the home: read-only, no controls. */}
+            {v.placement === "unknown_elsewhere" ? null : cont.kind === "running" ? (
               <>
                 <Button size="sm" icon="pause" pending={interruptPending} blocked={reach} disabled={!canInterrupt(snap)} title={interruptWords(snap)} onClick={() => void actions.interrupt(key)}>Interrupt</Button>
                 <Button size="sm" icon="stop" pending={endPending} blocked={reach} title="Shut the agent down. The session is kept and can be continued." onClick={() => (snap.capabilities.subagents.background && runningSubagents(snap) > 0 ? setConfirmEnd(runningSubagents(snap)) : endAgent())}>End session</Button>

@@ -36,6 +36,21 @@ export const MOVED_SPECS: Spec[] = [
   },
 ];
 
+/**
+ * Sessions from other machines sharing the home directory, written before owner records existed: nothing says whether they
+ * run. One machine left a `node.json` (named `sharedvm02`), the other did not (no node).
+ */
+export const UNKNOWN_SPECS: Spec[] = [
+  {
+    n: 65, name: "shared-home-old-run", driver: "claude", host: "hz", proj: "marsad", branch: "main", agoMin: 600, cost: 0.2, kind: "idle",
+    line: "Left over from sharedvm02", placement: "unknown_elsewhere", node: { key: "79094bf5", hostname: "sharedvm02" },
+  },
+  {
+    n: 66, name: "shared-home-unnamed", driver: "codex", host: "hz", proj: "ledgerline", branch: "main", agoMin: 900, cost: 0.1, kind: "idle",
+    line: "Left over from an unnamed machine", placement: "unknown_elsewhere",
+  },
+];
+
 export function applyPlaced() {
   for (const s of [...PLACED_SPECS, ...MOVED_SPECS]) if (!SPECS.some((x) => x.n === s.n)) SPECS.push(s);
 }

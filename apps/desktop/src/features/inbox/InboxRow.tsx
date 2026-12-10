@@ -65,6 +65,7 @@ export const InboxRow = memo(function InboxRow({ sessionKey, selected, onSelect,
         </>
       ) : null}
       {v.placement === "elsewhere" ? <div className="donebox" data-testid="elsewhere-actions"><span className="faint small">Read-only here: the node it runs on controls it.</span><SwitchNodeButton view={v} /></div> : null}
+      {v.placement === "unknown_elsewhere" ? <div className="donebox" data-testid="elsewhere-actions"><span className="faint small">From another machine sharing this home; its transcript is readable here (read-only).</span></div> : null}
       {v.placement === "stopped_elsewhere" ? <div className="donebox" data-testid="elsewhere-actions"><span className="faint small">Stopped on another node; its transcript is readable here.</span><ContinueButton view={v} why /></div> : null}
       {!elsewhere && (v.status === "done" || v.status === "ended") ? <div className="donebox"><DoneActions view={v} keys={selected} seen={v.status === "done"} /></div> : null}
       {v.status === "failed" ? <div className="donebox"><FailedActions view={v} /></div> : null}

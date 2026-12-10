@@ -1,7 +1,7 @@
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { PLACED_SPECS } from "../../src/bridge/fixture/placed";
+import { PLACED_SPECS, UNKNOWN_SPECS } from "../../src/bridge/fixture/placed";
 import { SPECS } from "../../src/bridge/fixture/sessions";
 import { quietBackend, renderApp, sessionByName } from "../helpers";
 
@@ -69,6 +69,31 @@ describe("multi-node hosts", () => {
     await user.click(within(row(s.key)).getByRole("button", { name: "Continue here" }));
     await waitFor(() => expect(backend.requests.some((q) => q.method === "sessions.continue")).toBe(true));
     expect(backend.requests.find((q) => q.method === "sessions.continue")?.params).toMatchObject({ id: s.id });
+  });
+
+  it("unknown_elsewhere_wording", async () => {
+    const backend = quietBackend({ specs: [...SPECS, ...UNKNOWN_SPECS] });
+    const named = sessionByName(backend, "shared-home-old-run");
+    const unnamed = sessionByName(backend, "shared-home-unnamed");
+    await renderApp("/inbox", backend);
+    for (const [s, words] of [[named, "From sharedvm02 · state unknown"], [unnamed, "From another machine · state unknown"]] as const) {
+      const r = row(s.key);
+      expect(within(r).getByText(words)).toBeInTheDocument();
+      expect(r.textContent).not.toMatch(/running|lost/i);
+      expect(within(r).queryByRole("button", { name: /Switch to|Continue|Delete/ })).toBeNull();
+    }
+
+    cleanup();
+    await renderApp(`/session/${named.host}/${named.id}`, backend);
+    await screen.findByRole("heading", { name: "shared-home-old-run" });
+    expect(screen.getByText("From sharedvm02 · state unknown")).toBeInTheDocument();
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(box).toBeDisabled();
+    expect(screen.getByTestId("composer-elsewhere")).toHaveTextContent("From sharedvm02 · state unknown — open it there");
+    for (const name of [/Switch to/, /^Delete$/, /End session/, /Interrupt/, /Continue/]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/running on|lost/i);
+    // The transcript stays readable.
+    expect(screen.getAllByText(/Left over from sharedvm02|Starting on/).length).toBeGreaterThan(0);
   });
 
   it("host_chip_shows_pinned_node", async () => {

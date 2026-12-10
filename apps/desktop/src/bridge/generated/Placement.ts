@@ -5,4 +5,4 @@
  * several nodes, a daemon also lists the sessions of its siblings (`machines/<key>/sessions`),
  * read-only, from their durable files alone: it never asks their shims.
  */
-export type Placement = "local" | "elsewhere" | "stopped_elsewhere";
+export type Placement = "local" | "elsewhere" | "stopped_elsewhere" | "unknown_elsewhere";
