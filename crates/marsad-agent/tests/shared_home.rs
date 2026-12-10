@@ -66,7 +66,13 @@ async fn launch(c: &MarsadClient, host: &HostId, cwd: &Path, env: Vec<(String, S
 /// `wasit-runtime/src/wire.rs` `Placement`, `foreign.rs`): its own sessions are `local` and
 /// controllable here; a sibling's sessions are listed read-only, as `elsewhere` (running on that
 /// node) or `stopped_elsewhere`, naming their node. A daemon never lists a sibling's session as its own.
-async fn assert_listing(c: &MarsadClient, host: &HostId, own: &str, sibling: &str, sibling_key: &str) {
+async fn assert_listing(
+    c: &MarsadClient,
+    host: &HostId,
+    own: &str,
+    sibling: &str,
+    sibling_key: &str,
+) {
     let list = c.runtime(Some(host.clone())).list().await.unwrap();
     let local: Vec<String> = list
         .iter()

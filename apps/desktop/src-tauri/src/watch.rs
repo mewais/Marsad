@@ -431,6 +431,8 @@ mod tests {
             shared_connection: false,
             signed_out: false,
             machine: None,
+            nodes: Vec::new(),
+            pinned: None,
         };
         let mut hosts = Vec::new();
         apply(&mut hosts, &FleetEvent::HostUpserted { host: entry("gpu") });

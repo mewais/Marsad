@@ -499,6 +499,8 @@ mod tests {
                 shared_connection: false,
                 signed_out: false,
                 machine: None,
+                nodes: Vec::new(),
+                pinned: None,
             },
             link,
             sessions_live: true,
