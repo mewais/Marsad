@@ -3,4 +3,4 @@
 /**
  * Why a session cannot be continued ([`SessionSnapshot::not_continuable`]).
  */
-export type NotContinuable = "not_ended" | "loading" | "agent_cannot_resume" | "no_conversation_id" | "nothing_saved";
+export type NotContinuable = "not_ended" | "loading" | "agent_cannot_resume" | "no_conversation_id" | "nothing_saved" | "continued_elsewhere";

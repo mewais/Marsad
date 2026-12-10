@@ -62,14 +62,46 @@ async fn launch(c: &MarsadClient, host: &HostId, cwd: &Path, env: Vec<(String, S
     c.launch(req).await.unwrap().id.to_string()
 }
 
-async fn session_ids(c: &MarsadClient, host: &HostId) -> Vec<String> {
-    c.runtime(Some(host.clone()))
-        .list()
-        .await
-        .unwrap()
-        .into_iter()
+/// What a daemon lists on a shared home, per the approved multi-node design (Wasit
+/// `wasit-runtime/src/wire.rs` `Placement`, `foreign.rs`): its own sessions are `local` and
+/// controllable here; a sibling's sessions are listed read-only, as `elsewhere` (running on that
+/// node) or `stopped_elsewhere`, naming their node. A daemon never lists a sibling's session as its own.
+async fn assert_listing(c: &MarsadClient, host: &HostId, own: &str, sibling: &str, sibling_key: &str) {
+    let list = c.runtime(Some(host.clone())).list().await.unwrap();
+    let local: Vec<String> = list
+        .iter()
+        .filter(|s| s.placement.is_local())
         .map(|s| s.id.to_string())
-        .collect()
+        .collect();
+    assert_eq!(local, vec![own.to_string()], "own sessions on {host}");
+    let other = list
+        .iter()
+        .find(|s| s.id.to_string() == sibling)
+        .unwrap_or_else(|| panic!("{host} lists the sibling's session {sibling}: {list:?}"));
+    // Running on its node: no exit record there, so `elsewhere` (not `stopped_elsewhere`).
+    assert_eq!(
+        other.placement,
+        wasit_runtime::wire::Placement::Elsewhere,
+        "{host}"
+    );
+    assert_eq!(
+        other.node.as_ref().map(|n| n.key.as_str()),
+        Some(sibling_key),
+        "the node the sibling's session belongs to"
+    );
+}
+
+/// A command on a sibling's session is refused by the daemon that lists it: the session belongs
+/// to its node, and the refusal names that node (the `switch to that node` wording of `foreign.rs`).
+async fn assert_refused(c: &MarsadClient, host: &HostId, sibling: &str) {
+    let sid = wasit_runtime::wire::SessionId::parse(sibling).unwrap();
+    let err = c
+        .runtime(Some(host.clone()))
+        .command(&sid, wasit_core::Command::prompt("from the wrong node"))
+        .await
+        .expect_err("a command on another node's session is refused");
+    let text = format!("{err:?}");
+    assert!(text.contains("switch to that node"), "{text}");
 }
 
 // The localhost sshd runs on the Linux CI runners only.
@@ -174,8 +206,10 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
         .path();
     assert!(ra.join("sessions").join(&sa).join("shim.lock").is_file());
     assert!(ra.join("sessions").join(&sa).join("ctl.sock").exists());
-    assert_eq!(session_ids(&c, &ha).await, vec![sa.clone()]);
-    assert_eq!(session_ids(&c, &hb).await, vec![sb.clone()]);
+    assert_listing(&c, &ha, &sa, &sb, "mach-b").await;
+    assert_listing(&c, &hb, &sb, &sa, "mach-a").await;
+    assert_refused(&c, &ha, &sb).await;
+    assert_refused(&c, &hb, &sa).await;
 
     // Restart A's daemon: it re-adopts its own session only (the shim kept running).
     stop_daemon(ia.pid).await;
@@ -189,7 +223,8 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
     .await;
     let ia2 = c.daemon_info(Some(&ha)).await.unwrap();
     assert_ne!(ia2.pid, ia.pid);
-    assert_eq!(session_ids(&c, &ha).await, vec![sa.clone()]);
+    // A's own session is re-adopted and still its own; B's stays listed read-only.
+    assert_listing(&c, &ha, &sa, &sb, "mach-b").await;
     let snap = c
         .runtime(Some(ha.clone()))
         .snapshot(&wasit_runtime::wire::SessionId::parse(&sa).unwrap())

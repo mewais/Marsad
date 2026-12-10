@@ -186,6 +186,7 @@ fn run(dir: &Path) -> Result<usize, String> {
         rt::SessionList,
         rt::SessionSnapshot,
         rt::NotContinuable,
+        rt::ContinueReply,
         rt::ResumeCommand,
         rt::SessionEvent,
         rt::HostEvent,

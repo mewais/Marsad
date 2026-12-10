@@ -8,11 +8,11 @@ import type {
   GitDiscardRequest, GitRefresh, GitStatus, GitStatusRequest, GitSummary, GitTarget, HistoryRequest, RenameSession, SearchRequest, HostId, InventoryRequest, LinkState, SessionRef, SignInRepeat, SessionSnapshot, CommandRequest,
   HostEnvironment, HostEnvSettings, HostRef, UiEvent, ExportRequest, DiagTailParams, TrailItem, TrailRequest, LaunchRequest, LaunchReply,
   PtyInputRequest, PtyRef, PtyResizeRequest, PtyStartRequest, PtyEvent,
-  SessionExportRequest, ExportRef, ExportReadRequest,
+  SessionExportRequest, ExportRef, ExportReadRequest, ContinueReply,
 } from "../wire";
 import { methods as M, topics as T } from "../wire";
 import pkg from "../../../package.json";
-import { DRIVERS, FIXTURE_HOSTS, driverDef, inventoryFor, type FixtureHost } from "./catalog";
+import { type ConversationFacts, conversationFacts, DRIVERS, FIXTURE_HOSTS, driverDef, inventoryFor, type FixtureHost } from "./catalog";
 import { advanceEarlier, failEarlier, historyRounds, journalEarlier, type HistoryItem } from "./earlier";
 import { FixtureExports } from "./exports";
 import { FixtureTranscriptCache } from "./cache";
@@ -55,6 +55,8 @@ interface HostRec {
 }
 
 /** The hub's words for a link it parks until the user asks (`SupervisorHooks::hold`). */
+/** The node this daemon runs on, as a session continued here names it (`moved_to`). */
+const LOCAL_NODE = { key: "hetzner", hostname: "hetzner-ax41" };
 const HELD_DETAIL = "this host asks you to sign in and no shared connection to it is open: connect it to sign in";
 /** The same when the user set `ask_before_connecting`. */
 const HELD_ASKED_DETAIL = "this host waits for you: it connects only when you connect it (it is set to be asked before connecting)";
@@ -70,6 +72,8 @@ const nextAt = (ms: number) => ({ secs_since_epoch: Math.floor(ms / 1000), nanos
  * plausibly when requests arrive.
  */
 export class FixtureBackend implements Backend {
+  /** Sessions continued here from another node (their ids). */
+  private continued = 0;
   readonly opts: Required<Omit<FixtureOptions, "specs">>;
   readonly hub: FixtureHub;
   private hosts = new Map<HostId, HostRec>();
@@ -507,9 +511,12 @@ export class FixtureBackend implements Backend {
         if (r.command.command === "answer_gate") this.hub.ws.onHandoffAnswer(r.command.request_id, r.command.decision.choice === "deny");
         return reply;
       }
-      case M.SESSIONS_CONTINUE:
-        this.sim.continueSession(this.entry(host, p as SessionRef));
+      case M.SESSIONS_CONTINUE: {
+        const e = this.entry(host, p as SessionRef);
+        if (e.snap.placement === "stopped_elsewhere") return this.continueHere(hostId, e);
+        this.sim.continueSession(e);
         return {};
+      }
       case SESSIONS_FORK:
         return this.hub.fork(hostId, p as ForkSession);
       case M.SESSIONS_RENAME: {
@@ -957,6 +964,21 @@ export class FixtureBackend implements Backend {
   /** After the host's next successful sign-in the hub has to connect again within it, and the user is asked again for `why`. */
   repeatNext(id: HostId, why: SignInRepeat) {
     this.hosts.get(id)!.repeat = why;
+  }
+
+  /**
+   * `sessions.continue` on a session stopped on another node: the conversation continues here as a new session, and the stopped
+   * one is closed (`moved_to`), as the daemon does. The reply names the successor, where the app goes.
+   */
+  private continueHere(host: HostId, e: Entry): ContinueReply {
+    const { placement: _p, node: _n, exit: _x, moved_to: _m, continuable: _c, not_continuable: _w, resume_command: _r, ...rest } = e.snap;
+    const id = `fxcont${String(++this.continued).padStart(6, "0")}`;
+    const fresh: Omit<SessionSnapshot, keyof ConversationFacts> = { ...rest, id, phase: { state: "starting" }, exit: null, stderr_tail: [], pending_gates: [], turn: null, can_interrupt: false, loaded: true };
+    this.createSession(host, { ...fresh, ...conversationFacts(fresh) }, null);
+    const moved = { key: LOCAL_NODE.key, id, hostname: LOCAL_NODE.hostname };
+    e.snap = { ...e.snap, moved_to: moved, ...conversationFacts({ ...e.snap, moved_to: moved }) };
+    this.publish(e);
+    return { moved_to: moved };
   }
 
   private createSession(host: HostId, snap: SessionSnapshot, first: string | null) {

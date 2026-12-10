@@ -122,6 +122,7 @@ const CONTINUE_REFUSED: Record<NotContinuable, { code: string; error: string; me
   agent_cannot_resume: { code: "unsupported", error: "unsupported", message: "this agent cannot resume sessions" },
   no_conversation_id: { code: "invalid_state", error: "invalid_state", message: "the CLI never reported a native session id; nothing to resume" },
   nothing_saved: { code: "invalid_state", error: "invalid_state", message: "the agent has not saved this conversation yet (it saves it with its first message), so there is nothing to resume" },
+  continued_elsewhere: { code: "invalid_state", error: "invalid_state", message: "the session was continued on another node" },
 };
 
 export class SessionSim {
@@ -257,7 +258,9 @@ export class SessionSim {
    */
   private refusal(e: Entry): { why: NotContinuable | null; reason: string } | null {
     const why = conversationFacts(e.snap).not_continuable;
-    if (why) return { why, reason: CONTINUE_REFUSED[why].message };
+    // As the runtime words it: the successor is named (`claim::moved_refusal`).
+    const m = e.snap.moved_to;
+    if (why) return { why, reason: why === "continued_elsewhere" && m ? `the session was continued on ${m.hostname} (as session ${m.id})` : CONTINUE_REFUSED[why].message };
     if (e.continueFails) {
       const reason = e.continueFails;
       e.continueFails = undefined;
@@ -282,7 +285,7 @@ export class SessionSim {
     const no = this.refusal(e);
     if (no?.why) {
       const r = CONTINUE_REFUSED[no.why];
-      throw err(r.code, r.code === "unsupported" ? `not supported: ${r.message}` : `not possible in the session's current state: ${r.message}`, { error: r.error, message: r.message });
+      throw err(r.code, r.code === "unsupported" ? `not supported: ${no.reason}` : `not possible in the session's current state: ${no.reason}`, { error: r.error, message: no.reason });
     }
     if (no) throw err("spawn_failed", `could not start the session: ${no.reason}`, { error: "spawn", message: no.reason });
     this.startProcess(e);

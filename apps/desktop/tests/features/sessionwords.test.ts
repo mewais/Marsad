@@ -9,7 +9,7 @@ import { nodeStatus, summary } from "../../src/features/workstreams/model";
 import type { WorkstreamView } from "../../src/bridge/wire";
 
 describe("the daemon's verdict on continuing, in words", () => {
-  const WHY: NotContinuable[] = ["not_ended", "loading", "agent_cannot_resume", "no_conversation_id", "nothing_saved"];
+  const WHY: NotContinuable[] = ["not_ended", "loading", "agent_cannot_resume", "no_conversation_id", "nothing_saved", "continued_elsewhere"];
 
   it("every reason has its own sentence", () => {
     const words = WHY.map(notContinuableWords);
@@ -18,6 +18,7 @@ describe("the daemon's verdict on continuing, in words", () => {
     expect(notContinuableWords("agent_cannot_resume")).toBe("This agent cannot pick a conversation back up.");
     expect(notContinuableWords("no_conversation_id")).toBe("The agent has not said which conversation this was, so it cannot be picked up again.");
     expect(notContinuableWords("nothing_saved")).toBe("The agent has not saved this conversation yet (it saves it with the first message), so there is nothing to continue.");
+    expect(notContinuableWords("continued_elsewhere")).toBe("This session was continued on another node, so it is closed here; its successor carries the conversation on.");
   });
 
   it("is read from the snapshot only: running offers nothing, continuable is ready, any other reason is blocked with it", () => {

@@ -218,15 +218,22 @@ export function NewSessionDialog({ open, preset, onClose, onAdd, newOnly, title 
     const h = f.host;
     const id = t.session.id;
     const key = sessionKey(h, id);
+    let next = id;
     if (t.kind === "continue") {
       const text = f.prompt.trim();
-      const ok = files.length && canAttach ? await actions.sendPrompt(key, text, promptFiles(api, h, id, files))
-        : text ? await actions.sendPrompt(key, text) : await actions.continueSession(key);
-      if (!ok) return;
+      if (files.length && canAttach || text) {
+        const sent = files.length && canAttach ? await actions.sendPrompt(key, text, promptFiles(api, h, id, files)) : await actions.sendPrompt(key, text);
+        if (!sent) return;
+      } else {
+        const made = await actions.continueSession(key);
+        if (!made) return;
+        // A session stopped on another node continues here as a new session: that is the one to open.
+        next = made.moved_to?.id ?? id;
+      }
       files.forEach((x) => x.thumb && URL.revokeObjectURL(x.thumb));
     }
     onClose();
-    nav(sessionPath(h, id));
+    nav(sessionPath(h, next));
   };
   useShortcut({ id: "ns-submit", keys: ["mod+enter"], title: "Start the session", group: "New session", allowInInput: true, priority: 20, when: () => open, run: () => void submit() });
   const pending = useAppState((s) => !!s.pending[pk]) || !!step;

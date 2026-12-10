@@ -6,6 +6,7 @@ import type { ExitSummary } from "./ExitSummary";
 import type { ForkedFrom } from "./ForkedFrom";
 import type { ModelInfo } from "./ModelInfo";
 import type { ModelUsage } from "./ModelUsage";
+import type { MovedTo } from "./MovedTo";
 import type { NotContinuable } from "./NotContinuable";
 import type { PendingGate } from "./PendingGate";
 import type { Phase } from "./Phase";
@@ -139,4 +140,15 @@ placement?: Placement,
 /**
  * The node a foreign session belongs to (`None` for a local one).
  */
-node?: SessionNode | null, };
+node?: SessionNode | null, 
+/**
+ * The session was continued on another node, as the session named here: it is closed for
+ * good (it shows as "continued on <hostname>" and cannot be continued again anywhere).
+ */
+moved_to?: MovedTo | null, 
+/**
+ * A continue starts the conversation afresh under `native_session_id` instead of resuming
+ * it: the id was chosen for the agent, which never stored the conversation. What a node
+ * continuing another node's session needs to start it the way its owner would.
+ */
+continue_starts_fresh?: boolean, };

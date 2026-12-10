@@ -1,5 +1,5 @@
 import { permissionKind } from "../lib/gatewords";
-import type { DriverInventory, GitSummary, HostId, ModelInfo, NotContinuable, PendingGate, Placement, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
+import type { DriverInventory, GitSummary, HostId, ModelInfo, MovedTo, NotContinuable, PendingGate, Placement, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
 import { sessionKey } from "../bridge/wire";
 import { basename } from "../lib/format";
 import { shownUsage } from "../lib/shownUsage";
@@ -41,6 +41,11 @@ export interface SessionView {
   /** The key of that node (`hosts.pin` takes it). "" when local. */
   onNodeKey: string;
   /**
+   * The session was continued on another node (or here, from a session stopped elsewhere): it is closed for good and its
+   * successor, `moved.id`, carries the conversation on in that node's directory. Null for every other session.
+   */
+  moved: MovedTo | null;
+  /**
    * What this view shows is the last the app knew, not live: the app lost its link to the local
    * daemon, or the session's host is not connected / has not delivered its list over the current
    * link. Its status then says where the session was, not what it is doing.
@@ -69,6 +74,7 @@ const BLOCKED: Record<Exclude<NotContinuable, "not_ended">, ContinueState> = {
   agent_cannot_resume: { kind: "blocked", why: "agent_cannot_resume" },
   no_conversation_id: { kind: "blocked", why: "no_conversation_id" },
   nothing_saved: { kind: "blocked", why: "nothing_saved" },
+  continued_elsewhere: { kind: "blocked", why: "continued_elsewhere" },
 };
 
 /** The daemon's verdict on `snap` (stable objects, so views compare shallowly). */
@@ -91,6 +97,8 @@ export function notContinuableWords(why: NotContinuable): string {
       return "The agent has not said which conversation this was, so it cannot be picked up again.";
     case "nothing_saved":
       return "The agent has not saved this conversation yet (it saves it with the first message), so there is nothing to continue.";
+    case "continued_elsewhere":
+      return "This session was continued on another node, so it is closed here; its successor carries the conversation on.";
   }
 }
 
@@ -230,6 +238,7 @@ export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | und
     placement,
     onNode: s.node?.hostname ?? "",
     onNodeKey: s.node?.key ?? "",
+    moved: s.moved_to ?? null,
     stale,
     catchingUp,
   };
@@ -242,7 +251,8 @@ export const isElsewhere = (v: Pick<SessionView, "placement">): boolean => v.pla
  * "Running on narval3" / "Stopped on narval3" for a session that lives on another node; undefined for a local one. The
  * words name where the session is; they never say it is lost or dead.
  */
-export function placementWords(v: Pick<SessionView, "placement" | "onNode">): string | undefined {
+export function placementWords(v: Pick<SessionView, "placement" | "onNode" | "moved">): string | undefined {
+  if (v.moved) return `Continued on ${v.moved.hostname}`;
   if (v.placement === "elsewhere") return `Running on ${v.onNode || "another node"}`;
   if (v.placement === "stopped_elsewhere") return `Stopped on ${v.onNode || "another node"}`;
   return undefined;

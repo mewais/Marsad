@@ -1,6 +1,6 @@
 import type { Api } from "../bridge/api";
 import { errorMessage } from "../bridge/api";
-import type { Attachment, Command, CreateSessionReply, GateDecision, HostId, LaunchReply, LaunchRequest, QuestionAnswer, SessionKey, UiEvent } from "../bridge/wire";
+import type { Attachment, Command, ContinueReply, CreateSessionReply, GateDecision, HostId, LaunchReply, LaunchRequest, QuestionAnswer, SessionKey, UiEvent } from "../bridge/wire";
 import { splitKey } from "../bridge/wire";
 import { toast } from "../ui/toast";
 import { seenState } from "./controller";
@@ -58,8 +58,11 @@ export interface Actions {
   fork(key: SessionKey, name?: string | null): Promise<CreateSessionReply | undefined>;
   /** Shut the agent's process down and keep the session (`sessions.stop`). */
   endSession(key: SessionKey): Promise<boolean>;
-  /** Start a new process for an ended session, with its earlier transcript (`sessions.continue`). */
-  continueSession(key: SessionKey): Promise<boolean>;
+  /**
+   * Start a new process for an ended session, with its earlier transcript (`sessions.continue`). Resolves to the reply
+   * (its `moved_to`, when the session was continued here as a new one, is where to navigate), or undefined when it did not go through.
+   */
+  continueSession(key: SessionKey): Promise<ContinueReply | undefined>;
   askToFix(key: SessionKey, reason: string): Promise<boolean>;
   /** Record that the human looked at these sessions. Takes effect when the daemon confirms it. */
   markSeen(keys: SessionKey[]): void;
@@ -220,14 +223,11 @@ export function createActions(store: AppStore, api: Api, controller: Controller,
     },
     continueSession: (key) => {
       const { host, id } = splitKey(key);
-      return ok(
-        run(continuePendingKey(key), "Could not continue the session", async () => {
-          const t = trace();
-          t.command(host, id, "continue");
-          await api.continueSession(host, id, t.id);
-          return true;
-        }, { host }),
-      );
+      return run(continuePendingKey(key), "Could not continue the session", () => {
+        const t = trace();
+        t.command(host, id, "continue");
+        return api.continueSession(host, id, t.id);
+      }, { host });
     },
     askToFix: (key, reason) => command(key, { command: "prompt", text: `The last step failed: ${reason}\nPlease find the cause and fix it.` }, { pendingKey: `fix:${key}`, failTitle: "Could not message the agent" }),
     async markSeen(keys) {

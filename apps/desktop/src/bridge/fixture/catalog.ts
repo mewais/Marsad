@@ -130,7 +130,7 @@ export type ConversationFacts = Pick<SessionSnapshot, "continuable" | "not_conti
 export function conversationFacts(s: Omit<SessionSnapshot, keyof ConversationFacts>): ConversationFacts {
   const live = ["starting", "idle", "working", "needs_you"].includes(s.phase.state);
   const saved = !!s.native_session_id && (s.turns_completed > 0 || !!s.turn);
-  const why: NotContinuable | null = !s.loaded ? "loading" : live ? "not_ended" : !s.capabilities.resume ? "agent_cannot_resume"
+  const why: NotContinuable | null = !s.loaded ? "loading" : s.moved_to ? "continued_elsewhere" : live ? "not_ended" : !s.capabilities.resume ? "agent_cannot_resume"
     : !s.native_session_id ? "no_conversation_id" : !saved ? "nothing_saved" : null;
   const argv = saved && s.cwd ? driverDef(s.driver)?.resumeArgv?.(s.native_session_id!) : undefined;
   const resume_command: ResumeCommand | null = argv ? { argv, cwd: s.cwd! } : null;

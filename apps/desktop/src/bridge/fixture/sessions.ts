@@ -36,6 +36,8 @@ export interface Spec {
   placement?: Exclude<Placement, "local">;
   /** Fixture: the node it lives on (with `placement`). */
   node?: SessionNode;
+  /** Fixture: the session was continued on another node (`n` is the successor's fixture number; see `placed.ts`): it is closed here. */
+  movedTo?: { n: number; key: string; hostname: string };
 }
 
 /**
@@ -171,8 +173,9 @@ export function buildSession(spec: Spec, now: number): Built {
   const { events, pending, plan, earlier } = buildTranscript(spec, id, now);
   // What the session's events say about its subagents and background tasks, as the daemon's snapshot would.
   const work = foldWork(events);
-  // A session stopped on another node has exited there: its transcript is kept, and it can be continued.
-  const stopped = spec.placement === "stopped_elsewhere";
+  // A session stopped on another node has exited there: its transcript is kept, and it can be continued. A session continued
+  // elsewhere has exited too: it is closed for good.
+  const stopped = spec.placement === "stopped_elsewhere" || !!spec.movedTo;
   const phase: SessionSnapshot["phase"] =
     stopped ? { state: "exited", code: 0 }
     : spec.kind === "needs" ? { state: "needs_you" }
@@ -223,6 +226,7 @@ export function buildSession(spec: Spec, now: number): Built {
     loaded: true,
     earlier: earlier?.info ?? NO_EARLIER,
     ...(spec.placement ? { placement: spec.placement, node: spec.node } : {}),
+    ...(spec.movedTo ? { moved_to: { key: spec.movedTo.key, id: fixtureId(spec.movedTo.n), hostname: spec.movedTo.hostname } } : {}),
   };
   return { snap: { ...facts, ...conversationFacts(facts) }, events, earlier: earlier?.items ?? [], earlierPlan: earlier?.plan };
 }

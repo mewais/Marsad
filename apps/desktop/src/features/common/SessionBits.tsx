@@ -1,6 +1,7 @@
 import { Button, Icon, Kbd } from "../../ui";
-import { sessionPath, useNavigate } from "../../router";
-import { continuePendingKey, notContinuableWords, pinPendingKey, useActions, useHost, usePending, useReach, useSessionReach, type SessionView } from "../../state";
+import { sessionKey } from "../../bridge/wire";
+import { Link, sessionPath, useNavigate } from "../../router";
+import { continuePendingKey, notContinuableWords, pinPendingKey, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
 
 export function WorkstreamTag({ name }: { name: string }) {
   return (
@@ -28,14 +29,20 @@ export function DiffStat({ stat }: { stat: NonNullable<SessionView["stat"]> }) {
  */
 export function ContinueButton({ view, why = false }: { view: SessionView; why?: boolean }) {
   const actions = useActions();
+  const nav = useNavigate();
   const blocked = useSessionReach(view);
   const pending = usePending(continuePendingKey(view.key)) === "pending";
   const c = view.cont;
   if (c.kind === "running") return null;
   const reason = c.kind === "blocked" ? notContinuableWords(c.why) : null;
+  // A session stopped on another node continues here as a new session: the reply says which, and that is where to go.
+  const continueIt = async () => {
+    const made = await actions.continueSession(view.key);
+    if (made?.moved_to) nav(sessionPath(view.host, made.moved_to.id));
+  };
   return (
     <>
-      <Button size="sm" icon="refresh" pending={pending} blocked={blocked} disabled={!!reason} title={reason ?? (view.placement === "stopped_elsewhere" ? "Continue this session on this node" : "Start the agent again, with this session's earlier transcript")} onClick={() => void actions.continueSession(view.key)}>{view.placement === "stopped_elsewhere" ? "Continue here" : "Continue"}</Button>
+      <Button size="sm" icon="refresh" pending={pending} blocked={blocked} disabled={!!reason} title={reason ?? (view.placement === "stopped_elsewhere" ? "Continue this session on this node" : "Start the agent again, with this session's earlier transcript")} onClick={() => void continueIt()}>{view.placement === "stopped_elsewhere" ? "Continue here" : "Continue"}</Button>
       {why && reason ? <span className="faint small" data-testid="continue-why">{reason}</span> : null}
     </>
   );
@@ -76,6 +83,27 @@ export function DoneActions({ view, showStat = true, keys, seen = true }: { view
 }
 
 
+
+/**
+ * The successor of a session continued on another node (`view.moved`): a link to it when this host lists it; otherwise the
+ * node it runs on, to switch to (`hosts.pin` with that node's key when the host knows it, else any node).
+ */
+export function ContinuedLink({ view }: { view: SessionView }) {
+  const actions = useActions();
+  const host = useHost(view.host);
+  const reach = useReach(view.host);
+  const pending = usePending(pinPendingKey(view.host)) === "pending";
+  const successor = useSessionView(sessionKey(view.host, view.moved?.id ?? ""));
+  const moved = view.moved;
+  if (!moved || !host) return null;
+  if (successor) return <Link to={sessionPath(view.host, moved.id)}>Open the continued session</Link>;
+  const known = host.nodes.some((n) => n.key === moved.key);
+  return (
+    <Button size="sm" variant="ghost" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, known ? moved.key : null, host.name)}>
+      on {moved.hostname} — switch node
+    </Button>
+  );
+}
 
 /**
  * Switch the host to the node this session lives on (`hosts.pin` with its key), for a session that runs elsewhere. When the

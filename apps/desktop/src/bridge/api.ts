@@ -80,7 +80,7 @@ export interface MethodMap {
   [M.DRIVERS_REFRESH]: [W.RefreshRequest, W.Ack];
   [M.HOST_ENVIRONMENT]: [void, W.HostEnvironment | null];
   [M.HOST_ENVIRONMENT_REFRESH]: [void, W.HostEnvironment];
-  [M.SESSIONS_CONTINUE]: [W.SessionRef, W.Ack];
+  [M.SESSIONS_CONTINUE]: [W.SessionRef, W.ContinueReply];
   [M.SESSIONS_STOP]: [W.SessionRef, W.Ack];
   [M.SESSIONS_DELETE]: [W.SessionRef, W.Ack];
   [M.SESSIONS_RENAME]: [W.RenameSession, W.Ack];

@@ -5,7 +5,7 @@ import { errorMessage } from "../../bridge/api";
 import { continueState, notContinuableWords, placementBlock, placementWords, sessionModesState, sessionModelsState, useActions, useApi, useHost, usePending, useSessionReach, useSessionView } from "../../state";
 import { modelChip, modelChoice } from "../../state/domain";
 import { Button, Icon, IconButton, Kbd, Select, useEscape } from "../../ui";
-import { SwitchNodeButton } from "../common/SessionBits";
+import { ContinuedLink, SwitchNodeButton } from "../common/SessionBits";
 import { formatBytes } from "../media/fetch";
 import { batchProblem, fromFile, fromPicked, handling, promptFiles, type PendingFile } from "./attachments";
 import { appendQuote, clearDraft, onQuote, peekDraft } from "./draft";
@@ -67,7 +67,9 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   const api = useApi();
   const view = useSessionView(sessionKey);
   // A session that lives on another node is read-only here: its node controls it, or it is continued here (its transcript stays).
-  const remoteNotice = view?.placement === "elsewhere" ? placementBlock(view) : view?.placement === "stopped_elsewhere" ? `${placementWords(view)}. Continue it here to send messages.` : null;
+  // A continued session is closed: its successor carries the conversation on (`ContinuedLink`), so the composer says where that is.
+  const movedNotice = view?.moved ? placementWords(view) ?? null : null;
+  const remoteNotice = movedNotice ?? (view?.placement === "elsewhere" ? placementBlock(view) : view?.placement === "stopped_elsewhere" ? `${placementWords(view)}. Continue it here to send messages.` : null);
   const blocked = useSessionReach(view) ?? remoteNotice;
   const modesState = sessionModesState(snap);
   const modelsState = sessionModelsState(snap);
@@ -216,13 +218,18 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
         <PendingList files={files} input={input} onRemove={remove} />
         {problem ? <div className="comp-msg" role="alert">{problem}</div> : null}
         {refused ? <div className="comp-msg" role="alert" data-testid="shell-refused">{refused}</div> : null}
-        {remoteNotice && blocked === remoteNotice && view ? (
+        {movedNotice && view ? (
+          <div className="comp-msg comp-remote" role="status" data-testid="composer-continued">
+            <span>{movedNotice}.</span>
+            <ContinuedLink view={view} />
+          </div>
+        ) : remoteNotice && blocked === remoteNotice && view ? (
           <div className="comp-msg comp-remote" role="status" data-testid="composer-elsewhere">
             <span>{remoteNotice}</span>
             <SwitchNodeButton view={view} />
           </div>
         ) : blocked ? <div className="comp-msg" role="status" data-testid="composer-blocked">Cannot send now. {blocked}</div> : null}
-        {noSend ? <div className="comp-msg" role="status" data-testid="composer-ended">Cannot send: {noSend}</div> : null}
+        {noSend && !movedNotice ? <div className="comp-msg" role="status" data-testid="composer-ended">Cannot send: {noSend}</div> : null}
         {failure ? <div className="comp-msg" role="alert" data-testid="composer-failure">Not sent. {failure} Your message is still here.</div> : null}
         <input ref={fileInput} type="file" multiple hidden data-testid="attach-input" onChange={(e) => { add(Array.from(e.target.files ?? []).map(fromFile)); e.target.value = ""; }} />
         <textarea
