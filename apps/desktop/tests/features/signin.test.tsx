@@ -5,7 +5,6 @@ import type { AuthPrompt, FleetEvent, HostId, LinkState } from "../../src/bridge
 import { linkView, NO_SCREEN, reconcileSignInScreen, signInRepeatWords, type SignInQuestion, type SignInScreen } from "../../src/state";
 import { hold, mountApp, quietBackend, renderApp } from "../helpers";
 
-const strip = () => screen.queryByTestId("signin-strip");
 const dialog = (host: string) => screen.queryByRole("dialog", { name: `Sign in to ${host}` });
 const statusBar = () => screen.getByRole("contentinfo", { name: "Status" });
 const authAnswers = (b: ReturnType<typeof quietBackend>) => b.requests.filter((r) => r.method === "hosts.auth_answer").map((r) => r.params as { host: string; id: number; answer: string });
@@ -32,8 +31,7 @@ describe("a host that waits for the user to sign in", () => {
     expect(group).toHaveTextContent(/gpu-box/);
     expect(within(group).getByRole("button", { name: "Sign in" })).toBeEnabled();
     expect(within(group).getByRole("link", { name: "Details on Hosts" })).toHaveAttribute("href", "#/hosts");
-    // The strip stays out of the Inbox's way; the bell and the Hosts item count the host, the Inbox item counts sessions.
-    expect(strip()).toBeNull();
+    // The Inbox item counts sessions; the rail's Hosts item and the bell count the host.
     const rail = screen.getByRole("navigation", { name: "Main" });
     expect(within(rail).getByLabelText("1 host needs you to sign in")).toBeInTheDocument();
     expect(within(rail).getByLabelText(/^\d+ need you$/).textContent).not.toBe("");
@@ -42,20 +40,18 @@ describe("a host that waits for the user to sign in", () => {
     // The status bar says it in the host's own chip.
     const chip = within(statusBar()).getByText(/gpu-box · needs you to sign in/);
     expect(chip.closest("button")).toHaveAttribute("data-held");
-    // Any other page: one strip, with the same click.
+    // Elsewhere there is no bar: the count is the only mark outside the Inbox and Hosts.
     act(() => history.push("/config"));
-    const s = await screen.findByTestId("signin-strip");
-    expect(s).toHaveTextContent("gpu-box needs you to sign in.");
-    expect(s).toHaveTextContent("Marsad will not reconnect it on its own: signing in needs you.");
-    expect(within(s).getByRole("button", { name: "Sign in" })).toBeEnabled();
-    // The hosts page has its own: the row says it, the detail says why and what happens to the sessions.
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Main" })).getByLabelText("1 host needs you to sign in")).toBeInTheDocument());
+    expect(screen.queryByText(/needs you to sign in\./)).toBeNull();
+    // The hosts page carries the sign-in: the row says it, the detail says why and what happens to the sessions.
     act(() => history.push("/hosts?h=gpu"));
     const panel = await screen.findByRole("complementary", { name: "gpu-box details" });
     const held = within(panel).getByTestId("host-held");
     expect(held).toHaveTextContent("Needs you to sign in");
     expect(held).toHaveTextContent("Marsad will not reconnect it on its own: signing in needs you.");
     expect(held).not.toHaveTextContent(/reconnecting/i);
-    expect(strip()).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Sign in" })).toBeEnabled();
     // Not one request went out: the hub holds it until the click.
     expect(reconnects(backend)).toEqual([]);
     expect(authAnswers(backend)).toEqual([]);
@@ -63,9 +59,10 @@ describe("a host that waits for the user to sign in", () => {
 
   it("one click calls hosts.reconnect once: pending while the hub takes it, its refusal shown, then the dialog", async () => {
     const user = userEvent.setup();
-    const { backend, history } = await app("/config");
+    const { backend, history } = await app("/hosts?h=gpu");
+    const panel = await screen.findByRole("complementary", { name: "gpu-box details" });
     const h = hold(backend, "hosts.reconnect");
-    const click = within(await screen.findByTestId("signin-strip")).getByRole("button", { name: "Sign in" });
+    const click = within(panel).getByRole("button", { name: "Sign in" });
     await user.click(click);
     await waitFor(() => expect(h.pending()).toBe(1));
     expect(click).toHaveAttribute("aria-busy", "true");
@@ -78,7 +75,7 @@ describe("a host that waits for the user to sign in", () => {
     expect(dialog("gpu-box")).toBeNull();
     // Healed: the same click starts the attempt and the host's question follows.
     h.healAll();
-    await user.click(within(screen.getByTestId("signin-strip")).getByRole("button", { name: "Sign in" }));
+    await user.click(within(panel).getByRole("button", { name: "Sign in" }));
     await waitFor(() => expect(h.pending()).toBe(1));
     act(() => h.release());
     expect(await screen.findByRole("dialog", { name: "Sign in to gpu-box" })).toBeInTheDocument();
@@ -87,13 +84,15 @@ describe("a host that waits for the user to sign in", () => {
     void history;
   });
 
-  it("two hosts: one strip naming both with one action each; a dropped host keeps its sessions listed as last known with the cause", async () => {
-    const { backend, history } = await app("/config", { second: true });
-    const s = await screen.findByTestId("signin-strip");
-    await waitFor(() => expect(s).toHaveTextContent("2 hosts need you to sign in."));
-    expect(s).toHaveTextContent("hetzner-ax41, gpu-box");
-    expect(within(s).getByRole("button", { name: "Sign in to gpu-box" })).toBeInTheDocument();
-    expect(within(s).getByRole("button", { name: "Sign in to hetzner-ax41" })).toBeInTheDocument();
+  it("two hosts: the Hosts list gives each its own sign-in; a dropped host keeps its sessions listed as last known with the cause", async () => {
+    const { backend, history } = await app("/hosts", { second: true });
+    const list = await screen.findByRole("listbox", { name: "Hosts" });
+    await waitFor(() => expect(within(screen.getByRole("navigation", { name: "Main" })).getByLabelText("2 hosts need you to sign in")).toBeInTheDocument());
+    const gpuRow = within(list).getByRole("option", { name: /gpu-box/ });
+    const hzRow = within(list).getByRole("option", { name: /hetzner-ax41/ });
+    expect(within(gpuRow).getByRole("button", { name: "Sign in" })).toBeEnabled();
+    expect(within(hzRow).getByRole("button", { name: "Sign in" })).toBeEnabled();
+    // Its sessions stay listed, as last known.
     act(() => history.push("/inbox"));
     const group = await screen.findByTestId("waiting-hosts");
     await waitFor(() => expect(group).toHaveTextContent(/hetzner-ax41/));
@@ -101,7 +100,6 @@ describe("a host that waits for the user to sign in", () => {
     expect(within(group).getByRole("button", { name: "Sign in to gpu-box" })).toBeEnabled();
     expect(within(group).getByRole("button", { name: "Sign in to hetzner-ax41" })).toBeEnabled();
     expect(within(group).getByRole("link", { name: "Details on Hosts" })).toHaveAttribute("href", "#/hosts");
-    // Its sessions stay listed, as last known.
     expect(document.querySelectorAll('[data-session^="hz/"][data-stale]').length).toBeGreaterThan(0);
     act(() => history.push("/hosts?h=hz"));
     const panel = await screen.findByRole("complementary", { name: "hetzner-ax41 details" });
@@ -115,11 +113,13 @@ describe("a host that waits for the user to sign in", () => {
     const { backend } = await app("/config");
     act(() => backend.dropLink("hz", "connection reset by peer"));
     await waitFor(() => expect(within(statusBar()).getByText(/hetzner-ax41 · reconnecting/)).toBeInTheDocument());
-    expect(screen.getByTestId("signin-strip")).toHaveTextContent("gpu-box needs you to sign in.");
-    expect(screen.getByTestId("signin-strip")).not.toHaveTextContent("hetzner");
+    // Only gpu-box is counted: the reconnecting host is not waiting for the user.
+    expect(within(screen.getByRole("navigation", { name: "Main" })).getByLabelText("1 host needs you to sign in")).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Main" })).queryByLabelText("2 hosts need you to sign in")).toBeNull();
+    expect(reconnects(backend)).toEqual([]);
   });
 
-  it("when the user cancels, the host is shown as what it is, without the will-not-retry words, and the strip goes", async () => {
+  it("when the user cancels, the host is shown as what it is, without the will-not-retry words, and the count goes", async () => {
     const user = userEvent.setup();
     const { backend } = await app("/hosts?h=gpu");
     const panel = await screen.findByRole("complementary", { name: "gpu-box details" });
@@ -133,29 +133,28 @@ describe("a host that waits for the user to sign in", () => {
     expect(within(panel).queryByTestId("host-held")).toBeNull();
     expect(within(panel).getByRole("button", { name: "Connect" })).toBeEnabled();
     expect(backend.requests.filter((r) => r.method === "hosts.auth_cancel")).toHaveLength(1);
-    // Not held: not counted, no strip on any page.
+    // Not held: not counted on any page.
     act(() => (document.querySelector('a[href="#/config"]') as HTMLElement).click());
     await waitFor(() => expect(screen.getByRole("navigation", { name: "Main" })).not.toHaveTextContent(/need you to sign in/));
-    expect(strip()).toBeNull();
     expect(screen.queryByLabelText(/host needs you to sign in/)).toBeNull();
   });
 
-  it("is not shown while the app has no live link to its daemon: that link is the last known", async () => {
+  it("is not counted while the app has no live link to its daemon: that link is the last known", async () => {
     const { backend } = await app("/config");
-    await screen.findByTestId("signin-strip");
+    await screen.findByLabelText("1 host needs you to sign in");
     act(() => backend.setHubLink({ state: "reconnecting", error: "connection refused" }));
-    await waitFor(() => expect(strip()).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("1 host needs you to sign in")).toBeNull());
     act(() => backend.setHubLink({ state: "connected" }));
-    expect(await screen.findByTestId("signin-strip")).toBeInTheDocument();
+    expect(await screen.findByLabelText("1 host needs you to sign in")).toBeInTheDocument();
   });
 });
 
 describe("the sign-in dialog", () => {
   async function open(host = "gpu-box", second = false) {
     const user = userEvent.setup();
-    const r = await app("/config", { second });
-    const strip = await screen.findByTestId("signin-strip");
-    await user.click(await within(strip).findByRole("button", { name: second ? "Sign in to gpu-box" : "Sign in" }));
+    const r = await app("/hosts?h=gpu", { second });
+    const panel = await screen.findByRole("complementary", { name: "gpu-box details" });
+    await user.click(within(panel).getByRole("button", { name: "Sign in" }));
     const dlg = await screen.findByRole("dialog", { name: `Sign in to ${host}` });
     return { ...r, user, dlg };
   }
@@ -190,10 +189,15 @@ describe("the sign-in dialog", () => {
   });
 
   it("asks one host at a time, oldest first, says which and how many wait, and each answer carries its own question's id", async () => {
-    const { user, dlg, backend } = await open("gpu-box", true);
+    const user = userEvent.setup();
+    const { backend } = await app("/hosts?h=gpu", { second: true });
+    // Both sign-ins are on the Hosts page; hetzner's is taken before gpu-box's dialog opens.
+    const hzSignIn = within(within(await screen.findByRole("listbox", { name: "Hosts" })).getByRole("option", { name: /hetzner-ax41/ })).getByRole("button", { name: "Sign in" });
+    const gpuPanel = await screen.findByRole("complementary", { name: "gpu-box details" });
+    await user.click(within(gpuPanel).getByRole("button", { name: "Sign in" }));
+    const dlg = await screen.findByRole("dialog", { name: "Sign in to gpu-box" });
     // hetzner asks as well, later: it waits its turn behind gpu-box.
-    // gpu-box is being signed in: the strip now lists only hetzner, whose click is the one left.
-    await user.click(await within(screen.getByTestId("signin-strip")).findByRole("button", { name: "Sign in" }));
+    await user.click(hzSignIn);
     await waitFor(() => expect(within(screen.getByRole("dialog")).getByTestId("auth-queue")).toHaveTextContent("1 more host is waiting after this one: hetzner-ax41."));
     expect(screen.getByRole("dialog", { name: "Sign in to gpu-box" })).toBe(dlg);
     const gpuPrompt = backend.promptOf("gpu")!;
@@ -216,7 +220,7 @@ describe("the sign-in dialog", () => {
 
   it("a question the daemon withdraws is said so: the host under the cursor never changes silently, and what was typed goes nowhere", async () => {
     const { user, dlg, backend } = await open("gpu-box", true);
-    await user.click(await within(screen.getByTestId("signin-strip")).findByRole("button", { name: "Sign in" }));
+    await user.click(within(screen.getByRole("listbox", { name: "Hosts" })).getByRole("option", { name: /hetzner-ax41/ }).querySelector("button")!);
     await waitFor(() => expect(within(dlg).getByTestId("auth-queue")).toBeInTheDocument());
     const typed = within(dlg).getByLabelText("Password or passphrase");
     await user.type(typed, "meant-for-gpu");
@@ -301,8 +305,8 @@ describe("the sign-in dialog", () => {
     const backend = quietBackend();
     backend.repeatNext("gpu", "id_restart");
     const r = await renderApp("/inbox", backend);
-    act(() => r.history.push("/config"));
-    await user.click(within(await screen.findByTestId("signin-strip")).getByRole("button", { name: "Sign in" }));
+    act(() => r.history.push("/hosts?h=gpu"));
+    await user.click(within(await screen.findByRole("complementary", { name: "gpu-box details" })).getByRole("button", { name: "Sign in" }));
     await screen.findByRole("dialog", { name: "Sign in to gpu-box" });
     expect(screen.queryByTestId("auth-repeat")).toBeNull();
     await user.type(screen.getByLabelText("Password or passphrase"), "a");
@@ -350,9 +354,9 @@ describe("the sign-in dialog", () => {
 
   it("counts down to the daemon's own deadline, not to a guess", async () => {
     const backend = quietBackend({ now: () => Date.now() - 90_000 });
-    mountApp("/config", backend);
+    mountApp("/hosts?h=gpu", backend);
     const user = userEvent.setup();
-    await user.click(within(await screen.findByTestId("signin-strip")).getByRole("button", { name: "Sign in" }));
+    await user.click(within(await screen.findByRole("complementary", { name: "gpu-box details" })).getByRole("button", { name: "Sign in" }));
     const dlg = await screen.findByRole("dialog", { name: "Sign in to gpu-box" });
     // The fixture's prompt gives up 120 s after the (shifted) daemon clock: about 30 s from now.
     expect(within(dlg).getByText(/Gives up in (29|30|31)s/)).toBeInTheDocument();
@@ -360,9 +364,9 @@ describe("the sign-in dialog", () => {
 
   it("a prompt without a deadline has no countdown and no expiry, and stays answerable", async () => {
     const backend = quietBackend({ now: () => Date.now() - 90_000 });
-    mountApp("/config", backend);
+    mountApp("/hosts?h=gpu", backend);
     const user = userEvent.setup();
-    await user.click(within(await screen.findByTestId("signin-strip")).getByRole("button", { name: "Sign in" }));
+    await user.click(within(await screen.findByRole("complementary", { name: "gpu-box details" })).getByRole("button", { name: "Sign in" }));
     const dlg = await screen.findByRole("dialog", { name: "Sign in to gpu-box" });
     expect(within(dlg).getByText(/Gives up in/)).toBeInTheDocument();
     // The fixture gives every prompt a deadline. Re-send this one as the daemon sends a prompt

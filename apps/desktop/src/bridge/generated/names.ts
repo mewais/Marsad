@@ -54,6 +54,7 @@ export const methods = {
   HOSTS_RECONNECT: "hosts.reconnect",
   HOSTS_PIN: "hosts.pin",
   HOSTS_SIGNOUT: "hosts.signout",
+  HOSTS_DISCONNECT: "hosts.disconnect",
   HOSTS_AUTH_ANSWER: "hosts.auth_answer",
   HOSTS_AUTH_CANCEL: "hosts.auth_cancel",
   HOSTS_ENVIRONMENT_GET: "hosts.environment.get",

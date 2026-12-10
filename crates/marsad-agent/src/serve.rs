@@ -545,6 +545,7 @@ async fn start_hub(
         local_files: true,
         shared_connection: false,
         signed_out: false,
+        disconnected: false,
         machine: Some(o.layout().machine.clone()),
     };
     let registry = Registry::start(

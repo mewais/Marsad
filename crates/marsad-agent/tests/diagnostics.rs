@@ -2629,6 +2629,7 @@ async fn a_session_feed_that_ends_on_a_refusal_is_recorded() {
                 local_files: false,
                 shared_connection: false,
                 signed_out: false,
+                disconnected: false,
                 machine: None,
             },
             marsad_proto::fleet::FleetLink::Remote {

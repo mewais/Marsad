@@ -232,6 +232,29 @@ fn may_change_tree(old: Option<&SessionSnapshot>, new: &SessionSnapshot) -> bool
 }
 
 impl State {
+    /// A host's link changed: its state is kept, and announced. A link that is not connected
+    /// ends the host's live sessions first, so no client ever shows a live host on a link that is
+    /// down.
+    fn set_link(&mut self, id: &HostId, state: LinkState) {
+        let Some(h) = self.hosts.get_mut(id) else {
+            return;
+        };
+        let lost = !state.is_connected() && std::mem::replace(&mut h.sessions_live, false);
+        h.link = FleetLink::Remote {
+            state: state.clone(),
+        };
+        if lost {
+            self.emit(FleetEvent::SessionsLive {
+                host: id.clone(),
+                live: false,
+            });
+        }
+        self.emit(FleetEvent::Link {
+            host: id.clone(),
+            state,
+        });
+    }
+
     fn emit(&mut self, ev: FleetEvent) {
         self.ring.emit(ev);
     }
@@ -251,9 +274,17 @@ impl State {
                 // The link a host is first seen with is announced right after it: a link event
                 // that came before the host was known was not kept.
                 let mut live_at_start = false;
+                // A known host's link is changed too: an upsert that carries a different state
+                // (a disconnect, a reconnect) is applied as a link change, as the hub's report is.
+                let mut relink = None;
                 let announce = match self.hosts.get_mut(&id) {
                     Some(h) => {
                         h.host = entry.clone();
+                        if let FleetLink::Remote { state } = &link {
+                            if h.link != link {
+                                relink = Some(state.clone());
+                            }
+                        }
                         None
                     }
                     None => {
@@ -287,7 +318,13 @@ impl State {
                     });
                 }
                 if let Some(state) = announce {
-                    self.emit(FleetEvent::Link { host: id, state });
+                    self.emit(FleetEvent::Link {
+                        host: id.clone(),
+                        state,
+                    });
+                }
+                if let Some(state) = relink {
+                    self.set_link(&id, state);
                 }
             }
             Input::HostRemoved(id) => {
@@ -295,24 +332,7 @@ impl State {
                     self.emit(FleetEvent::HostRemoved { id });
                 }
             }
-            Input::Link(id, state) => {
-                let Some(h) = self.hosts.get_mut(&id) else {
-                    return;
-                };
-                // A dropped link ends the host's live sessions: the flag goes first, so no client
-                // ever shows a live host on a link that is down.
-                let lost = !state.is_connected() && std::mem::replace(&mut h.sessions_live, false);
-                h.link = FleetLink::Remote {
-                    state: state.clone(),
-                };
-                if lost {
-                    self.emit(FleetEvent::SessionsLive {
-                        host: id.clone(),
-                        live: false,
-                    });
-                }
-                self.emit(FleetEvent::Link { host: id, state });
-            }
+            Input::Link(id, state) => self.set_link(&id, state),
             Input::Feed(id, ev) => {
                 let Some(h) = self.hosts.get_mut(&id) else {
                     // A feed is started only after its host was upserted; this is the tail of
@@ -905,6 +925,7 @@ mod tests {
                     local_files: true,
                     shared_connection: false,
                     signed_out: false,
+                    disconnected: false,
                     machine: None,
                 },
                 FleetLink::Local,
@@ -1050,6 +1071,7 @@ mod tests {
                     local_files: false,
                     shared_connection: false,
                     signed_out: false,
+                    disconnected: false,
                     machine: None,
                 },
                 FleetLink::Remote {

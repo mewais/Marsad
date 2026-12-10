@@ -75,6 +75,12 @@ pub struct HostEntry {
     /// restart keeps it parked.
     #[serde(default)]
     pub signed_out: bool,
+    /// The user disconnected this host (`hosts.disconnect`): its link is stopped and nothing
+    /// connects it, not on a drop, not at a hub start, not after a restart, until the user
+    /// connects it again (`hosts.reconnect` clears it). Stored with the host so it survives a hub
+    /// restart. Its state is `stopped` (shown as Disconnected), not a failed attempt.
+    #[serde(default)]
+    pub disconnected: bool,
     /// Key of the machine the host's daemon runs on (from its hello; the hub's own for the
     /// local host). Two hosts with the same key are the same machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -742,6 +748,7 @@ mod shared_connection_tests {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         e.derive_local_files();
@@ -765,6 +772,7 @@ mod shared_connection_tests {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let mut base = serde_json::to_value(&entry).unwrap();

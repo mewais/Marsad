@@ -40,6 +40,13 @@ shared_connection: boolean,
  */
 signed_out: boolean, 
 /**
+ * The user disconnected this host (`hosts.disconnect`): its link is stopped and nothing
+ * connects it, not on a drop, not at a hub start, not after a restart, until the user
+ * connects it again (`hosts.reconnect` clears it). Stored with the host so it survives a hub
+ * restart. Its state is `stopped` (shown as Disconnected), not a failed attempt.
+ */
+disconnected: boolean, 
+/**
  * Key of the machine the host's daemon runs on (from its hello; the hub's own for the
  * local host). Two hosts with the same key are the same machine.
  */

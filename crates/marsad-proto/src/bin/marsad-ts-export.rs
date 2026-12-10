@@ -355,6 +355,7 @@ fn write_names(dir: &Path) -> Result<(), String> {
         ("HOSTS_RECONNECT", m::HOSTS_RECONNECT),
         ("HOSTS_PIN", m::HOSTS_PIN),
         ("HOSTS_SIGNOUT", m::HOSTS_SIGNOUT),
+        ("HOSTS_DISCONNECT", m::HOSTS_DISCONNECT),
         ("HOSTS_AUTH_ANSWER", m::HOSTS_AUTH_ANSWER),
         ("HOSTS_AUTH_CANCEL", m::HOSTS_AUTH_CANCEL),
         ("HOSTS_ENVIRONMENT_GET", m::HOSTS_ENVIRONMENT_GET),

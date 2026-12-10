@@ -101,7 +101,8 @@ function remoteView(l: LinkState, prompt: AuthPrompt | null, now: number): LinkV
     case "failed":
       return { key: l.state, tone: "bad", word: (l.problem && PROBLEM[l.problem]) || "Failed", detail: l.reason, connected: false };
     case "stopped":
-      return { key: l.state, tone: "info", word: "Stopped", detail: "Not connecting", connected: false };
+      // Stopped by the user (`hosts.disconnect`): nothing connects it until they connect it again.
+      return { key: l.state, tone: "info", word: "Disconnected", detail: "Disconnected. Marsad will not connect it until you connect it again.", connected: false };
   }
 }
 

@@ -605,6 +605,7 @@ mod tests {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         }
     }

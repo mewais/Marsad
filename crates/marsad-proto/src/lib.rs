@@ -44,6 +44,7 @@
 //! | [`methods::HOSTS_RECONNECT`] | [`hosts::HostRef`] | [`Ack`] |
 //! | [`methods::HOSTS_PIN`] | [`hosts::HostPin`] | [`Ack`] |
 //! | [`methods::HOSTS_SIGNOUT`] | [`hosts::HostRef`] | [`Ack`] |
+//! | [`methods::HOSTS_DISCONNECT`] | [`hosts::HostRef`] | [`Ack`] |
 //! | [`methods::HOSTS_AUTH_ANSWER`] | [`hosts::AuthAnswer`] | [`Ack`] |
 //! | [`methods::HOSTS_AUTH_CANCEL`] | [`hosts::AuthCancel`] | [`Ack`] |
 //! | [`methods::ASK_CANCEL`] | [`ask::AskCancelRequest`] | [`Ack`] |
@@ -207,6 +208,8 @@ pub mod methods {
     /// End the shared ssh connection of a host (Linux and macOS hubs): its link drops and it
     /// waits for the user to sign in again.
     pub const HOSTS_SIGNOUT: &str = "hosts.signout";
+    /// Stop a host's link and keep the host: nothing connects it until `hosts.reconnect`.
+    pub const HOSTS_DISCONNECT: &str = "hosts.disconnect";
     pub const HOSTS_AUTH_ANSWER: &str = "hosts.auth_answer";
     pub const HOSTS_AUTH_CANCEL: &str = "hosts.auth_cancel";
     /// Internal: the `SSH_ASKPASS` helper waits here for the user's answer.

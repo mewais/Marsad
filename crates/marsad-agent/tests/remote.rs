@@ -865,6 +865,7 @@ impl BootSession {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let argv = marsad_agent::hub::transport::bootstrap_argv_via(
@@ -1274,6 +1275,7 @@ async fn a_link_step_without_a_connection_connects_a_key_and_never_asks_for_a_pa
                 local_files: false,
                 shared_connection: true,
                 signed_out: false,
+                disconnected: false,
                 machine: None,
             };
             let argv = bootstrap_argv_via(

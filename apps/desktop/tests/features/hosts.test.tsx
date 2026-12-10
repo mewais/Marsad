@@ -316,4 +316,72 @@ describe("hosts", () => {
     expect(held).toHaveTextContent("Waiting for you to connect");
     expect(within(held).getByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });
+
+  describe("disconnect and connect", () => {
+    const requests = (b: { requests: { method: string; params?: unknown }[] }, m: string) => b.requests.filter((r) => r.method === m);
+
+    it("a connected host offers Disconnect: one click asks the hub once (no confirmation), the host then shows Disconnected with Connect, and nothing reconnects it by itself", async () => {
+      const user = userEvent.setup();
+      const { backend } = await hostsPage("/hosts?h=hz");
+      const panel = await screen.findByRole("complementary", { name: "hetzner-ax41 details" });
+      await user.click(within(panel).getByRole("button", { name: "Disconnect" }));
+      // No dialog: the action is reversed by one click.
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(requests(backend, "hosts.disconnect")).toHaveLength(1));
+      expect(requests(backend, "hosts.disconnect")[0].params).toEqual({ id: "hz" });
+      const card = await within(panel).findByTestId("host-disconnected");
+      expect(card).toHaveTextContent("Disconnected");
+      expect(card).toHaveTextContent("will not connect it on its own");
+      expect(within(panel).queryByRole("button", { name: "Disconnect" })).toBeNull();
+      expect(within(panel).getByRole("button", { name: "Connect" })).toBeEnabled();
+      // Sign out is the hub's other control and is not offered for a host that is not connected.
+      expect(within(panel).queryByRole("button", { name: "Sign out" })).toBeNull();
+      expect(requests(backend, "hosts.reconnect")).toEqual([]);
+      // Connect asks the hub to connect it again: the Disconnect control is back.
+      await user.click(within(panel).getByRole("button", { name: "Connect" }));
+      await waitFor(() => expect(requests(backend, "hosts.reconnect")).toHaveLength(1));
+      expect(requests(backend, "hosts.reconnect")[0].params).toEqual({ id: "hz" });
+      expect(await within(panel).findByRole("button", { name: "Disconnect" }, { timeout: 4000 })).toBeInTheDocument();
+      expect(within(panel).queryByTestId("host-disconnected")).toBeNull();
+    });
+
+    it("the row has the same control: Disconnect on a reconnecting host, Connect after it", async () => {
+      const user = userEvent.setup();
+      const { backend } = await hostsPage("/hosts?h=gpu");
+      const list = screen.getByRole("listbox", { name: "Hosts" });
+      const row = () => list.querySelector('[data-host="win"]') as HTMLElement;
+      await user.click(within(row()).getByRole("button", { name: "Disconnect" }));
+      await waitFor(() => expect(requests(backend, "hosts.disconnect")).toEqual([expect.objectContaining({ params: { id: "win" } })]));
+      await waitFor(() => expect(within(row()).getByRole("button", { name: "Connect" })).toBeInTheDocument());
+      expect(within(row()).getByText("Disconnected")).toBeInTheDocument();
+    });
+
+    it("a host the hub waits on for the user, and the local host, offer no Disconnect", async () => {
+      await hostsPage("/hosts?h=gpu");
+      const gpu = await screen.findByRole("complementary", { name: "gpu-box details" });
+      expect(within(gpu).queryByRole("button", { name: "Disconnect" })).toBeNull();
+      cleanup();
+      await hostsPage("/hosts?h=x1");
+      const local = await screen.findByRole("complementary", { name: "thinkpad-x1 details" });
+      expect(within(local).queryByRole("button", { name: "Disconnect" })).toBeNull();
+      expect(within(local).queryByRole("button", { name: "Connect" })).toBeNull();
+    });
+
+    it("the hub's refusal is shown, and the host stays as it was", async () => {
+      const user = userEvent.setup();
+      const { backend } = await hostsPage("/hosts?h=hz");
+      const panel = await screen.findByRole("complementary", { name: "hetzner-ax41 details" });
+      const h = hold(backend, "hosts.disconnect");
+      const click = within(panel).getByRole("button", { name: "Disconnect" });
+      await user.click(click);
+      await waitFor(() => expect(h.pending()).toBe(1));
+      expect(click).toHaveAttribute("aria-busy", "true");
+      act(() => h.reject({ code: "invalid_params", message: "the local host cannot be disconnected" }));
+      expect(await screen.findByText("Could not disconnect hetzner-ax41")).toBeInTheDocument();
+      expect(screen.getByText("the local host cannot be disconnected")).toBeInTheDocument();
+      await waitFor(() => expect(click).not.toHaveAttribute("aria-busy"));
+      expect(within(panel).queryByTestId("host-disconnected")).toBeNull();
+      expect(within(panel).getByRole("button", { name: "Disconnect" })).toBeEnabled();
+    });
+  });
 });

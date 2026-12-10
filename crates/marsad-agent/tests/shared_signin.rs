@@ -187,6 +187,7 @@ impl Rig {
             local_files: false,
             shared_connection: true,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let control = masters.path(&entry).unwrap();

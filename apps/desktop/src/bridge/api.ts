@@ -113,6 +113,7 @@ export interface MethodMap {
   [M.HOSTS_WSL_DISTROS]: [void, W.WslDistros];
   [M.HOSTS_RECONNECT]: [W.HostRef, W.Ack];
   [M.HOSTS_SIGNOUT]: [W.HostRef, W.Ack];
+  [M.HOSTS_DISCONNECT]: [W.HostRef, W.Ack];
   [M.HOSTS_PIN]: [W.HostPin, W.Ack];
   [M.HOSTS_AUTH_ANSWER]: [W.AuthAnswer, W.Ack];
   [M.HOSTS_AUTH_CANCEL]: [W.AuthCancel, W.Ack];
@@ -307,6 +308,8 @@ export function createApi(b: Backend) {
       importSuggestions: () => call(b, M.HOSTS_IMPORT_SUGGESTIONS, undefined),
       wslDistros: () => call(b, M.HOSTS_WSL_DISTROS, undefined),
       reconnect: (id: W.HostId) => call(b, M.HOSTS_RECONNECT, { id }),
+      /** Stop the host's link and keep the host: nothing connects it until `reconnect`. */
+      disconnect: (id: W.HostId) => call(b, M.HOSTS_DISCONNECT, { id }),
       /** End the host's shared ssh connection (Linux and macOS hubs): its link drops and it waits for the user to sign in again. */
       signOut: (id: W.HostId) => call(b, M.HOSTS_SIGNOUT, { id }),
       /** Connect the host to its known node `node` (its key), or to whichever node its route lands on (`null`: connect to any node). The host reconnects at once. */

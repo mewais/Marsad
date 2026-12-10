@@ -4,6 +4,7 @@ import { useNavigate, sessionPath } from "../../router";
 import { askWords, backgroundWords, driverVersionState, droppedWords, keepRunningWords, linkView, NO_RETRY_WORDS, osWord, pinPendingKey, reconnectPendingKey, sameMachineAs, signOutPendingKey, useActions, useDeveloperMode, useReach, useSessionView, useApi, useAppState, usePending, useSignInQueue, type HostView } from "../../state";
 import { Button, Checkbox, ConfirmDialog, ConnState, ConnectingWords, DriverBadge, ErrorBoundary, Icon, Menu, STATUS, Wrap, hostIcon, makeDriver, useNow, type MenuItem } from "../../ui";
 import { address, feedReason, linkSub } from "./linkText";
+import { LinkToggle } from "./LinkToggle";
 import { SignInButton } from "./SignInButton";
 import { WslDistroPicker, defaultDistro } from "./WslDistroPicker";
 import { EnvironmentSection } from "./EnvironmentSection";
@@ -57,6 +58,12 @@ export function HostDetail({ host }: { host: HostView }) {
       <div className="gate"><div className="gate-h"><Icon name="key" size="sm" />{host.name} has a question for you</div>
         <div className="small">{host.name} asked for {askWords(host.authPrompt.kind)}. {ahead <= 0 ? "Answer it in the sign-in dialog." : `It is asked after ${ahead === 1 ? "one other question" : `${ahead} other questions`} in the sign-in dialog.`}</div></div>
     );
+  } else if (st?.state === "stopped") {
+    // Disconnected by the user: the control that connects it again is the title's Connect.
+    card = (
+      <div className="gate" data-testid="host-disconnected"><div className="gate-h"><Icon name="stop" size="sm" />Disconnected</div>
+        <div className="small">Marsad stopped the connection to {host.name} and will not connect it on its own. Sessions keep running on the machine; Marsad catches up on their output once you connect again.</div></div>
+    );
   } else if (st?.state === "connecting") {
     card = (
       <div className="gate info">
@@ -108,7 +115,7 @@ export function HostDetail({ host }: { host: HostView }) {
     );
   } else if (st?.state === "failed" && st.problem === "unknown_distro" && entry?.kind.kind === "wsl") {
     card = <div className="gate bad"><div className="gate-h"><Icon name="failed" size="sm" />{lv.word}</div><div className="small">{lv.detail}</div><FixDistro hostId={host.id} hostName={host.name} /></div>;
-  } else if (st && (st.state === "failed" || st.state === "incompatible" || st.state === "stopped")) {
+  } else if (st && (st.state === "failed" || st.state === "incompatible")) {
     card = <div className="gate bad"><div className="gate-h"><Icon name="failed" size="sm" />{lv.word}</div><div className="small">{lv.detail}</div><div className="acts"><Button size="sm" icon="refresh" pending={busy} blocked={reach} onClick={reconnect}>Try again</Button>{st.state === "failed" ? <span className="faint small">Marsad does not retry this on its own.</span> : null}</div></div>;
   }
 
@@ -121,6 +128,7 @@ export function HostDetail({ host }: { host: HostView }) {
           <div className="faint small">{[osWord(entry?.platform?.os), entry?.platform?.arch, host.local ? "Local" : k?.kind === "ssh" ? "SSH" : "WSL"].filter(Boolean).join(" · ")}</div>
         </div>
         <ConnState host={host} />
+        <LinkToggle host={host} />
       </div>
       {card}
       {host.feedError ? <div className="small" role="note" data-testid="host-feed-error">Marsad stopped receiving this host's session list: {feedReason(host.feedError)}. It will resume when the host reconnects.</div> : null}

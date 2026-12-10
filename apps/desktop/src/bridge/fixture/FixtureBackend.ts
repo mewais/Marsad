@@ -184,6 +184,7 @@ export class FixtureBackend implements Backend {
       updateHost: (e) => this.updateHost(e),
       pin: (id, node) => this.pin(id, node),
       reconnect: (id) => this.reconnect(id),
+      disconnect: (id) => this.disconnect(id),
       signOut: (id) => this.signOut(id),
       answerAuth: (a) => this.answerAuth(a),
       cancelAuth: (a) => this.cancelAuth(a),
@@ -845,10 +846,24 @@ export class FixtureBackend implements Backend {
     if (!h) throw err("not_found", `No host ${id}`);
     if (!h.def.link) return;
     h.signedOut = false;
+    h.def.entry.disconnected = false;
     this.setLink(id, { state: "connecting", since_ms: this.opts.now() });
     if (h.def.entry.interactive_auth) {
       this.later(300 * this.opts.speed, () => this.setAuthPrompt(id, { prompt: this.passwordPrompt(h), kind: "secret", attempt: 1 }));
     } else this.later(800 * this.opts.speed, () => this.setLink(id, connected(id)));
+  }
+
+  /**
+   * `hosts.disconnect`: the link stops and nothing connects the host until the user connects it again (`hosts.reconnect`). The
+   * host is kept; its state is `stopped` (shown as Disconnected).
+   */
+  private disconnect(id: HostId) {
+    const h = this.hosts.get(id);
+    if (!h) throw err("not_found", `No host ${id}`);
+    if (!h.def.link) throw err("invalid_params", "The local host cannot be disconnected.");
+    h.def.entry.disconnected = true;
+    this.setAuthPrompt(id, null);
+    this.setLink(id, { state: "stopped" });
   }
 
   /**

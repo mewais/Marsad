@@ -247,6 +247,7 @@ fn box_entry() -> HostEntry {
         local_files: false,
         shared_connection: false,
         signed_out: false,
+        disconnected: false,
         machine: None,
     }
 }

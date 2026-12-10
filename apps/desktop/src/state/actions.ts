@@ -75,6 +75,11 @@ export interface Actions {
    */
   reconnectHost(id: HostId, name: string): Promise<boolean>;
   /**
+   * Disconnect a host (`hosts.disconnect`; pending under `disconnectPendingKey`): its link stops and nothing connects
+   * it until the user connects it again. No confirmation: it is reversed by one click. Resolves true when the hub took it.
+   */
+  disconnectHost(id: HostId, name: string): Promise<boolean>;
+  /**
    * Sign out of a host (`hosts.signout`; pending under `signOutPendingKey`): the hub ends the shared ssh
    * connection it keeps open to it, the link drops and the host waits for the user to sign in again. Only
    * offered for a host whose entry says it has such a connection. Resolves true when the hub took the request.
@@ -112,6 +117,7 @@ export const forkPendingKey = (key: SessionKey) => `fork:${key}`;
 export const continuePendingKey = (key: SessionKey) => `continue:${key}`;
 export const reconnectPendingKey = (host: HostId) => `reconnect:${host}`;
 export const signOutPendingKey = (host: HostId) => `signout:${host}`;
+export const disconnectPendingKey = (host: HostId) => `disconnect:${host}`;
 export const pinPendingKey = (host: HostId) => `pin:${host}`;
 export const gatePendingKey = (key: SessionKey, requestId: string) => `gate:${key}:${requestId}`;
 
@@ -256,6 +262,7 @@ export function createActions(store: AppStore, api: Api, controller: Controller,
     },
     reconnectHost: (id, name) => ok(run(reconnectPendingKey(id), `Could not connect to ${name}`, () => api.hosts.reconnect(id))),
     signOutHost: (id, name) => ok(run(signOutPendingKey(id), `Could not sign out of ${name}`, () => api.hosts.signOut(id))),
+    disconnectHost: (id, name) => ok(run(disconnectPendingKey(id), `Could not disconnect ${name}`, () => api.hosts.disconnect(id))),
     pinNode: (id, node, name) => ok(run(pinPendingKey(id), node ? `Could not switch ${name} to another node` : `Could not connect ${name} to any node`, () => api.hosts.pin(id, node))),
     reconnectHub: async () => {
       // The shell's answer is the link changing; a failure to even ask is the only thing to report here.

@@ -202,6 +202,20 @@ impl Registry {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .insert(entry.id.clone(), entry.clone());
+        if entry.disconnected {
+            // No supervisor is started for it: nothing can attempt a connection, at a start, a
+            // drop or an edit. It is said to be stopped; `reconnect` links it again.
+            self.inner
+                .fleet
+                .host_upserted(
+                    entry,
+                    FleetLink::Remote {
+                        state: LinkState::Stopped,
+                    },
+                )
+                .await;
+            return Ok(());
+        }
         // The fleet must know the host before its first link state arrives.
         self.inner
             .fleet
@@ -293,6 +307,7 @@ impl Registry {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let mut entry = entry;
@@ -341,6 +356,7 @@ impl Registry {
             entry.pinned = old.pinned.clone();
         }
         entry.signed_out = old.signed_out;
+        entry.disconnected = old.disconnected;
         self.inner.store.put_host(entry.clone()).await?;
         if entry.kind != old.kind {
             self.unlink(&entry.id).await;
@@ -358,15 +374,7 @@ impl Registry {
                 .write()
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(entry.id.clone(), entry.clone());
-            let state = self
-                .inner
-                .hub
-                .link(&entry.id)
-                .map(|s| s.current_state())
-                .unwrap_or(LinkState::Connecting {
-                    stage: None,
-                    since_ms: 0,
-                });
+            let state = self.link_state(&entry.id);
             self.inner
                 .fleet
                 .host_upserted(entry.clone(), FleetLink::Remote { state })
@@ -409,6 +417,9 @@ impl Registry {
     /// (so no concurrent edit is lost) and awaited, and the fleet is told of it.
     pub async fn reconnect(&self, id: &HostId) -> Result<(), MarsadError> {
         let _edit = self.inner.edits.lock().await;
+        if let Some(entry) = self.get(id).filter(|h| h.disconnected) {
+            return self.connect_again(entry).await;
+        }
         if self.inner.hub.link(id).is_none() {
             return Err(MarsadError::NotFound {
                 what: format!("link to {id}"),
@@ -442,6 +453,62 @@ impl Registry {
                 what: format!("link to {id}"),
             })
         }
+    }
+
+    /// Link a disconnected host again, as the user's ask: the stored flag (and a sign-out) is
+    /// cleared, then the first attempt may ask the user as any connect does. Called under the
+    /// edits lock.
+    async fn connect_again(&self, mut entry: HostEntry) -> Result<(), MarsadError> {
+        let id = entry.id.clone();
+        entry.disconnected = false;
+        entry.signed_out = false;
+        self.inner.store.put_host(entry.clone()).await?;
+        self.inner.masters.set_signed_out(&id, false);
+        self.inner.prompts.arm(&id);
+        if let Err(e) = self.link(entry).await {
+            self.inner.prompts.forget(&id);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// `hosts.disconnect`: stop the host's link and keep the host. The supervisor is stopped
+    /// (its task ends, no attempt follows: [`Hub::remove_link`] waits for it), its feed ends, and
+    /// the flag is stored first so that nothing links it again. A shared ssh connection (if any)
+    /// stays open: it is the sign-out's to end. The local host has no link to stop.
+    pub async fn disconnect(&self, id: &HostId) -> Result<(), MarsadError> {
+        let _edit = self.inner.edits.lock().await;
+        let mut entry = self.get(id).ok_or_else(|| MarsadError::NotFound {
+            what: format!("host {id}"),
+        })?;
+        if entry.id == self.inner.local.id || matches!(entry.kind, HostKind::Local) {
+            return Err(MarsadError::invalid(
+                "the local host cannot be disconnected",
+            ));
+        }
+        if entry.disconnected {
+            return Ok(());
+        }
+        entry.disconnected = true;
+        self.inner.store.put_host(entry.clone()).await?;
+        self.unlink(id).await;
+        self.inner.prompts.forget(id);
+        self.inner
+            .entries
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(entry.id.clone(), entry.clone());
+        self.inner
+            .fleet
+            .host_upserted(
+                entry.clone(),
+                FleetLink::Remote {
+                    state: LinkState::Stopped,
+                },
+            )
+            .await;
+        changed(&entry, HostChange::Updated);
+        Ok(())
     }
 
     /// `hosts.pin`: connect `id` to its known node `node` (by key), or to whichever node its
@@ -564,14 +631,16 @@ impl Registry {
 
     /// The state of `id`'s link as the fleet shows it.
     fn link_state(&self, id: &HostId) -> LinkState {
-        self.inner
-            .hub
-            .link(id)
-            .map(|s| s.current_state())
-            .unwrap_or(LinkState::Connecting {
-                stage: None,
-                since_ms: 0,
-            })
+        if let Some(sup) = self.inner.hub.link(id) {
+            return sup.current_state();
+        }
+        if self.get(id).is_some_and(|h| h.disconnected) {
+            return LinkState::Stopped;
+        }
+        LinkState::Connecting {
+            stage: None,
+            since_ms: 0,
+        }
     }
 
     async fn learned(&self, l: Learned) -> Result<(), MarsadError> {
@@ -738,6 +807,7 @@ mod tests {
             local_files: false,
             shared_connection: true,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let n = |key: &str, address: Option<&str>| marsad_proto::hosts::NodeInfo {
@@ -799,6 +869,41 @@ mod tests {
         }
     }
 
+    /// Counts the attempts to connect, and wakes a waiter on each one. Attempts are allowed
+    /// (`hold` says no), and an attempt parks until its link is stopped.
+    struct Counting {
+        connects: Arc<std::sync::atomic::AtomicUsize>,
+        woke: Arc<tokio::sync::Notify>,
+    }
+
+    impl Counting {
+        fn new() -> Arc<Counting> {
+            Arc::new(Counting {
+                connects: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+                woke: Arc::new(tokio::sync::Notify::new()),
+            })
+        }
+
+        fn count(&self) -> usize {
+            self.connects.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl wasit_control::LinkConnector for Counting {
+        async fn connect(
+            &self,
+            _spec: &HostSpec,
+            _opts: ClientOptions,
+            _attempt: Attempt,
+        ) -> Result<ControlClient, ConnectError> {
+            self.connects
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.woke.notify_one();
+            std::future::pending().await
+        }
+    }
+
     struct Harness {
         registry: Registry,
         // Read by the Unix-only tests (a Unix socket stands in for a master).
@@ -810,16 +915,29 @@ mod tests {
     }
 
     async fn harness(name: &str) -> Harness {
+        harness_with(name, Arc::new(Parked)).await
+    }
+
+    async fn harness_with(name: &str, connector: Arc<dyn wasit_control::LinkConnector>) -> Harness {
         let dir = std::env::temp_dir().join(format!("mrs-hosts-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = Store::open(dir.join("store")).await.unwrap();
+        start(&store, &dir, connector).await
+    }
+
+    /// A registry on `store`, as a hub start makes one: its own fleet, prompts and hub.
+    async fn start(
+        store: &Store,
+        dir: &std::path::Path,
+        connector: Arc<dyn wasit_control::LinkConnector>,
+    ) -> Harness {
         let fleet = Fleet::spawn();
         let prompts = Prompts::new(fleet.clone());
         let masters = Masters::new(dir.join("ssh"));
         masters.prepare().await.unwrap();
         let hub = Hub::new(
             HubConfig::new(Hello::new("test", "hub", "hub")),
-            Arc::new(Parked),
+            connector,
             None,
         );
         let local = HostEntry {
@@ -835,6 +953,7 @@ mod tests {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let (_learned_tx, learned_rx) = mpsc::channel(8);
@@ -856,8 +975,8 @@ mod tests {
             registry,
             masters,
             fleet,
-            store,
-            dir,
+            store: store.clone(),
+            dir: dir.to_path_buf(),
         }
     }
 
@@ -1036,6 +1155,105 @@ mod tests {
             !fleet_host(&h.fleet, &id).await.host.signed_out,
             "the fleet is told the sign-out is cleared"
         );
+        let _ = std::fs::remove_dir_all(&h.dir);
+    }
+
+    fn is_stopped(link: &FleetLink) -> bool {
+        matches!(
+            link,
+            FleetLink::Remote {
+                state: LinkState::Stopped
+            }
+        )
+    }
+
+    /// Disconnect stops the link: the supervisor is gone and no attempt follows. The host stays,
+    /// an edit cannot link it again, and reconnect links it and makes the attempt.
+    #[tokio::test]
+    async fn a_disconnected_host_has_no_link_until_the_user_connects_it_again() {
+        let counting = Counting::new();
+        let h = harness_with("disconnect", counting.clone()).await;
+        let id = add_ssh(&h, "box").await;
+        counting.woke.notified().await;
+        assert_eq!(counting.count(), 1, "the first attempt connects it");
+
+        h.registry.disconnect(&id).await.unwrap();
+        assert!(
+            h.registry.hub().link(&id).is_none(),
+            "the link is stopped and removed: no supervisor is left to retry"
+        );
+        let before = counting.count();
+        assert!(stored_host(&h.store, &id).await.disconnected);
+        assert!(is_stopped(&fleet_host(&h.fleet, &id).await.link));
+        assert_eq!(h.registry.get(&id).map(|e| e.disconnected), Some(true));
+
+        // The user's edit copies the entry it was shown, from before the disconnect.
+        let mut stale_copy = h.registry.get(&id).unwrap();
+        stale_copy.disconnected = false;
+        stale_copy.name = "renamed".into();
+        h.registry.update(stale_copy).await.unwrap();
+        assert!(
+            h.registry.hub().link(&id).is_none(),
+            "an edit does not link it"
+        );
+        assert!(
+            stored_host(&h.store, &id).await.disconnected,
+            "nor clears the flag"
+        );
+        assert_eq!(
+            counting.count(),
+            before,
+            "no attempt followed the disconnect"
+        );
+
+        h.registry.reconnect(&id).await.unwrap();
+        counting.woke.notified().await;
+        assert_eq!(counting.count(), before + 1, "reconnect makes the attempt");
+        assert!(
+            !stored_host(&h.store, &id).await.disconnected,
+            "reconnect clears the flag"
+        );
+        assert!(!is_stopped(&fleet_host(&h.fleet, &id).await.link));
+        let _ = std::fs::remove_dir_all(&h.dir);
+    }
+
+    /// The flag is stored: a hub that starts again finds the host disconnected, starts no link
+    /// for it and makes no attempt, until the user connects it.
+    #[tokio::test]
+    async fn a_disconnect_survives_a_registry_restart() {
+        let first = Counting::new();
+        let h = harness_with("disconnect-restart", first.clone()).await;
+        let id = add_ssh(&h, "box").await;
+        first.woke.notified().await;
+        h.registry.disconnect(&id).await.unwrap();
+        drop(h.registry);
+
+        let second = Counting::new();
+        let h2 = start(&h.store, &h.dir, second.clone()).await;
+        assert!(h2.registry.get(&id).unwrap().disconnected);
+        assert!(
+            h2.registry.hub().link(&id).is_none(),
+            "no link after the restart"
+        );
+        assert!(is_stopped(&fleet_host(&h2.fleet, &id).await.link));
+        assert_eq!(second.count(), 0, "no attempt after the restart");
+
+        h2.registry.reconnect(&id).await.unwrap();
+        second.woke.notified().await;
+        assert_eq!(second.count(), 1, "the user's connect is the first attempt");
+        let _ = std::fs::remove_dir_all(&h.dir);
+    }
+
+    #[tokio::test]
+    async fn the_local_host_cannot_be_disconnected_and_a_second_disconnect_changes_nothing() {
+        let counting = Counting::new();
+        let h = harness_with("disconnect-local", counting.clone()).await;
+        let local = h.registry.local().id.clone();
+        assert!(h.registry.disconnect(&local).await.is_err());
+        let id = add_ssh(&h, "box").await;
+        h.registry.disconnect(&id).await.unwrap();
+        h.registry.disconnect(&id).await.unwrap();
+        assert!(stored_host(&h.store, &id).await.disconnected);
         let _ = std::fs::remove_dir_all(&h.dir);
     }
 }

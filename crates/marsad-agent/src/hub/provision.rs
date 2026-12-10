@@ -2155,6 +2155,7 @@ mod tests {
             local_files: false,
             shared_connection: true,
             signed_out: false,
+            disconnected: false,
             machine: None,
         }
     }
@@ -2544,6 +2545,7 @@ mod tests {
             local_files: false,
             shared_connection: false,
             signed_out: true,
+            disconnected: false,
             machine: None,
         };
         let entries: Entries = Arc::new(RwLock::new(HashMap::from([(id.clone(), entry.clone())])));
@@ -2782,6 +2784,7 @@ mod tests {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let (connector, prompts) = connector_for(entry, &dir);
@@ -3133,6 +3136,7 @@ mod tests {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
         };
         let spec = HostSpec::new(entry.id.clone());

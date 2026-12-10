@@ -42,7 +42,7 @@ export function createBackend(search = typeof location !== "undefined" ? locatio
     const stage = conn === "1" ? "Sending the Marsad helper to pi-runner (3145728 of 9437184 bytes)" : conn;
     backend.setLink("pi", { state: "connecting", stage, since_ms: backend.opts.now() - 42_000 });
   }
-  // ?waiting=2 puts a second host (hetzner-ax41) into the held sign-in state (for multi-host SignInStrip checks).
+  // ?waiting=2 puts a second host (hetzner-ax41) into the held sign-in state (for multi-host sign-in checks).
   if (q.get("waiting") === "2") {
     backend.markInteractive("hz");
     backend.dropLink("hz", "connection reset by peer");

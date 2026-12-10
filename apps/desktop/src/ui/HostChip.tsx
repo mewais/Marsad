@@ -59,7 +59,7 @@ export function ConnState({ host, short }: { host: Pick<HostView, "link" | "auth
   const st = host.link.link === "remote" ? host.link.state : undefined;
   const connectingWithStage = !short && st?.state === "connecting" && v.key === "connecting" && !!st.stage;
   const label =
-    short || v.key === "auth_needed" || v.key === "failed" || v.key === "connecting" ? v.word
+    short || v.key === "auth_needed" || v.key === "failed" || v.key === "connecting" || v.key === "stopped" ? v.word
     : v.detail.split(" · ")[0];
   const tip = st?.state === "connecting" && st.stage ? st.stage : undefined;
   return (
