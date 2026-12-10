@@ -4671,7 +4671,7 @@ dependencies = [
 [[package]]
 name = "wasit-claude"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "serde_json",
  "wasit-core",
@@ -4680,7 +4680,7 @@ dependencies = [
 [[package]]
 name = "wasit-codex"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "serde_json",
  "wasit-core",
@@ -4689,7 +4689,7 @@ dependencies = [
 [[package]]
 name = "wasit-control"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "async-trait",
  "fastrand",
@@ -4709,7 +4709,7 @@ dependencies = [
 [[package]]
 name = "wasit-core"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "base64 0.22.1",
  "fastrand",
@@ -4721,7 +4721,7 @@ dependencies = [
 [[package]]
 name = "wasit-diag"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "serde",
  "serde_json",
@@ -4734,7 +4734,7 @@ dependencies = [
 [[package]]
 name = "wasit-opencode"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "getrandom 0.4.3",
  "serde_json",
@@ -4745,7 +4745,7 @@ dependencies = [
 [[package]]
 name = "wasit-process"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "libc",
  "tokio",
@@ -4755,7 +4755,7 @@ dependencies = [
 [[package]]
 name = "wasit-runtime"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4781,7 +4781,7 @@ dependencies = [
 [[package]]
 name = "wasit-shim"
 version = "0.1.0"
-source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#a884641a6a3f89d7b37a04a3b08d2f7968c7f105"
+source = "git+https://github.com/mewais/Wasit?branch=layer2-sessions#39f08852482cb6d363e383b0a57a6b323879f35b"
 dependencies = [
  "futures-core",
  "libc",
