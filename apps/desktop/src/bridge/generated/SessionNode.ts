@@ -9,6 +9,8 @@ export type SessionNode = {
  */
 key: string, 
 /**
- * The node's host name, as its owner record names it (the key when there is none).
+ * The node's host name, as its owner record or machine record names it. `None` when neither
+ * names it: the machine key is never substituted here (it is `key`'s job alone), so a reader
+ * that wants a display name must say "another machine" itself. Omitted on the wire when unknown.
  */
-hostname: string, };
+hostname?: string | null, };

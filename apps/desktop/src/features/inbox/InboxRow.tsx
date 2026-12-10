@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { agoShort, money } from "../../lib/format";
 import { Button, DriverBadge, HostChip, ConnState, Icon, StatusPill } from "../../ui";
-import { isElsewhere, linkView, phaseWord, placementWords, useDriver, useHost, useRenderProbe, useSessionView } from "../../state";
+import { isElsewhere, linkView, phaseWord, placementTitle, placementWords, useDriver, useHost, useRenderProbe, useSessionView } from "../../state";
 import { Gate } from "../gates/Gate";
 import { ContinueButton, DoneActions, FailedActions, NewDot, SwitchNodeButton, WorkstreamTag } from "../common/SessionBits";
 import type { SessionKey } from "../../bridge/wire";
@@ -27,7 +27,7 @@ export const InboxRow = memo(function InboxRow({ sessionKey, selected, onSelect,
   return (
     <div className={`ibx-item${selected ? " sel" : ""}`} role="listitem" data-session={v.key} data-status={v.status} data-stale={v.stale ? "" : undefined} aria-current={selected ? "true" : undefined}>
       <div className="ibx-row" onClick={activate} onDoubleClick={() => onOpen(v.key)}>
-        <div><StatusPill status={v.status} label={placementWords(v) ?? phaseWord(v)} stale={v.stale} />{v.stale ? <div className="lk">last known</div> : null}</div>
+        <div className="ibx-st"><StatusPill status={v.status} label={placementWords(v) ?? phaseWord(v)} title={placementTitle(v)} stale={v.stale} />{v.stale ? <div className="lk">last known</div> : null}</div>
         <div className="sn">
           <div className="t">
             {v.unseen ? <NewDot /> : null}

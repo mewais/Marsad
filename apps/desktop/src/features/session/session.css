@@ -1,9 +1,10 @@
 /* Session view. */
-.sd-head{padding:12px 20px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px;background:var(--paper)}
-.crumbs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-3)}
+.sd-head{padding:12px 20px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px;background:var(--paper);min-width:0}
+.crumbs{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-3);min-width:0;flex-wrap:wrap}
 .crumbs a{color:var(--fg-2);text-decoration:none;cursor:pointer} .crumbs a:hover{color:var(--fg)}
-.sd-title{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
-.sd-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.sd-title{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-width:0}
+.sd-title .h1{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.sd-acts{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto;min-width:0;max-width:100%}
 .sd-meta{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--fg-2)}
 .sd-meta .kv{display:inline-flex;align-items:center;gap:6px}
 .ctx{display:inline-flex;align-items:center;gap:6px}
@@ -119,7 +120,7 @@
 .kvl dt{color:var(--fg-3)} .kvl dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .jump{display:flex;flex-direction:column;gap:6px}
 .jump a{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:var(--r2);border:1px solid var(--needs-line);background:var(--needs-bg);font-size:12px;color:var(--fg);text-decoration:none;cursor:pointer}
-.sd-title input.rename{background:var(--sunken);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--fg);min-width:320px}
+.sd-title input.rename{background:var(--sunken);border:1px solid var(--line);border-radius:6px;padding:2px 8px;color:var(--fg);min-width:min(320px,100%);max-width:100%}
 .sd-stale,.sd-forked{margin:0 -20px;padding-block:6px}
 .sd-forked a{color:inherit;font-weight:500;text-decoration:underline;text-underline-offset:2px}
 .sd-forked a:hover{color:var(--fg)}

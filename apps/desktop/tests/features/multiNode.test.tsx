@@ -2,7 +2,8 @@ import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { PLACED_SPECS, UNKNOWN_SPECS } from "../../src/bridge/fixture/placed";
-import { SPECS } from "../../src/bridge/fixture/sessions";
+import { SPECS, type Spec } from "../../src/bridge/fixture/sessions";
+import { placementTitle, placementWords } from "../../src/state";
 import { quietBackend, renderApp, sessionByName } from "../helpers";
 
 /** The fixture with the two sessions that live on the host's other nodes. */
@@ -137,5 +138,75 @@ describe("multi-node hosts", () => {
     await user.click(within(card).getByRole("button", { name: "Connect to any node" }));
     await waitFor(() => expect(backend.requests.filter((q) => q.method === "hosts.pin")).toHaveLength(1));
     expect(backend.requests.find((q) => q.method === "hosts.pin")?.params).toEqual({ id: "hz", node: null });
+  });
+
+  it("placement_label_has_title_with_full_text", async () => {
+    const backend = quietBackend({ specs: [...SPECS, ...PLACED_SPECS, ...UNKNOWN_SPECS] });
+    const running = sessionByName(backend, "narval-training-sweep");
+    const stopped = sessionByName(backend, "narval-bench-notes");
+    const unknown = sessionByName(backend, "shared-home-old-run");
+
+    await renderApp("/inbox", backend);
+    for (const [s, full] of [
+      [running, "Running on narval2"],
+      [stopped, "Stopped on narval"],
+      [unknown, "From sharedvm02 · state unknown"],
+    ] as const) {
+      const pill = row(s.key).querySelector(".st") as HTMLElement;
+      expect(pill).toHaveTextContent(full);
+      expect(pill).toHaveAttribute("title", full);
+    }
+
+    cleanup();
+    await renderApp(`/session/${unknown.host}/${unknown.id}`, backend);
+    await screen.findByRole("heading", { name: "shared-home-old-run" });
+    const headerPill = document.querySelector(".sd-title .st") as HTMLElement;
+    expect(headerPill).toHaveTextContent("From sharedvm02 · state unknown");
+    expect(headerPill).toHaveAttribute("title", "From sharedvm02 · state unknown");
+  });
+
+  it("unknown_host_shows_another_machine_not_key", async () => {
+    const rawKey = "79094bf5d0a1eba3";
+    const rawSpec: Spec = {
+      n: 67,
+      name: "raw-key-remote-worker",
+      driver: "claude",
+      host: "hz",
+      proj: "marsad",
+      branch: "exp/raw-key",
+      agoMin: 1,
+      cost: 0.45,
+      kind: "working",
+      line: "Running remote job without hostname",
+      placement: "elsewhere",
+      node: { key: rawKey },
+    };
+    const backend = quietBackend({ specs: [...SPECS, rawSpec] });
+    const s = sessionByName(backend, "raw-key-remote-worker");
+
+    await renderApp("/inbox", backend);
+    const inboxPill = row(s.key).querySelector(".st") as HTMLElement;
+    expect(inboxPill).toHaveTextContent("Running on another machine");
+    expect(inboxPill.textContent).not.toContain(rawKey);
+    expect(inboxPill).toHaveAttribute("title", `Running on another machine (machine ${rawKey})`);
+
+    cleanup();
+    await renderApp(`/session/${s.host}/${s.id}`, backend);
+    await screen.findByRole("heading", { name: "raw-key-remote-worker" });
+    const headerPill = document.querySelector(".sd-title .st") as HTMLElement;
+    expect(headerPill).toHaveTextContent("Running on another machine");
+    expect(headerPill.textContent).not.toContain(rawKey);
+    expect(headerPill).toHaveAttribute("title", `Running on another machine (machine ${rawKey})`);
+
+    // Direct checks: with no hostname (the backend sends none) every placement kind says "another machine", and the key
+    // appears in the tooltip only, as "(machine <key>)".
+    expect(placementWords({ placement: "elsewhere", onNode: "", moved: null })).toBe("Running on another machine");
+    expect(placementWords({ placement: "stopped_elsewhere", onNode: "", moved: null })).toBe("Stopped on another machine");
+    expect(placementWords({ placement: "unknown_elsewhere", onNode: "", moved: null })).toBe("From another machine · state unknown");
+    expect(placementWords({ placement: "local", onNode: "", moved: { key: rawKey, id: "s1", hostname: "" } })).toBe("Continued on another machine");
+    expect(placementTitle({ placement: "elsewhere", onNode: "", onNodeKey: rawKey, moved: null })).toBe(`Running on another machine (machine ${rawKey})`);
+    expect(placementTitle({ placement: "local", onNode: "", moved: { key: rawKey, id: "s1", hostname: "" } })).toBe(`Continued on another machine (machine ${rawKey})`);
+    // A known hostname is shown as is, with no key in the tooltip.
+    expect(placementTitle({ placement: "elsewhere", onNode: "narval3", onNodeKey: rawKey, moved: null })).toBe("Running on narval3");
   });
 });

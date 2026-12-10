@@ -249,16 +249,44 @@ export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | und
 /** Whether the session belongs to another node than the one this host serves. */
 export const isElsewhere = (v: Pick<SessionView, "placement">): boolean => v.placement !== "local";
 
+/** The trimmed host name, or undefined when the backend named none (it sends no hostname then, never the key). */
+function knownHostname(hostname: string | undefined | null): string | undefined {
+  const h = hostname?.trim() ?? "";
+  return h.length > 0 ? h : undefined;
+}
+
+/** Display name for a sibling node: its hostname when the backend names one, else "another machine". */
+export function placementNodeLabel(hostname: string | undefined | null): string {
+  return knownHostname(hostname) ?? "another machine";
+}
+
 /**
  * "Running on narval3" / "Stopped on narval3" for a session that lives on another node; undefined for a local one. The
  * words name where the session is; they never say it is lost or dead.
  */
 export function placementWords(v: Pick<SessionView, "placement" | "onNode" | "moved">): string | undefined {
-  if (v.moved) return `Continued on ${v.moved.hostname}`;
-  if (v.placement === "elsewhere") return `Running on ${v.onNode || "another node"}`;
-  if (v.placement === "stopped_elsewhere") return `Stopped on ${v.onNode || "another node"}`;
-  if (v.placement === "unknown_elsewhere") return `From ${v.onNode || "another machine"} · state unknown`;
+  if (v.moved) return `Continued on ${placementNodeLabel(v.moved.hostname)}`;
+  if (v.placement === "elsewhere") return `Running on ${placementNodeLabel(v.onNode)}`;
+  if (v.placement === "stopped_elsewhere") return `Stopped on ${placementNodeLabel(v.onNode)}`;
+  if (v.placement === "unknown_elsewhere") return `From ${placementNodeLabel(v.onNode)} · state unknown`;
   return undefined;
+}
+
+/**
+ * Full placement text for the `title` tooltip: matches `placementWords`; when no hostname is known (so the label says
+ * "another machine") the machine key follows as "(machine <key>)".
+ */
+export function placementTitle(v: Pick<SessionView, "placement" | "onNode" | "moved"> & { onNodeKey?: string }): string | undefined {
+  const words = placementWords(v);
+  if (!words) return undefined;
+  if (v.moved) {
+    if (knownHostname(v.moved.hostname)) return words;
+    const key = v.moved.key?.trim() ?? "";
+    return key ? `${words} (machine ${key})` : words;
+  }
+  if (knownHostname(v.onNode)) return words;
+  const key = v.onNodeKey?.trim() ?? "";
+  return key ? `${words} (machine ${key})` : words;
 }
 
 /**
@@ -267,9 +295,9 @@ export function placementWords(v: Pick<SessionView, "placement" | "onNode" | "mo
  */
 export function placementBlock(v: Pick<SessionView, "placement" | "onNode">): string | null {
   // A session from another machine sharing this home, with no record of where it runs: read-only, and nothing says it runs.
-  if (v.placement === "unknown_elsewhere") return `From ${v.onNode || "another machine"} · state unknown — open it there`;
+  if (v.placement === "unknown_elsewhere") return `From ${placementNodeLabel(v.onNode)} · state unknown — open it there`;
   if (v.placement !== "elsewhere") return null;
-  return `Runs on ${v.onNode || "another node"} — switch node to control`;
+  return `Runs on ${placementNodeLabel(v.onNode)} — switch node to control`;
 }
 
 /** Picker options for models the CLI reports; a model shown by its bare id is set in mono. */

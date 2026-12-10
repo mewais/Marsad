@@ -4,7 +4,7 @@ import { money } from "../../lib/format";
 import { Link, sessionPath, useNavigate } from "../../router";
 import { isTyping } from "../../shortcuts/registry";
 import { useShortcut } from "../../shortcuts/useShortcut";
-import { backgroundWords, canInterrupt, endPendingKey, escapeInterrupts, interruptPendingKey, interruptWords, notContinuableWords, phaseWord, placementWords, runningSubagents, selectView, useActions, useApi, useApp, useAppState, useDeveloperMode, useDriver, useHost, usePending, useSessionReach, useSessionView } from "../../state";
+import { backgroundWords, canInterrupt, endPendingKey, escapeInterrupts, interruptPendingKey, interruptWords, notContinuableWords, phaseWord, placementTitle, placementWords, runningSubagents, selectView, useActions, useApi, useApp, useAppState, useDeveloperMode, useDriver, useHost, usePending, useSessionReach, useSessionView } from "../../state";
 import { Button, ConfirmDialog, ConnState, DriverBadge, EmptyState, ErrorBoundary, HostChip, Icon, IconButton, Skeleton, StatusPill, Tabs, useEscape } from "../../ui";
 import { toast } from "../../ui/toast";
 import { ContinuedLink, ContinueButton } from "../common/SessionBits";
@@ -126,6 +126,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
   const mins = Math.max(1, Math.round((Date.now() - snap.created_at_ms) / 60000));
   const slowStart = snap.slow_start;
   const pillLabel = v.catchingUp ? "Catching up" : placementWords(v) ?? (v.status === "needs" && gates.length ? `Waiting for you · ${gateSummary(gates.map((g) => g.gate.gate_type))}` : v.backgroundOnly ? backgroundWords(v.backgroundOnly) : phaseWord(v, slowStart));
+  const pillTitle = v.catchingUp ? pillLabel : placementTitle(v) ?? (slowStart && v.phase === "starting" ? STILL_STARTING_HINT : pillLabel);
   const cont = v.cont;
 
   return (
@@ -146,7 +147,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
             <h1 className="h1" title={snap.display_name ? `First prompt: ${snap.title ?? ""}` : undefined}>{v.name}</h1>
           )}
           {renaming == null ? <IconButton icon="edit" label="Rename session" disabled={!!reach} title={reach ?? "Rename session"} onClick={() => setRenaming(snap.display_name ?? "")} /> : null}
-          <span title={slowStart && v.phase === "starting" ? STILL_STARTING_HINT : undefined}><StatusPill status={v.status} label={pillLabel} stale={v.stale} /></span>{v.stale ? <span className="lk">last known</span> : null}
+          <StatusPill status={v.status} label={pillLabel} title={pillTitle} stale={v.stale} />{v.stale ? <span className="lk">last known</span> : null}
           <div className="sd-acts">
             {/* Nothing is known of a session from another machine sharing the home: read-only, no controls. */}
             {v.placement === "unknown_elsewhere" ? null : cont.kind === "running" ? (

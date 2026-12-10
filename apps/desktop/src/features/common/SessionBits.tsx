@@ -1,7 +1,7 @@
 import { Button, Icon, Kbd } from "../../ui";
 import { sessionKey } from "../../bridge/wire";
 import { Link, sessionPath, useNavigate } from "../../router";
-import { continuePendingKey, notContinuableWords, pinPendingKey, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
+import { continuePendingKey, notContinuableWords, pinPendingKey, placementNodeLabel, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
 
 export function WorkstreamTag({ name }: { name: string }) {
   return (
@@ -100,7 +100,7 @@ export function ContinuedLink({ view }: { view: SessionView }) {
   const known = host.nodes.some((n) => n.key === moved.key);
   return (
     <Button size="sm" variant="ghost" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, known ? moved.key : null, host.name)}>
-      on {moved.hostname} — switch node
+      on {placementNodeLabel(moved.hostname)} — switch node
     </Button>
   );
 }
@@ -116,7 +116,7 @@ export function SwitchNodeButton({ view, label }: { view: SessionView; label?: s
   const pending = usePending(pinPendingKey(view.host)) === "pending";
   if (view.placement !== "elsewhere" || !host) return null;
   const known = host.nodes.some((n) => n.key === view.onNodeKey);
-  const name = view.onNode || "another node";
+  const name = placementNodeLabel(view.onNode);
   return known ? (
     <Button size="sm" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, view.onNodeKey, host.name)}>
       {label ?? `Switch to ${name}`}

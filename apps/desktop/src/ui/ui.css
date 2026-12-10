@@ -20,7 +20,9 @@ kbd{font-family:var(--f-mono);font-size:10.5px;padding:1px 5px;border-radius:4px
 .iconbtn:hover{background:var(--surface-2);color:var(--fg)}
 .iconbtn .dotn{position:absolute;top:2px;right:2px;min-width:14px;height:14px;border-radius:7px;background:var(--needs);color:var(--on-needs);font-size:9.5px;font-weight:700;display:grid;place-items:center;padding:0 3px}
 
-.st{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px 0 6px;border-radius:11px;font-size:11.5px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+.st{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px 0 6px;border-radius:11px;font-size:11.5px;font-weight:600;white-space:nowrap;border:1px solid transparent;max-width:min(240px,100%);min-width:0;overflow:hidden}
+.st>.i{flex:none}
+.st-l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .st.needs{color:var(--needs);background:var(--needs-bg);border-color:var(--needs-line)}
 .st.failed{color:var(--failed);background:var(--failed-bg);border-color:var(--failed-line)}
 .st.done{color:var(--done);background:var(--done-bg);border-color:var(--done-line)}
