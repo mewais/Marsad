@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { PLACED_SPECS, UNKNOWN_SPECS } from "../../src/bridge/fixture/placed";
 import { SPECS, type Spec } from "../../src/bridge/fixture/sessions";
-import { placementTitle, placementWords } from "../../src/state";
+import { placementNote, placementTitle, placementWords } from "../../src/state";
 import { quietBackend, renderApp, sessionByName } from "../helpers";
 
 /** The fixture with the two sessions that live on the host's other nodes. */
@@ -25,14 +25,14 @@ describe("multi-node hosts", () => {
     const s = sessionByName(backend, "narval-training-sweep");
     await renderApp("/inbox", backend);
     const r = row(s.key);
-    expect(within(r).getByText("Running on narval2")).toBeInTheDocument();
+    expect(within(r).getByTestId("placement-note")).toHaveTextContent("Runs on narval2 — read-only here");
     expect(within(r).getByRole("button", { name: "Switch to narval2" })).toBeInTheDocument();
     expect(r.textContent).not.toMatch(/lost|dead/i);
 
     cleanup();
     await renderApp(`/session/${s.host}/${s.id}`, backend);
     await screen.findByRole("heading", { name: "narval-training-sweep" });
-    expect(screen.getByText("Running on narval2")).toBeInTheDocument();
+    expect(screen.getAllByText("Runs on narval2 — read-only here").length).toBeGreaterThan(0);
     const box = screen.getByRole("textbox", { name: "Message" });
     expect(box).toBeDisabled();
     expect(box).toHaveAttribute("placeholder", "Runs on narval2 — switch node to control");
@@ -51,7 +51,7 @@ describe("multi-node hosts", () => {
     const s = sessionByName(backend, "narval-bench-notes");
     await renderApp("/inbox", backend);
     const r = row(s.key);
-    expect(within(r).getByText("Stopped on narval")).toBeInTheDocument();
+    expect(within(r).getByTestId("placement-note")).toHaveTextContent("Stopped on narval");
     expect(within(r).queryByRole("button", { name: "Switch to narval" })).toBeNull();
     expect(r.textContent).not.toMatch(/lost|dead/i);
 
@@ -59,7 +59,7 @@ describe("multi-node hosts", () => {
     cleanup();
     await renderApp(`/session/${s.host}/${s.id}`, backend);
     await screen.findByRole("heading", { name: "narval-bench-notes" });
-    expect(screen.getByText("Stopped on narval")).toBeInTheDocument();
+    expect(screen.getByTestId("placement-note")).toHaveTextContent("Stopped on narval");
     expect(screen.getByRole("button", { name: "Continue here" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
     expect(screen.getByTestId("composer-elsewhere")).toHaveTextContent("Stopped on narval. Continue it here to send messages.");
@@ -77,21 +77,22 @@ describe("multi-node hosts", () => {
     const named = sessionByName(backend, "shared-home-old-run");
     const unnamed = sessionByName(backend, "shared-home-unnamed");
     await renderApp("/inbox", backend);
-    for (const [s, words] of [[named, "From sharedvm02 · state unknown"], [unnamed, "From another machine · state unknown"]] as const) {
+    for (const [s, words] of [[named, "From sharedvm02 sharing this home"], [unnamed, "From another machine sharing this home"]] as const) {
       const r = row(s.key);
-      expect(within(r).getByText(words)).toBeInTheDocument();
-      expect(r.textContent).not.toMatch(/running|lost/i);
-      expect(within(r).queryByRole("button", { name: /Switch to|Continue|Delete/ })).toBeNull();
+      expect(within(r).getByTestId("placement-note")).toHaveTextContent(words);
+      expect(r.textContent).not.toMatch(/lost/i);
+      // Only the takeover (behind a confirmation) is offered: nothing says where it runs, so nothing to switch to.
+      expect(within(r).queryByRole("button", { name: /Switch to|^Continue here$|Delete/ })).toBeNull();
     }
 
     cleanup();
     await renderApp(`/session/${named.host}/${named.id}`, backend);
     await screen.findByRole("heading", { name: "shared-home-old-run" });
-    expect(screen.getByText("From sharedvm02 · state unknown")).toBeInTheDocument();
+    expect(screen.getByTestId("placement-note")).toHaveTextContent("From sharedvm02 sharing this home");
     const box = screen.getByRole("textbox", { name: "Message" });
     expect(box).toBeDisabled();
-    expect(screen.getByTestId("composer-elsewhere")).toHaveTextContent("From sharedvm02 · state unknown — open it there");
-    for (const name of [/Switch to/, /^Delete$/, /End session/, /Interrupt/, /Continue/]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByTestId("composer-elsewhere")).toHaveTextContent("From sharedvm02 sharing this home — state unknown here");
+    for (const name of [/Switch to/, /^Delete$/, /End session/, /Interrupt/, /^Continue( here)?$/]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(document.body.textContent).not.toMatch(/running on|lost/i);
     // The transcript stays readable.
     expect(screen.getAllByText(/Left over from sharedvm02|Starting on/).length).toBeGreaterThan(0);
@@ -147,13 +148,13 @@ describe("multi-node hosts", () => {
     const unknown = sessionByName(backend, "shared-home-old-run");
 
     await renderApp("/inbox", backend);
-    for (const [s, full] of [
-      [running, "Running on narval2"],
-      [stopped, "Stopped on narval"],
-      [unknown, "From sharedvm02 · state unknown"],
+    for (const [s, short, full] of [
+      [running, "Running", "Runs on narval2 — read-only here"],
+      [stopped, "Stopped", "Stopped on narval"],
+      [unknown, "Unknown", "From sharedvm02 sharing this home"],
     ] as const) {
       const pill = row(s.key).querySelector(".st") as HTMLElement;
-      expect(pill).toHaveTextContent(full);
+      expect(pill).toHaveTextContent(short);
       expect(pill).toHaveAttribute("title", full);
     }
 
@@ -161,8 +162,8 @@ describe("multi-node hosts", () => {
     await renderApp(`/session/${unknown.host}/${unknown.id}`, backend);
     await screen.findByRole("heading", { name: "shared-home-old-run" });
     const headerPill = document.querySelector(".sd-title .st") as HTMLElement;
-    expect(headerPill).toHaveTextContent("From sharedvm02 · state unknown");
-    expect(headerPill).toHaveAttribute("title", "From sharedvm02 · state unknown");
+    expect(headerPill).toHaveTextContent("Unknown");
+    expect(headerPill).toHaveAttribute("title", "From sharedvm02 sharing this home");
   });
 
   it("unknown_host_shows_another_machine_not_key", async () => {
@@ -186,27 +187,31 @@ describe("multi-node hosts", () => {
 
     await renderApp("/inbox", backend);
     const inboxPill = row(s.key).querySelector(".st") as HTMLElement;
-    expect(inboxPill).toHaveTextContent("Running on another machine");
-    expect(inboxPill.textContent).not.toContain(rawKey);
-    expect(inboxPill).toHaveAttribute("title", `Running on another machine (machine ${rawKey})`);
+    expect(inboxPill).toHaveTextContent("Running");
+    expect(within(row(s.key)).getByTestId("placement-note")).toHaveTextContent("Runs on another machine — read-only here");
+    expect(row(s.key).textContent).not.toContain(rawKey);
+    expect(inboxPill).toHaveAttribute("title", `Runs on another machine — read-only here (machine ${rawKey})`);
 
     cleanup();
     await renderApp(`/session/${s.host}/${s.id}`, backend);
     await screen.findByRole("heading", { name: "raw-key-remote-worker" });
     const headerPill = document.querySelector(".sd-title .st") as HTMLElement;
-    expect(headerPill).toHaveTextContent("Running on another machine");
+    expect(headerPill).toHaveTextContent("Running");
     expect(headerPill.textContent).not.toContain(rawKey);
-    expect(headerPill).toHaveAttribute("title", `Running on another machine (machine ${rawKey})`);
+    expect(headerPill).toHaveAttribute("title", `Runs on another machine — read-only here (machine ${rawKey})`);
 
     // Direct checks: with no hostname (the backend sends none) every placement kind says "another machine", and the key
     // appears in the tooltip only, as "(machine <key>)".
-    expect(placementWords({ placement: "elsewhere", onNode: "", moved: null })).toBe("Running on another machine");
-    expect(placementWords({ placement: "stopped_elsewhere", onNode: "", moved: null })).toBe("Stopped on another machine");
-    expect(placementWords({ placement: "unknown_elsewhere", onNode: "", moved: null })).toBe("From another machine · state unknown");
-    expect(placementWords({ placement: "local", onNode: "", moved: { key: rawKey, id: "s1", hostname: "" } })).toBe("Continued on another machine");
-    expect(placementTitle({ placement: "elsewhere", onNode: "", onNodeKey: rawKey, moved: null })).toBe(`Running on another machine (machine ${rawKey})`);
+    expect(placementNote({ placement: "elsewhere", onNode: "", moved: null })).toBe("Runs on another machine — read-only here");
+    expect(placementNote({ placement: "stopped_elsewhere", onNode: "", moved: null })).toBe("Stopped on another machine");
+    expect(placementNote({ placement: "unknown_elsewhere", onNode: "", moved: null })).toBe("From another machine sharing this home");
+    expect(placementNote({ placement: "local", onNode: "", moved: { key: rawKey, id: "s1", hostname: "" } })).toBe("Continued on another machine");
+    // The pill is short and never names the machine.
+    expect(placementWords({ placement: "unknown_elsewhere", moved: null })).toBe("Unknown");
+    expect(placementWords({ placement: "local", moved: { key: rawKey, id: "s1", hostname: "" } })).toBe("Continued");
+    expect(placementTitle({ placement: "elsewhere", onNode: "", onNodeKey: rawKey, moved: null })).toBe(`Runs on another machine — read-only here (machine ${rawKey})`);
     expect(placementTitle({ placement: "local", onNode: "", moved: { key: rawKey, id: "s1", hostname: "" } })).toBe(`Continued on another machine (machine ${rawKey})`);
     // A known hostname is shown as is, with no key in the tooltip.
-    expect(placementTitle({ placement: "elsewhere", onNode: "narval3", onNodeKey: rawKey, moved: null })).toBe("Running on narval3");
+    expect(placementTitle({ placement: "elsewhere", onNode: "narval3", onNodeKey: rawKey, moved: null })).toBe("Runs on narval3 — read-only here");
   });
 });

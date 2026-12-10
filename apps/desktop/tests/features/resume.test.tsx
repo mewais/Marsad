@@ -42,7 +42,7 @@ describe("new session: a conversation that belongs to a Marsad session is that s
     expect(within(dlg).getByLabelText("Name")).toHaveValue("release-notes-1-4");
     await user.click(within(dlg).getByRole("button", { name: /Continue session/ }));
     await waitFor(() => expect(history.store.get()).toBe(`/session/${s.host}/${s.id}`));
-    expect(requests(backend, "sessions.continue").map((r) => r.params)).toEqual([{ id: s.id }]);
+    expect(requests(backend, "sessions.continue").map((r) => r.params)).toEqual([{ id: s.id, takeover: false }]);
     expect(requests(backend, "sessions.launch")).toHaveLength(0);
     expect(backend.sessionIds(s.host).filter((id) => backend.snapshot(s.host, id).native_session_id === "native-14")).toEqual([s.id]);
     expect(backend.snapshot(s.host, s.id).generation).toBe(2);

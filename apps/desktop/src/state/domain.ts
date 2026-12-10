@@ -261,23 +261,35 @@ export function placementNodeLabel(hostname: string | undefined | null): string 
 }
 
 /**
- * "Running on narval3" / "Stopped on narval3" for a session that lives on another node; undefined for a local one. The
- * words name where the session is; they never say it is lost or dead.
+ * The short status pill text for a session of another node ("Running", "Stopped", "Unknown", "Continued"); undefined
+ * for a local one. The pill column is narrow: the node is named in `placementNote`, never here.
  */
-export function placementWords(v: Pick<SessionView, "placement" | "onNode" | "moved">): string | undefined {
-  if (v.moved) return `Continued on ${placementNodeLabel(v.moved.hostname)}`;
-  if (v.placement === "elsewhere") return `Running on ${placementNodeLabel(v.onNode)}`;
-  if (v.placement === "stopped_elsewhere") return `Stopped on ${placementNodeLabel(v.onNode)}`;
-  if (v.placement === "unknown_elsewhere") return `From ${placementNodeLabel(v.onNode)} · state unknown`;
+export function placementWords(v: Pick<SessionView, "placement" | "moved">): string | undefined {
+  if (v.moved) return "Continued";
+  if (v.placement === "elsewhere") return "Running";
+  if (v.placement === "stopped_elsewhere") return "Stopped";
+  if (v.placement === "unknown_elsewhere") return "Unknown";
   return undefined;
 }
 
 /**
- * Full placement text for the `title` tooltip: matches `placementWords`; when no hostname is known (so the label says
+ * Where a session of another node is, naming the node, for the row's note line and the session header sub-line; undefined
+ * for a local one. The words name where the session is; they never say it is lost or dead.
+ */
+export function placementNote(v: Pick<SessionView, "placement" | "onNode" | "moved">): string | undefined {
+  if (v.moved) return `Continued on ${placementNodeLabel(v.moved.hostname)}`;
+  if (v.placement === "elsewhere") return `Runs on ${placementNodeLabel(v.onNode)} — read-only here`;
+  if (v.placement === "stopped_elsewhere") return `Stopped on ${placementNodeLabel(v.onNode)}`;
+  if (v.placement === "unknown_elsewhere") return `From ${placementNodeLabel(v.onNode)} sharing this home`;
+  return undefined;
+}
+
+/**
+ * Full placement text for the `title` tooltip of the pill and the note: the note; when no hostname is known (so it says
  * "another machine") the machine key follows as "(machine <key>)".
  */
 export function placementTitle(v: Pick<SessionView, "placement" | "onNode" | "moved"> & { onNodeKey?: string }): string | undefined {
-  const words = placementWords(v);
+  const words = placementNote(v);
   if (!words) return undefined;
   if (v.moved) {
     if (knownHostname(v.moved.hostname)) return words;
@@ -295,10 +307,25 @@ export function placementTitle(v: Pick<SessionView, "placement" | "onNode" | "mo
  */
 export function placementBlock(v: Pick<SessionView, "placement" | "onNode">): string | null {
   // A session from another machine sharing this home, with no record of where it runs: read-only, and nothing says it runs.
-  if (v.placement === "unknown_elsewhere") return `From ${placementNodeLabel(v.onNode)} · state unknown — open it there`;
+  if (v.placement === "unknown_elsewhere") return `From ${placementNodeLabel(v.onNode)} sharing this home — state unknown here`;
   if (v.placement !== "elsewhere") return null;
   return `Runs on ${placementNodeLabel(v.onNode)} — switch node to control`;
 }
+
+/**
+ * Why the runtime itself stopped a session's process (`ExitSummary.reason`, e.g. "taken over by sharedvm02"), as a sentence
+ * for the session's ended notice. A user's stop and every other exit carry no reason, so there is nothing to say.
+ */
+export function exitReasonWords(reason: string): string {
+  const r = reason.trim();
+  return r ? r.charAt(0).toUpperCase() + r.slice(1) : r;
+}
+
+/**
+ * A session continued as a new one (`moved_to`) whose successor this host lists: the successor carries the conversation on,
+ * so the stub is not listed. Until the successor arrives the stub stays, saying where the session went.
+ */
+export const isHiddenStub = (v: Pick<SessionView, "moved">, successorListed: boolean): boolean => !!v.moved && successorListed;
 
 /** Picker options for models the CLI reports; a model shown by its bare id is set in mono. */
 export function modelOptions(models: ModelInfo[]): SelectOption[] {

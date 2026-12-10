@@ -20,8 +20,9 @@ describe("continued sessions", () => {
     const s = sessionByName(backend, "narval-moved-notes");
     const successor = sessionByName(backend, "narval-training-sweep-continued");
     await renderApp("/inbox", backend);
-    expect(within(row(s.key)).getByText("Continued on narval2")).toBeInTheDocument();
-    expect(row(s.key).textContent).not.toMatch(/lost|dead/i);
+    // Its successor is listed here, so the stub itself is not (it is still reachable by its page).
+    expect(row(s.key)).toBeNull();
+    expect(row(successor.key)).not.toBeNull();
     cleanup();
 
     const page = await renderApp(`/session/${s.host}/${s.id}`, backend);

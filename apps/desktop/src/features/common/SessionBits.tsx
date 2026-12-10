@@ -1,7 +1,39 @@
-import { Button, Icon, Kbd } from "../../ui";
+import { useState } from "react";
+import { Button, ConfirmDialog, Icon, Kbd } from "../../ui";
 import { sessionKey } from "../../bridge/wire";
 import { Link, sessionPath, useNavigate } from "../../router";
 import { continuePendingKey, notContinuableWords, pinPendingKey, placementNodeLabel, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
+
+/** Whether the session may be running on another machine that this one cannot see stopping (its owner's copy). */
+export const mayRunElsewhere = (v: Pick<SessionView, "placement">): boolean => v.placement === "elsewhere" || v.placement === "unknown_elsewhere";
+
+/**
+ * "Continue here anyway": hands over a session that may still run on another machine. Confirmed, it continues the session
+ * here with `takeover` and follows `moved_to` like Continue does. The runtime decides whether the takeover is allowed.
+ */
+export function ContinueAnywayButton({ view }: { view: SessionView }) {
+  const actions = useActions();
+  const nav = useNavigate();
+  const [asking, setAsking] = useState(false);
+  const pending = usePending(continuePendingKey(view.key)) === "pending";
+  // Not the session's placement block: that is what this action is for. Only the link to its host can stop it.
+  const reach = useReach(view.host);
+  if (!mayRunElsewhere(view)) return null;
+  const go = async () => {
+    setAsking(false);
+    const made = await actions.continueSession(view.key, true);
+    if (made?.moved_to) nav(sessionPath(view.host, made.moved_to.id));
+  };
+  const where = view.onNode ? placementNodeLabel(view.onNode) : "another machine";
+  return (
+    <>
+      <Button size="sm" variant="ghost" icon="refresh" pending={pending} blocked={reach} onClick={() => setAsking(true)}>Continue here anyway…</Button>
+      <ConfirmDialog open={asking} title={`Continue ${view.name} here?`} confirmLabel="Continue here" danger pending={pending} onConfirm={() => void go()} onClose={() => setAsking(false)}>
+        This session may still be running on {where}. Continuing here takes it over: until that machine notices, two agents may work on the same conversation and files. Continue?
+      </ConfirmDialog>
+    </>
+  );
+}
 
 export function WorkstreamTag({ name }: { name: string }) {
   return (
@@ -115,15 +147,12 @@ export function SwitchNodeButton({ view, label }: { view: SessionView; label?: s
   const reach = useReach(view.host);
   const pending = usePending(pinPendingKey(view.host)) === "pending";
   if (view.placement !== "elsewhere" || !host) return null;
-  const known = host.nodes.some((n) => n.key === view.onNodeKey);
-  const name = placementNodeLabel(view.onNode);
-  return known ? (
+  // Only a node the hub has connected to (an address on record) can be switched to; any other is just a machine sharing the home.
+  const node = host.nodes.find((n) => n.key === view.onNodeKey && !!n.address);
+  if (!node) return <span className="faint small" data-testid="node-unreachable">On another machine sharing this home — read-only here</span>;
+  return (
     <Button size="sm" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, view.onNodeKey, host.name)}>
-      {label ?? `Switch to ${name}`}
-    </Button>
-  ) : (
-    <Button size="sm" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, null, host.name)}>
-      Connect to any node
+      {label ?? `Switch to ${placementNodeLabel(view.onNode)}`}
     </Button>
   );
 }

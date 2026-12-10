@@ -7,4 +7,9 @@ export type ExitSummary = { code?: number | null, signal?: number | null, at_ms:
 /**
  * A stop was requested before the exit.
  */
-requested: boolean, };
+requested: boolean, 
+/**
+ * Why the runtime itself stopped the process, e.g. "taken over by <host>"; absent for a
+ * user's stop and every other exit.
+ */
+reason?: string | null, };

@@ -2,7 +2,7 @@ import type { HostId, SessionKey } from "../bridge/wire";
 import { sessionKey, splitKey } from "../bridge/wire";
 import type { WorkstreamView } from "../bridge/wire";
 import { STATUS_ORDER, type StatusKey } from "../ui/status";
-import { buildView, type SessionView } from "./domain";
+import { buildView, isHiddenStub, type SessionView } from "./domain";
 import { hostView, hubView, linkView, type HostView } from "./hosts";
 import type { AppState } from "./model";
 import { clock, localDate, todayCostOf } from "../lib/todayCost";
@@ -64,6 +64,9 @@ export function selectView(s: AppState, key: SessionKey): SessionView | undefine
   return snap ? buildView(host, snap, s.seen[key], snap.cwd ? s.git[host]?.[snap.cwd] : undefined, workstreamIndex(s.workstreams).get(key) ?? "", hostStale(s, host)) : undefined;
 }
 
+/** The session is not listed: a continued stub whose successor this host lists (`isHiddenStub`). */
+const hiddenStub = (s: AppState, v: SessionView): boolean => !!v.moved && isHiddenStub(v, !!s.sessions[sessionKey(v.host, v.moved.id)]);
+
 export interface Filters {
   q: string;
   status: StatusKey | "all";
@@ -96,6 +99,7 @@ export function selectGroups(s: AppState, f: Filters): Groups {
   const rows: { v: SessionView; started: number }[] = [];
   for (const key of Object.keys(s.sessions)) {
     const v = selectView(s, key)!;
+    if (hiddenStub(s, v)) continue;
     if (matches(v, f, s.hosts[v.host]?.entry.name ?? v.host)) rows.push({ v, started: s.sessions[key].created_at_ms });
   }
   rows.sort((a, b) => b.started - a.started || (a.v.key < b.v.key ? -1 : a.v.key > b.v.key ? 1 : 0));
@@ -132,6 +136,7 @@ export function selectCounts(s: AppState, now: Date = clock.now()): Counts {
   midnight.setHours(0, 0, 0, 0);
   for (const key of Object.keys(s.sessions)) {
     const v = selectView(s, key)!;
+    if (hiddenStub(s, v)) continue;
     c[v.stale ? "stale" : v.status]++;
     c.total++;
     const today = todayCostOf(s.today, date, key);

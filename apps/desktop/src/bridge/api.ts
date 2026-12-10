@@ -80,7 +80,7 @@ export interface MethodMap {
   [M.DRIVERS_REFRESH]: [W.RefreshRequest, W.Ack];
   [M.HOST_ENVIRONMENT]: [void, W.HostEnvironment | null];
   [M.HOST_ENVIRONMENT_REFRESH]: [void, W.HostEnvironment];
-  [M.SESSIONS_CONTINUE]: [W.SessionRef, W.ContinueReply];
+  [M.SESSIONS_CONTINUE]: [W.ContinueRequest, W.ContinueReply];
   [M.SESSIONS_STOP]: [W.SessionRef, W.Ack];
   [M.SESSIONS_DELETE]: [W.SessionRef, W.Ack];
   [M.SESSIONS_RENAME]: [W.RenameSession, W.Ack];
@@ -187,7 +187,8 @@ export function createApi(b: Backend) {
     trailPage: (host: W.HostId, r: W.TrailRequest) => call(b, M.SESSION_TRAIL_PAGE, r, { host }),
     /** Fork a session on its host: a new session that copies its conversation; the parent is left unchanged. */
     forkSession: (host: W.HostId, r: W.ForkSession) => call(b, M.SESSIONS_FORK, r, { host }),
-    continueSession: (host: W.HostId, id: W.SessionId, trace?: string) => call(b, M.SESSIONS_CONTINUE, { id }, { host, trace }),
+    /** `takeover`: hand over a session another machine may still be running (or whose state is unknown); default refused. */
+    continueSession: (host: W.HostId, id: W.SessionId, trace?: string, takeover = false) => call(b, M.SESSIONS_CONTINUE, { id, takeover }, { host, trace }),
     stopSession: (host: W.HostId, id: W.SessionId, trace?: string) => call(b, M.SESSIONS_STOP, { id }, { host, trace }),
     /** A deleted session's cached transcript goes with it (best effort: the cache is disposable). */
     deleteSession: async (host: W.HostId, id: W.SessionId) => {

@@ -25,6 +25,7 @@
 .ago{font-size:12px;color:var(--fg-2);font-variant-numeric:tabular-nums}
 .donebox{margin:0 20px 10px 150px;display:flex;gap:10px;align-items:center;font-size:12px;color:var(--fg-2)}
 .donebox .stat{font-family:var(--f-mono);font-size:11.5px}
+.donebox .ibx-note{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .add{color:var(--add)} .del{color:var(--del)}
 @media (max-width:1100px){
   .ibx-head,.ibx-row{grid-template-columns:108px minmax(190px,1.5fr) 44px 128px minmax(150px,1.2fr) 56px 54px;gap:10px}

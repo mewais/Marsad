@@ -40,6 +40,7 @@ export type * from "./ConfigSource";
 export type * from "./Connect";
 export type * from "./ContentPart";
 export type * from "./ContinueReply";
+export type * from "./ContinueRequest";
 export type * from "./Contribution";
 export type * from "./CreateSession";
 export type * from "./CreateSessionReply";

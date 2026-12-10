@@ -8,7 +8,7 @@ import type {
   GitDiscardRequest, GitRefresh, GitStatus, GitStatusRequest, GitSummary, GitTarget, HistoryRequest, RenameSession, SearchRequest, HostId, InventoryRequest, LinkState, SessionRef, SignInRepeat, SessionSnapshot, CommandRequest,
   HostEnvironment, HostEnvSettings, HostRef, UiEvent, ExportRequest, DiagTailParams, TrailItem, TrailRequest, LaunchRequest, LaunchReply,
   PtyInputRequest, PtyRef, PtyResizeRequest, PtyStartRequest, PtyEvent,
-  SessionExportRequest, ExportRef, ExportReadRequest, ContinueReply,
+  SessionExportRequest, ExportRef, ExportReadRequest, ContinueReply, ContinueRequest,
 } from "../wire";
 import { methods as M, topics as T } from "../wire";
 import pkg from "../../../package.json";
@@ -512,8 +512,11 @@ export class FixtureBackend implements Backend {
         return reply;
       }
       case M.SESSIONS_CONTINUE: {
-        const e = this.entry(host, p as SessionRef);
-        if (e.snap.placement === "stopped_elsewhere") return this.continueHere(hostId, e);
+        const r = p as ContinueRequest;
+        const e = this.entry(host, r);
+        // Like the daemon: a session of another machine that may still run is refused unless the continue takes it over.
+        if (e.snap.placement === "stopped_elsewhere") return this.continueHere(hostId, e, false);
+        if (r.takeover && (e.snap.placement === "elsewhere" || e.snap.placement === "unknown_elsewhere")) return this.continueHere(hostId, e, true);
         this.sim.continueSession(e);
         return {};
       }
@@ -968,15 +971,18 @@ export class FixtureBackend implements Backend {
 
   /**
    * `sessions.continue` on a session stopped on another node: the conversation continues here as a new session, and the stopped
-   * one is closed (`moved_to`), as the daemon does. The reply names the successor, where the app goes.
+   * one is closed (`moved_to`), as the daemon does. The reply names the successor, where the app goes. A takeover of a session
+   * that may still run elsewhere also ends it, with the runtime's reason in its exit.
    */
-  private continueHere(host: HostId, e: Entry): ContinueReply {
+  private continueHere(host: HostId, e: Entry, takeover: boolean): ContinueReply {
     const { placement: _p, node: _n, exit: _x, moved_to: _m, continuable: _c, not_continuable: _w, resume_command: _r, ...rest } = e.snap;
     const id = `fxcont${String(++this.continued).padStart(6, "0")}`;
     const fresh: Omit<SessionSnapshot, keyof ConversationFacts> = { ...rest, id, phase: { state: "starting" }, exit: null, stderr_tail: [], pending_gates: [], turn: null, can_interrupt: false, loaded: true };
     this.createSession(host, { ...fresh, ...conversationFacts(fresh) }, null);
     const moved = { key: LOCAL_NODE.key, id, hostname: LOCAL_NODE.hostname };
-    e.snap = { ...e.snap, moved_to: moved, ...conversationFacts({ ...e.snap, moved_to: moved }) };
+    const exit = takeover ? { code: null, signal: null, at_ms: this.opts.now(), requested: false, reason: `taken over by ${LOCAL_NODE.hostname}` } : e.snap.exit;
+    const phase = takeover ? { state: "exited" as const, code: null } : e.snap.phase;
+    e.snap = { ...e.snap, moved_to: moved, exit, phase, ...conversationFacts({ ...e.snap, moved_to: moved, exit, phase }) };
     this.publish(e);
     return { moved_to: moved };
   }

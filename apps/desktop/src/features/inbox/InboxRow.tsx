@@ -1,9 +1,9 @@
 import { memo } from "react";
 import { agoShort, money } from "../../lib/format";
 import { Button, DriverBadge, HostChip, ConnState, Icon, StatusPill } from "../../ui";
-import { isElsewhere, linkView, phaseWord, placementTitle, placementWords, useDriver, useHost, useRenderProbe, useSessionView } from "../../state";
+import { isElsewhere, linkView, phaseWord, placementNote, placementTitle, placementWords, useDriver, useHost, useRenderProbe, useSessionView } from "../../state";
 import { Gate } from "../gates/Gate";
-import { ContinueButton, DoneActions, FailedActions, NewDot, SwitchNodeButton, WorkstreamTag } from "../common/SessionBits";
+import { ContinueAnywayButton, ContinueButton, DoneActions, FailedActions, NewDot, SwitchNodeButton, WorkstreamTag } from "../common/SessionBits";
 import type { SessionKey } from "../../bridge/wire";
 
 export interface InboxRowProps {
@@ -22,6 +22,7 @@ export const InboxRow = memo(function InboxRow({ sessionKey, selected, onSelect,
   if (!v) return null;
   const needs = v.status === "needs";
   const elsewhere = isElsewhere(v);
+  const note = placementNote(v);
   const gate = needs ? v.gates[0] : undefined;
   const activate = () => (needs ? onSelect(v.key) : onOpen(v.key));
   return (
@@ -64,9 +65,15 @@ export const InboxRow = memo(function InboxRow({ sessionKey, selected, onSelect,
           ) : null}
         </>
       ) : null}
-      {v.placement === "elsewhere" ? <div className="donebox" data-testid="elsewhere-actions"><span className="faint small">Read-only here: the node it runs on controls it.</span><SwitchNodeButton view={v} /></div> : null}
-      {v.placement === "unknown_elsewhere" ? <div className="donebox" data-testid="elsewhere-actions"><span className="faint small">From another machine sharing this home; its transcript is readable here (read-only).</span></div> : null}
-      {v.placement === "stopped_elsewhere" ? <div className="donebox" data-testid="elsewhere-actions"><span className="faint small">Stopped on another node; its transcript is readable here.</span><ContinueButton view={v} why /></div> : null}
+      {/* The pill column is narrow: the node is named here, on the read-only note line, with its full text on hover. */}
+      {note ? (
+        <div className="donebox" data-testid="elsewhere-actions">
+          <span className="faint small ibx-note" title={placementTitle(v)} data-testid="placement-note">{note}{v.placement === "stopped_elsewhere" ? "; its transcript is readable here." : ""}</span>
+          {v.placement === "elsewhere" ? <SwitchNodeButton view={v} /> : null}
+          {v.placement === "stopped_elsewhere" ? <ContinueButton view={v} why /> : null}
+          <ContinueAnywayButton view={v} />
+        </div>
+      ) : null}
       {!elsewhere && (v.status === "done" || v.status === "ended") ? <div className="donebox"><DoneActions view={v} keys={selected} seen={v.status === "done"} /></div> : null}
       {v.status === "failed" ? <div className="donebox"><FailedActions view={v} /></div> : null}
     </div>

@@ -46,7 +46,7 @@ use marsad_proto::workstream::{
     WorkstreamDraft, WorkstreamList, WorkstreamRef, WorkstreamTemplate, WorkstreamUpdate,
     WorkstreamsEvent,
 };
-use marsad_proto::{methods, topics, Ack, DriverId, HostId, MarsadError};
+use marsad_proto::{methods, topics, Ack, DriverId, HostId, MarsadError, SessionId};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::io::AsyncBufReadExt;
@@ -54,6 +54,7 @@ use wasit_control::{
     connector, CallError, ClientOptions, ConnectError, ControlClient, Cursor, DurableOpts,
     DurableSubscription, Endpoint, Hello, RequestOpts, Supervised, SupervisedOptions, TraceId,
 };
+use wasit_runtime::wire::{methods as rt_methods, ContinueReply, ContinueRequest};
 use wasit_runtime::RuntimeClient;
 
 /// A failed call.
@@ -650,6 +651,22 @@ impl MarsadClient {
         self.call(None, methods::SESSIONS_LAUNCH, req).await
     }
 
+    /// `sessions.continue` on `host`: the next process of an ended session. `takeover` hands over a session another node may
+    /// still be running or whose state is unknown (`ContinueRequest`); without it those are refused, so the default is `false`.
+    pub async fn continue_session(
+        &self,
+        host: Option<&HostId>,
+        id: SessionId,
+        takeover: bool,
+    ) -> Result<ContinueReply, ClientError> {
+        self.call(
+            host,
+            rt_methods::SESSIONS_CONTINUE,
+            ContinueRequest { id, takeover },
+        )
+        .await
+    }
+
     /// Refresh one directory's git summary in the `fleet` topic now.
     pub async fn git_refresh(
         &self,
@@ -1047,6 +1064,20 @@ impl MarsadClient {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn continue_sends_the_takeover_flag_the_runtime_reads() {
+        let id = SessionId::parse("abcdefghijkl").unwrap();
+        let plain = serde_json::to_value(ContinueRequest {
+            id: id.clone(),
+            takeover: false,
+        })
+        .unwrap();
+        let forced = serde_json::to_value(ContinueRequest { id, takeover: true }).unwrap();
+        assert_eq!(plain["takeover"], serde_json::json!(false));
+        assert_eq!(forced["takeover"], serde_json::json!(true));
+        assert_eq!(plain["id"], forced["id"]);
+    }
 
     #[test]
     fn the_machine_key_is_asked_once_and_every_clone_sees_it() {

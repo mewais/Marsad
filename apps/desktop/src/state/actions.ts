@@ -61,8 +61,9 @@ export interface Actions {
   /**
    * Start a new process for an ended session, with its earlier transcript (`sessions.continue`). Resolves to the reply
    * (its `moved_to`, when the session was continued here as a new one, is where to navigate), or undefined when it did not go through.
+   * `takeover`: also hand over a session another machine may still run (see `api.continueSession`).
    */
-  continueSession(key: SessionKey): Promise<ContinueReply | undefined>;
+  continueSession(key: SessionKey, takeover?: boolean): Promise<ContinueReply | undefined>;
   askToFix(key: SessionKey, reason: string): Promise<boolean>;
   /** Record that the human looked at these sessions. Takes effect when the daemon confirms it. */
   markSeen(keys: SessionKey[]): void;
@@ -221,12 +222,12 @@ export function createActions(store: AppStore, api: Api, controller: Controller,
         return api.stopSession(host, id, t.id);
       }, { host }));
     },
-    continueSession: (key) => {
+    continueSession: (key, takeover = false) => {
       const { host, id } = splitKey(key);
       return run(continuePendingKey(key), "Could not continue the session", () => {
         const t = trace();
         t.command(host, id, "continue");
-        return api.continueSession(host, id, t.id);
+        return api.continueSession(host, id, t.id, takeover);
       }, { host });
     },
     askToFix: (key, reason) => command(key, { command: "prompt", text: `The last step failed: ${reason}\nPlease find the cause and fix it.` }, { pendingKey: `fix:${key}`, failTitle: "Could not message the agent" }),

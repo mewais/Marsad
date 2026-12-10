@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSnapshot } from "../../bridge/wire";
 import { splitKey } from "../../bridge/wire";
 import { errorMessage } from "../../bridge/api";
-import { continueState, notContinuableWords, placementBlock, placementWords, sessionModesState, sessionModelsState, useActions, useApi, useHost, usePending, useSessionReach, useSessionView } from "../../state";
+import { continueState, notContinuableWords, placementBlock, placementNote, sessionModesState, sessionModelsState, useActions, useApi, useHost, usePending, useSessionReach, useSessionView } from "../../state";
 import { modelChip, modelChoice } from "../../state/domain";
 import { Button, Icon, IconButton, Kbd, Select, useEscape } from "../../ui";
 import { ContinuedLink, SwitchNodeButton } from "../common/SessionBits";
@@ -68,8 +68,8 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   const view = useSessionView(sessionKey);
   // A session that lives on another node is read-only here: its node controls it, or it is continued here (its transcript stays).
   // A continued session is closed: its successor carries the conversation on (`ContinuedLink`), so the composer says where that is.
-  const movedNotice = view?.moved ? placementWords(view) ?? null : null;
-  const remoteNotice = movedNotice ?? (view?.placement === "elsewhere" || view?.placement === "unknown_elsewhere" ? placementBlock(view) : view?.placement === "stopped_elsewhere" ? `${placementWords(view)}. Continue it here to send messages.` : null);
+  const movedNotice = view?.moved ? placementNote(view) ?? null : null;
+  const remoteNotice = movedNotice ?? (view?.placement === "elsewhere" || view?.placement === "unknown_elsewhere" ? placementBlock(view) : view?.placement === "stopped_elsewhere" ? `${placementNote(view)}. Continue it here to send messages.` : null);
   const blocked = useSessionReach(view) ?? remoteNotice;
   const modesState = sessionModesState(snap);
   const modelsState = sessionModelsState(snap);

@@ -4,10 +4,10 @@ import { money } from "../../lib/format";
 import { Link, sessionPath, useNavigate } from "../../router";
 import { isTyping } from "../../shortcuts/registry";
 import { useShortcut } from "../../shortcuts/useShortcut";
-import { backgroundWords, canInterrupt, endPendingKey, escapeInterrupts, interruptPendingKey, interruptWords, notContinuableWords, phaseWord, placementTitle, placementWords, runningSubagents, selectView, useActions, useApi, useApp, useAppState, useDeveloperMode, useDriver, useHost, usePending, useSessionReach, useSessionView } from "../../state";
+import { backgroundWords, canInterrupt, endPendingKey, escapeInterrupts, exitReasonWords, interruptPendingKey, interruptWords, notContinuableWords, phaseWord, placementNote, placementTitle, placementWords, runningSubagents, selectView, useActions, useApi, useApp, useAppState, useDeveloperMode, useDriver, useHost, usePending, useSessionReach, useSessionView } from "../../state";
 import { Button, ConfirmDialog, ConnState, DriverBadge, EmptyState, ErrorBoundary, HostChip, Icon, IconButton, Skeleton, StatusPill, Tabs, useEscape } from "../../ui";
 import { toast } from "../../ui/toast";
-import { ContinuedLink, ContinueButton } from "../common/SessionBits";
+import { ContinueAnywayButton, ContinuedLink, ContinueButton } from "../common/SessionBits";
 import { Gate } from "../gates/Gate";
 import { Composer } from "./Composer";
 import { CompactButton, ForkButton } from "./SessionActions";
@@ -163,14 +163,17 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
                 <Button size="sm" variant="ghost" icon="x" blocked={reach} onClick={() => setConfirmDelete(true)}>Delete</Button>
               </>
             )}
+            <ContinueAnywayButton view={v} />
             <ExportConversation key={key} host={host} session={id} name={v.name} blocked={reach} />
           </div>
         </div>
         {cont.kind === "blocked" ? <div className="sd-ended" role="status" data-testid="continue-why"><Icon name="stop" size="sm" />{notContinuableWords(cont.why)}</div> : null}
+        {cont.kind !== "running" && snap.exit?.reason ? <div className="sd-ended" role="status" data-testid="exit-reason"><Icon name="stop" size="sm" />{exitReasonWords(snap.exit.reason)}</div> : null}
         {v.moved ? <div className="sd-ended" role="status" data-testid="continued-link"><Icon name="refresh" size="sm" /><ContinuedLink view={v} /></div> : null}
         <div className="sd-meta">
           <span className="kv">{drv ? <DriverBadge driver={drv} /> : v.driver}{snap.cli_version ? <span className="faint mono">v{snap.cli_version}</span> : null}</span>
           {hostLink ? <span className="kv"><HostChip host={hostLink} /><ConnState host={hostLink} /></span> : null}
+          {placementNote(v) ? <span className="kv sd-note" data-testid="placement-note" title={placementTitle(v)}><Icon name="server" size="sm" />{placementNote(v)}</span> : null}
           {snap.cwd ? <span className="kv"><Icon name="folder" size="sm" /><span className="mono">{snap.cwd}</span></span> : null}
           {v.branch ? <span className="kv"><Icon name="branch" size="sm" /><span className="mono">{v.branch}</span></span> : null}
           {usage.contextPct != null ? (
