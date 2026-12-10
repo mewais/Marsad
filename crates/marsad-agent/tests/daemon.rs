@@ -1006,3 +1006,127 @@ async fn continue_most_recent_with_nothing_to_continue_is_refused_with_the_engin
         "a session was created for the refused launch"
     );
 }
+
+/// A daemon (started by a client) with one idle fake session. Returns the client, the daemon's
+/// pid and the session's shim and CLI pids.
+#[cfg(target_os = "linux")]
+async fn daemon_with_an_idle_session(
+    d: &TempDir,
+    data: &std::path::Path,
+) -> (MarsadClient, u32, u32, u32) {
+    let work = d.path().join("w");
+    std::fs::create_dir_all(&work).unwrap();
+    let c = client(data);
+    let daemon = c.daemon_info(None).await.unwrap().pid;
+    let mut req = LaunchRequest::new("claude");
+    req.cwd = Some(work.to_string_lossy().into_owned());
+    req.overrides = OverrideLayer {
+        env: scenario_env(d.path(), &Scenario::default()),
+        ..OverrideLayer::default()
+    };
+    let id = c.launch(req).await.unwrap().id;
+    let mut sub = c.runtime(None).subscribe_session(&id, None);
+    while !is_phase(&next_event(&mut sub).await, "idle") {}
+    let dir = run_dir(data).join("sessions").join(id.as_str());
+    let shim = wasit_shim::ShimClient::connect(&dir).await.unwrap();
+    (c, daemon, shim.shim_pid(), shim.child_pid())
+}
+
+/// The files process `pid` has open (`/proc/<pid>/fd`).
+#[cfg(target_os = "linux")]
+fn open_files(pid: u32) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(format!("/proc/{pid}/fd"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| std::fs::read_link(e.path()).ok())
+        .collect()
+}
+
+/// The daemon's single-instance lock (and the run directory's guard) are not inherited by what
+/// it starts: a session's shim and CLI outlive the daemon on purpose, so a copy of the lock in
+/// them would keep "a daemon is running" true after the daemon exited.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lock_fd_not_inherited_by_children() {
+    let d = TempDir::new();
+    let data = d.path().join("d");
+    let (_c, daemon, shim, cli) = daemon_with_an_idle_session(&d, &data).await;
+    let lock = wasit_control::lock_path_for(&layout(&data).socket());
+    assert!(
+        open_files(daemon).contains(&lock),
+        "the daemon holds {}",
+        lock.display()
+    );
+    for (what, pid) in [("shim", shim), ("CLI", cli)] {
+        let held: Vec<_> = open_files(pid)
+            .into_iter()
+            .filter(|p| p.to_string_lossy().ends_with(".lock"))
+            .filter(|p| {
+                p.starts_with(run_dir(&data)) && !p.starts_with(run_dir(&data).join("sessions"))
+            })
+            .collect();
+        assert!(
+            held.is_empty(),
+            "the {what} holds the daemon's locks: {held:?}"
+        );
+    }
+}
+
+/// `stop` with a running session: the daemon process exits (its lock is free, `stop` succeeds)
+/// while the session's shim, which outlives daemons on purpose, stays alive. The aux record
+/// shows each step of the stop.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn daemon_exits_after_shutdown_with_live_sessions() {
+    use wasit_fake_cli::harness::PidWatch;
+    let d = TempDir::new();
+    let data = d.path().join("d");
+    let (c, daemon, shim, _cli) = daemon_with_an_idle_session(&d, &data).await;
+    let daemon_watch = PidWatch::open(daemon).expect("the daemon runs");
+    let shim_watch = PidWatch::open(shim).expect("the shim runs");
+    let st = tokio::time::timeout(
+        T,
+        tokio::process::Command::new(agent())
+            .arg("stop")
+            .args(data_args(&data))
+            .output(),
+    )
+    .await
+    .expect("stop returned")
+    .unwrap();
+    assert!(
+        st.status.success(),
+        "{}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    assert!(daemon_watch.exited(T).await, "the daemon {daemon} exited");
+    assert!(
+        !shim_watch.is_gone(),
+        "the session's shim outlives the daemon"
+    );
+    drop(c);
+    let aux = std::fs::read_to_string(layout(&data).diag().join("aux.ndjson")).unwrap();
+    let steps: Vec<String> = aux
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| r["ev"] == "stop.step")
+        .map(|r| r["step"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    // The close may come before or after the lock is free; the lock ends the wait.
+    assert_eq!(steps.first().map(String::as_str), Some("acked"), "{aux}");
+    assert_eq!(steps.last().map(String::as_str), Some("lock_free"), "{aux}");
+    let log = std::fs::read_to_string(layout(&data).diag().join("daemon.ndjson")).unwrap();
+    let mut ended: Vec<String> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|r| r["ev"] == "daemon.stop_step")
+        .map(|r| r["step"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    // `hub` only when the daemon is a hub.
+    ended.retain(|s| s != "hub");
+    assert_eq!(
+        ended,
+        ["connections", "terminals", "executions", "exiting"],
+        "{log}"
+    );
+}

@@ -320,6 +320,121 @@ async fn a_legacy_helper_and_daemon_are_upgraded_on_one_connection() {
     assert!(recs.iter().all(|r| r["ev"] != "boot.build_mismatch"));
 }
 
+/// A restart says why it was chosen and what the bootstrap saw: the hub's `boot.report` carries
+/// the running daemon's state, build, host id and machine, its `boot.action` the restart's
+/// reason; the host's own record has each step of stopping the old daemon.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn restart_reports_reason() {
+    let d = TempDir::new();
+    let sshd = Sshd::start(d.path());
+    // A daemon of another build runs on the host, started from a copy of this helper.
+    let old_helper = d.path().join("old").join("marsad-agent");
+    std::fs::create_dir_all(old_helper.parent().unwrap()).unwrap();
+    std::fs::copy(agent(), &old_helper).unwrap();
+    let mut old = tokio::process::Command::new(&old_helper)
+        .arg("serve")
+        .env("HOME", &sshd.remote_home)
+        .env("MARSAD_RUNTIME_DIR", sshd.runtime_dir())
+        .env("MARSAD_BUILD_ID", "0.0.0+old")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    tokio::io::AsyncBufReadExt::read_line(
+        &mut tokio::io::BufReader::new(old.stdout.take().unwrap()),
+        &mut line,
+    )
+    .await
+    .unwrap();
+    assert!(line.contains("0.0.0+old"), "{line}");
+
+    let data = d.path().join("l");
+    let c = hub_client(&data, &[]);
+    let mut fleet = c.fleet(None);
+    c.add_host(HostDraft {
+        name: "box".into(),
+        kind: sshd.kind(&sshd.key),
+        id: None,
+    })
+    .await
+    .unwrap();
+    until(&mut fleet, "connected", |e| {
+        link_is(e, "box", LinkState::is_connected)
+    })
+    .await;
+    assert!(tokio::time::timeout(T, old.wait())
+        .await
+        .expect("the old daemon exited")
+        .unwrap()
+        .success());
+    drop(fleet);
+    drop(c);
+    let out = tokio::process::Command::new(agent())
+        .arg("stop")
+        .args(data_args(&data))
+        .output()
+        .await
+        .unwrap();
+    assert!(out.status.success());
+
+    let log = std::fs::read_to_string(layout(&data).diag().join("daemon.ndjson")).unwrap();
+    let recs: Vec<serde_json::Value> = log
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|r| r["host"] == "box")
+        .collect();
+    let restart_n = recs
+        .iter()
+        .find(|r| r["ev"] == "boot.action" && r["action"] == "restart")
+        .unwrap_or_else(|| panic!("no restart: {log}"));
+    assert_eq!(restart_n["why"], "build", "{restart_n}");
+    let report = recs
+        .iter()
+        .rfind(|r| r["ev"] == "boot.report" && r["n"] == restart_n["n"])
+        .unwrap_or_else(|| panic!("no report before the restart: {log}"));
+    assert_eq!(report["daemon"], "running", "{report}");
+    assert_eq!(report["daemon_build"], "0.0.0+old", "{report}");
+    assert!(report["machine"].is_string(), "{report}");
+    for r in recs
+        .iter()
+        .filter(|r| r["ev"] == "boot.action" && r["action"] != "restart")
+    {
+        assert!(r["why"].is_null(), "{r}");
+    }
+
+    // The host's own record of the stop: acknowledged, then the lock free.
+    let mut todo = vec![sshd.remote_home.clone()];
+    let mut steps = Vec::new();
+    while let Some(dir) = todo.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(p);
+            } else if p.file_name().is_some_and(|n| n == "aux.ndjson") {
+                for l in std::fs::read_to_string(&p).unwrap_or_default().lines() {
+                    if let Ok(r) = serde_json::from_str::<serde_json::Value>(l) {
+                        if r["ev"] == "stop.step" {
+                            steps.push(r["step"].as_str().unwrap_or_default().to_owned());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        steps.first().map(String::as_str),
+        Some("acked"),
+        "{steps:?}"
+    );
+    assert_eq!(
+        steps.last().map(String::as_str),
+        Some("lock_free"),
+        "{steps:?}"
+    );
+}
+
 /// A second hub on the same remote account is refused, in words, while the first hub's daemon
 /// runs there: it is not taken over (and the first hub's link stays up).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use marsad_proto::daemon::{DaemonInfo, Readiness};
 use marsad_proto::diag::{
-    AskpassOutcome, BridgeEndReason, BridgeOutcome, MarsadEvent, ReadinessFailure, ShutdownWhy,
-    StartFailure, StartStage, StopOutcome,
+    AskpassOutcome, BridgeEndReason, BridgeOutcome, DaemonStopStep, MarsadEvent, ReadinessFailure,
+    ShutdownWhy, StartFailure, StartStage, StopOutcome, StopStep,
 };
 use marsad_proto::hosts::{HostEntry, HostKind};
 use marsad_proto::layout::Layout;
@@ -419,13 +419,29 @@ pub async fn serve(o: Options) -> ExitCode {
         _ = shutdown.cancelled() => (ExitCode::SUCCESS, ShutdownWhy::Request),
     };
     emit(MarsadEvent::DaemonShutdown { why, signal, error });
+    // The listener, and with it the single-instance lock, ended with the `select!` above: from
+    // here on a successor may start. Each step below is bounded by its component and recorded,
+    // so a slow one is named in the log. Sessions are not stopped: their shims outlive daemons.
+    let stopping = Instant::now();
+    let step = |step| {
+        emit(MarsadEvent::DaemonStopProgress {
+            step,
+            ms: diag::ms(stopping),
+        })
+    };
     server.shutdown(Duration::from_secs(2)).await;
+    step(DaemonStopStep::Connections);
     // No shell outlives the daemon that owns it.
     ptys.shutdown().await;
+    step(DaemonStopStep::Terminals);
     execs.shutdown().await;
+    step(DaemonStopStep::Executions);
     if let Some(h) = hub_handle {
         h.shutdown().await;
+        step(DaemonStopStep::Hub);
     }
+    // The caller ends the runtime without waiting for its blocking pool (see `main`).
+    step(DaemonStopStep::Exiting);
     code
 }
 
@@ -995,24 +1011,48 @@ pub(crate) async fn stop_daemon(o: &Options) -> Stopped {
             .said(format!("cannot reach the daemon: {e}"));
         }
     };
+    let began = Instant::now();
+    let step = |step| {
+        emit(MarsadEvent::StopProgress {
+            step,
+            ms: diag::ms(began),
+        })
+    };
     // The daemon may close the connection before answering; both mean it is going down.
     let _ = client
         .request::<marsad_proto::Ack>(methods::DAEMON_SHUTDOWN, (), Duration::from_secs(10))
         .await;
-    // No deadline: a daemon slow to close or to exit is waited for, never given up on. The lock
-    // is what says it has exited; it is released by the process's exit, whenever that comes.
-    // Progress goes to stderr. Ctrl-C (or dropping this future) ends the wait; the daemon is not
-    // affected by it.
+    step(StopStep::Acked);
+    // No deadline: a daemon slow to stop is waited for, never given up on. Its lock, not its
+    // connection, says it has stopped serving: the daemon releases it before it ends its
+    // connections, and a connection that lingers (an earlier build's, a peer still writing) must
+    // not hold the wait once the lock is free. The close is recorded when it comes first, so a
+    // stuck stop says which of the two it is waiting for. Progress goes to stderr. Ctrl-C (or
+    // dropping this future) ends the wait; the daemon is not affected by it.
     eprintln!("waiting for the previous daemon to exit");
-    client.closed().await;
     let lock = wasit_control::lock_path_for(&o.socket_path());
-    if let Err(e) = crate::migrate::wait_free(&lock).await {
+    let free = crate::migrate::wait_free(&lock);
+    tokio::pin!(free);
+    let mut closed = false;
+    let freed = loop {
+        tokio::select! {
+            biased;
+            _ = client.closed(), if !closed => {
+                closed = true;
+                step(StopStep::Closed);
+                eprintln!("the previous daemon closed its connection; waiting for its lock");
+            }
+            r = &mut free => break r,
+        }
+    };
+    if let Err(e) = freed {
         return Stopped {
             error: Some(diag::ours("lock", &e)),
             ..Stopped::new(ExitCode::from(1), StopOutcome::LockError, legacy_stopped)
         }
         .said(e.to_string());
     }
+    step(StopStep::LockFree);
     with_earlier(Stopped::new(
         ExitCode::SUCCESS,
         StopOutcome::Stopped,

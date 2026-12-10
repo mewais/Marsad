@@ -513,6 +513,10 @@ impl Trail {
             os: Code::new(&r.os),
             arch: Code::new(&r.arch),
             installed: r.helper_build.as_deref().map(Ident::new),
+            daemon: Code::new(r.daemon.word()),
+            daemon_build: r.daemon_build.as_deref().map(Ident::new),
+            daemon_host: r.daemon_host.as_deref().map(Ident::new),
+            machine: r.machine.as_deref().map(Ident::new),
             ms: self.since(),
         });
     }
@@ -523,11 +527,18 @@ impl Trail {
         self.attempt.reached(words);
     }
 
-    fn action(&self, action: HelperAction, bytes: Option<u64>, target: &str) {
+    fn action(
+        &self,
+        action: HelperAction,
+        why: Option<RestartWhy>,
+        bytes: Option<u64>,
+        target: &str,
+    ) {
         emit(MarsadEvent::BootActionChosen {
             host: self.host.clone(),
             n: self.n(),
             action,
+            why: why.map(RestartWhy::reason),
             bytes: bytes.map(Bytes),
             target: Ident::new(target),
         });
@@ -1626,12 +1637,14 @@ impl BootstrapConnector {
                         })
                         .await;
                     }
-                    let (d, action) = match choice {
-                        Choice::Restart(why) => (Decision::Restart(why), HelperAction::Restart),
-                        _ => (Decision::Run, HelperAction::Run),
+                    let (d, action, why) = match choice {
+                        Choice::Restart(why) => {
+                            (Decision::Restart(why), HelperAction::Restart, Some(why))
+                        }
+                        _ => (Decision::Run, HelperAction::Run, None),
                     };
                     trail.reach(BootStage::Ok);
-                    trail.action(action, None, &platform.target);
+                    trail.action(action, why, None, &platform.target);
                     let text = format!("{}\n", d.line());
                     self.send(&mut io, text.as_bytes(), BootStage::Ok, &signin, &child)
                         .await?;
@@ -1775,7 +1788,7 @@ impl BootstrapConnector {
         let f = tokio::fs::File::open(&file).await.map_err(local)?;
         let len = f.metadata().await.map_err(local)?.len();
         trail.reach(BootStage::Upload);
-        trail.action(HelperAction::Upload, Some(len), &platform.target);
+        trail.action(HelperAction::Upload, None, Some(len), &platform.target);
         let began = Instant::now();
         let header = format!("{}\n", Decision::Upload { bytes: len, sha256 }.line());
         self.send(io, header.as_bytes(), BootStage::Upload, signin, child)

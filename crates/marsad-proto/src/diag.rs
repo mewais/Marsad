@@ -118,6 +118,47 @@ wasit_diag::diag_enum! {
 }
 
 wasit_diag::diag_enum! {
+    /// A step of `marsad-agent stop` (and of a bootstrap's restart), in the order it is reached.
+    pub enum StopStep {
+        /// The daemon answered the shutdown request (or closed the connection instead).
+        Acked,
+        /// The daemon closed the connection.
+        Closed,
+        /// The daemon's single-instance lock is free: it has stopped serving.
+        LockFree,
+    }
+}
+
+wasit_diag::diag_enum! {
+    /// A step of the daemon's own shutdown, after it stopped serving.
+    pub enum DaemonStopStep {
+        /// Every connection was told goodbye and its tasks ended (or the grace passed).
+        Connections,
+        /// Every terminal ended.
+        Terminals,
+        /// Every command execution ended.
+        Executions,
+        /// The hub's links and services stopped (a hub only).
+        Hub,
+        /// Nothing of the daemon's own is left: the process exits now, without waiting for
+        /// blocking work still under way (a file walk, a read), which the exit ends.
+        Exiting,
+    }
+}
+
+wasit_diag::diag_enum! {
+    /// Why the hub told a bootstrap to restart the host's running daemon.
+    pub enum RestartReason {
+        /// The daemon is of another build.
+        Build,
+        /// The daemon knows itself by another host id.
+        Host,
+        /// The daemon holds its lock but does not answer.
+        Unreachable,
+    }
+}
+
+wasit_diag::diag_enum! {
     /// How `marsad-agent stop` ended.
     pub enum StopOutcome {
         /// The daemon exited and its lock is free.
@@ -524,6 +565,12 @@ wasit_diag::diag_events! {
             reason: BridgeEndReason,
             error: Option<ErrorInfo>,
         },
+        /// `marsad-agent stop` (or a bootstrap's restart) reached `step`, `ms` after it began.
+        #[diag(ev = "stop.step")]
+        StopProgress { step: StopStep, ms: Ms },
+        /// The daemon's shutdown reached `step`, `ms` after it stopped serving.
+        #[diag(ev = "daemon.stop_step")]
+        DaemonStopProgress { step: DaemonStopStep, ms: Ms },
         /// `marsad-agent stop` ended. `legacy`: a daemon of a build before the per-machine
         /// layout was stopped too.
         #[diag(ev = "stop.end")]
@@ -601,6 +648,13 @@ wasit_diag::diag_events! {
             os: Code,
             arch: Code,
             installed: Option<Ident>,
+            /// What the bootstrap saw of the host's daemon: `running`, `absent`,
+            /// `unreachable`, `unknown`; and, when one answered, its build, its host id and
+            /// the machine key.
+            daemon: Code,
+            daemon_build: Option<Ident>,
+            daemon_host: Option<Ident>,
+            machine: Option<Ident>,
             ms: Ms,
         },
         /// What the hub told the bootstrap to do. `bytes`: the helper's size (an upload).
@@ -610,6 +664,8 @@ wasit_diag::diag_events! {
             host: Ident,
             n: u64,
             action: HelperAction,
+            /// Why a restart was chosen (`action` is `restart`).
+            why: Option<RestartReason>,
             bytes: Option<Bytes>,
             target: Ident,
         },

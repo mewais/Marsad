@@ -180,7 +180,17 @@ fn main() -> ExitCode {
         }
     };
     let code = match cmd.to_str() {
-        Some("serve") => rt.block_on(serve::serve(opts)),
+        Some("serve") => {
+            let code = rt.block_on(serve::serve(opts));
+            // A stopped daemon exits now. Dropping the runtime would wait for every blocking
+            // task still running (a directory walk on a slow file system, a read of a big log,
+            // an `openpty`), none of which observes the shutdown, and keep the process (and the
+            // hub's restart waiting for it) alive for as long as they take. Nothing of the
+            // daemon's needs them: its own shutdown steps are done; the exit ends them.
+            rt.shutdown_background();
+            diag::finish();
+            return code;
+        }
         Some("bridge") => rt.block_on(serve::bridge(opts)),
         Some("boot") => rt.block_on(marsad_agent::boot::boot(opts)),
         Some("stop") => rt.block_on(serve::stop(opts)),

@@ -221,6 +221,16 @@ pub enum RestartWhy {
 }
 
 impl RestartWhy {
+    /// Its diagnostic word (`boot.action`'s `why`).
+    pub fn reason(self) -> marsad_proto::diag::RestartReason {
+        use marsad_proto::diag::RestartReason;
+        match self {
+            RestartWhy::Build => RestartReason::Build,
+            RestartWhy::Host => RestartReason::Host,
+            RestartWhy::Unreachable => RestartReason::Unreachable,
+        }
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             RestartWhy::Build => "build",
