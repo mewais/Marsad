@@ -61,10 +61,4 @@ ask_before_connecting: boolean,
  * The nodes (machines) this host's route has reached: a cluster's login alias lands on one
  * of several. Recorded by the hub after each successful connect, by machine key.
  */
-nodes?: Array<NodeInfo>, 
-/**
- * The key of the node (in `nodes`) the hub connects this host to (ssh hosts only): set to
- * the first node reached, changed or cleared only by the user (`hosts.pin`). A pinned node
- * that cannot be reached is a stated failure, never a silent fall back to another node.
- */
-pinned?: string | null, };
+nodes?: Array<NodeInfo>, };

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, ConfirmDialog, Icon, Kbd } from "../../ui";
 import { sessionKey } from "../../bridge/wire";
 import { Link, sessionPath, useNavigate } from "../../router";
-import { continuePendingKey, notContinuableWords, pinPendingKey, placementNodeLabel, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
+import { continuePendingKey, notContinuableWords, pinPendingKey, placementNodeLabel, reconnectPendingKey, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
 
 /** Whether the session may be running on another machine that this one cannot see stopping (its owner's copy). */
 export const mayRunElsewhere = (v: Pick<SessionView, "placement">): boolean => v.placement === "elsewhere" || v.placement === "unknown_elsewhere";
@@ -118,20 +118,22 @@ export function DoneActions({ view, showStat = true, keys, seen = true }: { view
 
 /**
  * The successor of a session continued on another node (`view.moved`): a link to it when this host lists it; otherwise the
- * node it runs on, to switch to (`hosts.pin` with that node's key when the host knows it, else any node).
+ * node it runs on, to switch to (`hosts.pin` with that node's key when the host knows it, else a plain reconnect).
  */
 export function ContinuedLink({ view }: { view: SessionView }) {
   const actions = useActions();
   const host = useHost(view.host);
   const reach = useReach(view.host);
-  const pending = usePending(pinPendingKey(view.host)) === "pending";
+  const pinPending = usePending(pinPendingKey(view.host)) === "pending";
+  const reconnectPending = usePending(reconnectPendingKey(view.host)) === "pending";
+  const pending = pinPending || reconnectPending;
   const successor = useSessionView(sessionKey(view.host, view.moved?.id ?? ""));
   const moved = view.moved;
   if (!moved || !host) return null;
   if (successor) return <Link to={sessionPath(view.host, moved.id)}>Open the continued session</Link>;
   const known = host.nodes.some((n) => n.key === moved.key);
   return (
-    <Button size="sm" variant="ghost" icon="refresh" pending={pending} blocked={reach} onClick={() => void actions.pinNode(view.host, known ? moved.key : null, host.name)}>
+    <Button size="sm" variant="ghost" icon="refresh" pending={pending} blocked={reach} onClick={() => void (known ? actions.pinNode(view.host, moved.key, host.name) : actions.reconnectHost(view.host, host.name))}>
       on {placementNodeLabel(moved.hostname)} — switch node
     </Button>
   );
@@ -139,7 +141,7 @@ export function ContinuedLink({ view }: { view: SessionView }) {
 
 /**
  * Switch the host to the node this session lives on (`hosts.pin` with its key), for a session that runs elsewhere. When the
- * host does not know that node yet, the one offer is to connect to any node instead: the route decides which one answers.
+ * host has no address for that node, it says so instead.
  */
 export function SwitchNodeButton({ view, label }: { view: SessionView; label?: string }) {
   const actions = useActions();

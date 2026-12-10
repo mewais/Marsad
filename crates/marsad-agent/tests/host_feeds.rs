@@ -243,7 +243,6 @@ fn box_entry() -> HostEntry {
         interactive_auth: false,
         ask_before_connecting: false,
         nodes: Vec::new(),
-        pinned: None,
         local_files: false,
         shared_connection: false,
         signed_out: false,

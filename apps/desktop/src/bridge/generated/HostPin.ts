@@ -2,8 +2,7 @@
 import type { HostId } from "./HostId";
 
 /**
- * `hosts.pin`: connect the host to one of its known nodes (`node`: its key), or to whichever
- * node its route lands on (`None`: "connect to any node", the pin is cleared). The host
- * reconnects at once.
+ * `hosts.pin`: connect the host to one of its known nodes (`node`: its key) for one connect.
+ * The host reconnects at once, without storing the choice.
  */
-export type HostPin = { id: HostId, node: string | null, };
+export type HostPin = { id: HostId, node: string, };

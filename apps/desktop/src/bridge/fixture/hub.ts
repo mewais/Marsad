@@ -18,7 +18,7 @@ export interface HubCore {
   addHost(def: FixtureHost): void;
   removeHost(id: string): void;
   updateHost(entry: HostEntry): HostEntry;
-  pin(id: string, node: string | null): void;
+  pin(id: string, node: string): void;
   reconnect(id: string): void;
   disconnect(id: string): void;
   signOut(id: string): void;

@@ -312,8 +312,8 @@ export function createApi(b: Backend) {
       disconnect: (id: W.HostId) => call(b, M.HOSTS_DISCONNECT, { id }),
       /** End the host's shared ssh connection (Linux and macOS hubs): its link drops and it waits for the user to sign in again. */
       signOut: (id: W.HostId) => call(b, M.HOSTS_SIGNOUT, { id }),
-      /** Connect the host to its known node `node` (its key), or to whichever node its route lands on (`null`: connect to any node). The host reconnects at once. */
-      pin: (id: W.HostId, node: string | null) => call(b, M.HOSTS_PIN, { id, node }),
+      /** Switch the host to its known node `node` (its key) for one reconnect, made at once; the choice is not stored. */
+      pin: (id: W.HostId, node: string) => call(b, M.HOSTS_PIN, { id, node }),
       authAnswer: (a: W.AuthAnswer) => call(b, M.HOSTS_AUTH_ANSWER, a),
       authCancel: (a: W.AuthCancel) => call(b, M.HOSTS_AUTH_CANCEL, a),
       /** Setup commands, variables and agent commands of a host (secret values left out). */

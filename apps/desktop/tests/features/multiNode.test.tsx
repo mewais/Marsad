@@ -98,16 +98,10 @@ describe("multi-node hosts", () => {
     expect(screen.getAllByText(/Left over from sharedvm02|Starting on/).length).toBeGreaterThan(0);
   });
 
-  it("host_chip_shows_pinned_node", async () => {
-    const backend = placedBackend();
-    await renderApp("/inbox", backend);
-    const chipNode = screen.getAllByTestId("host-node")[0];
-    expect(chipNode.closest(".host")?.textContent).toBe("hetzner-ax41 · narval2");
-    // The hosts list says the same.
-    cleanup();
-    await hostsPanel(backend);
-    const list = screen.getByRole("listbox", { name: "Hosts" });
-    expect(within(list.querySelector('[data-host="hz"]') as HTMLElement).getByTestId("host-node")).toHaveTextContent("· narval2");
+  it("host_chip_shows_no_stored_node", async () => {
+    // A switch is not stored: no node is shown as the host's own.
+    await renderApp("/inbox", placedBackend());
+    expect(screen.queryByTestId("host-node")).toBeNull();
   });
 
   it("switch_node_calls_hosts_pin", async () => {
@@ -119,26 +113,21 @@ describe("multi-node hosts", () => {
     expect(backend.requests.find((q) => q.method === "hosts.pin")?.params).toEqual({ id: "hz", node: "narval" });
   });
 
-  it("connect_any_calls_hosts_pin_null", async () => {
+  it("node_menu_offers_known_nodes_only", async () => {
     const user = userEvent.setup();
-    const { backend, panel } = await hostsPanel();
+    const { panel } = await hostsPanel();
     await user.click(within(panel).getByRole("button", { name: "Switch node ▸" }));
-    await user.click(await screen.findByRole("menuitem", { name: /^Connect to any node/ }));
-    await waitFor(() => expect(backend.requests.filter((q) => q.method === "hosts.pin")).toHaveLength(1));
-    expect(backend.requests.find((q) => q.method === "hosts.pin")?.params).toEqual({ id: "hz", node: null });
+    expect(await screen.findByRole("menuitem", { name: /^narval2\b/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Connect to any node/ })).toBeNull();
   });
 
-  it("pinned_unreachable_shows_connect_any", async () => {
-    const user = userEvent.setup();
+  it("switch_failure_is_stated_without_connect_any", async () => {
     const { backend, panel } = await hostsPanel();
-    const reason = "narval2 (pinned node) isn't reachable: ssh: connect to host 10.1.0.2 port 22: No route to host";
+    const reason = "couldn't reach narval2: ssh: connect to host 10.1.0.2 port 22: No route to host";
     act(() => backend.setLink("hz", { state: "failed", problem: "unreachable", reason }));
-    const card = await within(panel).findByTestId("pinned-unreachable");
-    expect(card).toHaveTextContent(reason);
-    expect(backend.requests.some((q) => q.method === "hosts.pin")).toBe(false);
-    await user.click(within(card).getByRole("button", { name: "Connect to any node" }));
-    await waitFor(() => expect(backend.requests.filter((q) => q.method === "hosts.pin")).toHaveLength(1));
-    expect(backend.requests.find((q) => q.method === "hosts.pin")?.params).toEqual({ id: "hz", node: null });
+    await waitFor(() => expect(panel).toHaveTextContent(reason));
+    expect(within(panel).queryByRole("button", { name: "Connect to any node" })).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("placement_label_has_title_with_full_text", async () => {

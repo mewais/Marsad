@@ -815,20 +815,16 @@ export class FixtureBackend implements Backend {
   }
 
   /**
-   * `hosts.pin`: the host connects to its known node `node` (which needs an address, as the hub requires), or to any node
-   * (`null`), and reconnects at once.
+   * `hosts.pin`: the host reconnects at once to its known node `node` (which needs an address, as the hub requires). Like the
+   * hub, the choice is not stored.
    */
-  private pin(id: HostId, node: string | null) {
+  private pin(id: HostId, node: string) {
     const h = this.hosts.get(id);
     if (!h) throw err("not_found", `No host ${id}`);
-    if (!h.def.link) throw err("invalid_params", "The local host has no nodes to pin.");
-    if (node !== null) {
-      const n = h.def.entry.nodes?.find((x) => x.key === node);
-      if (!n) throw err("invalid_params", `${h.def.entry.name} has not reached node ${node}`);
-      if (!n.address) throw err("invalid_params", `Node ${n.hostname} has no address, so it cannot be pinned`);
-    }
-    h.def.entry = { ...h.def.entry, pinned: node };
-    this.fleet({ kind: "host_upserted", host: h.def.entry });
+    if (!h.def.link) throw err("invalid_params", "The local host has no nodes to switch to.");
+    const n = h.def.entry.nodes?.find((x) => x.key === node);
+    if (!n) throw err("invalid_params", `${h.def.entry.name} has not reached node ${node}`);
+    if (!n.address) throw err("invalid_params", `Node ${n.hostname} has no known address to connect to`);
     this.reconnect(id);
   }
 

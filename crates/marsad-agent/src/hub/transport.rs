@@ -21,7 +21,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
-use marsad_proto::hosts::{HostEntry, HostKind, HostPlatform};
+use marsad_proto::hosts::{HostEntry, HostKind, HostPlatform, NodeInfo};
 
 /// ssh options always passed: detect dead links and bound the TCP connect. No `BatchMode` by
 /// default: prompts go to the `SSH_ASKPASS` helper instead.
@@ -121,32 +121,26 @@ fn ssh_host_options(
     argv
 }
 
-/// The route every ssh command of `entry` takes: its configured route, with its pinned node
-/// ([`HostEntry::pinned_node`]) added when there is one. Pinning keeps the user's alias as the
-/// target, so their `~/.ssh/config` block for it (user, key, `ProxyJump`, ...) still applies,
-/// and overrides only where ssh connects: `HostName=<the node's address>`. `HostKeyAlias=<the
-/// alias>` makes ssh check the node's key against what `known_hosts` holds for the alias (the
-/// nodes behind a cluster's alias share its host key): without it ssh would look the key up
-/// under the bare address, which is unknown, and ask to confirm it (or refuse in a link step).
-/// An explicit port is part of how `known_hosts` names the alias (`[alias]:port`); a port set
-/// only in the user's config is not known here, and such a host's key is asked for once under
-/// the alias.
+/// The route of `entry`'s ssh command: its configured route, or, for a user's "Switch node"
+/// (`switch`, one connect only), that route to the node's address. The switch keeps the user's
+/// alias as the target, so their `~/.ssh/config` block for it (user, key, `ProxyJump`, ...)
+/// still applies, and overrides only where ssh connects: `HostName=<the node's address>`.
+/// `HostKeyAlias=<the alias>` makes ssh check the node's key against what `known_hosts` holds
+/// for the alias (the nodes behind a cluster's alias share its host key). An explicit port is
+/// part of how `known_hosts` names the alias (`[alias]:port`).
 ///
-/// The shared connection's socket ([`control_socket`]) is named by the configured route, not
-/// this one: a pin is only ever set to the node the open connection reached (the first boot
-/// over it), or changed by `hosts.pin`, which ends the connection first; so the connection
-/// under that name always reaches the pinned node, and pinning it after the first boot does not
-/// cost a host that needs the user a second sign-in.
-pub fn route_kind(entry: &HostEntry) -> Cow<'_, HostKind> {
-    let (
-        Some(node),
-        HostKind::Ssh {
-            target,
-            port,
-            identity_file,
-            options,
-        },
-    ) = (entry.pinned_node(), &entry.kind)
+/// Without a switch it is the route as configured: a recorded node address (from
+/// `SSH_CONNECTION`) may be unreachable from here (NAT), so it is never used on its own.
+pub fn route_kind<'a>(entry: &'a HostEntry, switch: Option<&NodeInfo>) -> Cow<'a, HostKind> {
+    let Some(node) = switch else {
+        return Cow::Borrowed(&entry.kind);
+    };
+    let HostKind::Ssh {
+        target,
+        port,
+        identity_file,
+        options,
+    } = &entry.kind
     else {
         return Cow::Borrowed(&entry.kind);
     };
@@ -503,10 +497,11 @@ pub fn windows_line(t: BootTarget<'_>) -> String {
 /// runs none). `None` for the local host, or a host or hub id that is not [`safe_host_id`].
 pub fn bootstrap_argv_via(
     entry: &HostEntry,
+    switch: Option<&NodeInfo>,
     t: BootTarget<'_>,
     route: SshRoute<'_>,
 ) -> Option<Vec<String>> {
-    let mut argv = transport_prefix_via(&route_kind(entry), route)?;
+    let mut argv = transport_prefix_via(&route_kind(entry, switch), route)?;
     if !safe_host_id(entry.id.as_str()) || !safe_host_id(t.host_id) || !safe_host_id(t.hub_id) {
         return None;
     }
@@ -601,7 +596,6 @@ mod tests {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,
@@ -616,8 +610,8 @@ mod tests {
         build: "0.2.0+abc.dirty",
     };
 
-    /// An ssh entry for the alias `me@narval`, with the nodes it reached and `pinned`.
-    fn cluster(port: Option<u16>, pinned: Option<&str>) -> HostEntry {
+    /// An ssh entry for the alias `me@narval`, with the nodes it reached.
+    fn cluster(port: Option<u16>) -> HostEntry {
         let mut e = entry(HostKind::Ssh {
             target: "me@narval".into(),
             port,
@@ -636,20 +630,20 @@ mod tests {
                 address: None,
             },
         ];
-        e.pinned = pinned.map(Into::into);
         e
     }
 
     #[test]
-    fn argv_keeps_alias_and_adds_hostname_and_hostkeyalias() {
+    fn switch_keeps_alias_and_adds_hostname_and_hostkeyalias() {
         let ctl = Path::new("/run/m/ssh/0123456789abcdef");
         let has = |a: &[String], o: &str| a.iter().any(|x| x == o);
+        let e = cluster(None);
         for route in [
             SshRoute::Plain,
             SshRoute::Link { control: ctl },
             SshRoute::SignIn { control: ctl },
         ] {
-            let a = bootstrap_argv_via(&cluster(None, Some("k2")), T, route).unwrap();
+            let a = bootstrap_argv_via(&e, Some(&e.nodes[0]), T, route).unwrap();
             let at = a.iter().position(|x| x == "--").unwrap();
             assert_eq!(a[at + 1], "me@narval", "the alias stays the target: {a:?}");
             assert!(has(&a, "HostName=10.0.0.2"), "{a:?}");
@@ -660,30 +654,50 @@ mod tests {
             );
         }
         // An explicit port is how known_hosts names the alias.
-        let a = bootstrap_argv_via(&cluster(Some(2222), Some("k2")), T, SshRoute::Plain).unwrap();
+        let p = cluster(Some(2222));
+        let a = bootstrap_argv_via(&p, Some(&p.nodes[0]), T, SshRoute::Plain).unwrap();
         assert!(has(&a, "HostKeyAlias=[narval]:2222"), "{a:?}");
-        // Nothing pinned, or a node without an address: the route as configured.
-        for e in [
-            cluster(None, None),
-            cluster(None, Some("k3")),
-            cluster(None, Some("gone")),
+        // A node without an address: the route as configured.
+        let a = bootstrap_argv_via(&e, Some(&e.nodes[1]), T, SshRoute::Plain).unwrap();
+        assert!(!a.iter().any(|x| x.starts_with("HostName=")), "{a:?}");
+        // A switch applies to ssh hosts only.
+        let mut w = entry(HostKind::Wsl {
+            distro: "Ubuntu".into(),
+        });
+        w.nodes = e.nodes.clone();
+        assert_eq!(route_kind(&w, Some(&e.nodes[0])).as_ref(), &w.kind);
+    }
+
+    /// A host behind NAT (an alias whose recorded node address is private): without a switch,
+    /// every connect is plain `ssh <alias>`, whatever nodes are recorded.
+    #[test]
+    fn recorded_node_without_switch_connects_by_alias() {
+        let mut e = entry(HostKind::Ssh {
+            target: "host-a".into(),
+            port: None,
+            identity_file: None,
+            options: Vec::new(),
+        });
+        e.record_node(marsad_proto::hosts::NodeInfo {
+            key: "k".into(),
+            hostname: "host-a".into(),
+            address: Some("203.0.113.33".into()),
+        });
+        let ctl = Path::new("/run/m/ssh/0123456789abcdef");
+        for route in [
+            SshRoute::Plain,
+            SshRoute::Link { control: ctl },
+            SshRoute::SignIn { control: ctl },
         ] {
-            let a = bootstrap_argv_via(&e, T, SshRoute::Plain).unwrap();
+            let a = bootstrap_argv_via(&e, None, T, route).unwrap();
             assert!(
                 !a.iter()
                     .any(|x| x.starts_with("HostName=") || x.starts_with("HostKeyAlias=")),
                 "{a:?}"
             );
+            let at = a.iter().position(|x| x == "--").unwrap();
+            assert_eq!(a[at + 1], "host-a", "{a:?}");
         }
-        let pinned = cluster(None, Some("k2"));
-        // Pinning applies to ssh hosts only.
-        let mut w = entry(HostKind::Wsl {
-            distro: "Ubuntu".into(),
-        });
-        w.nodes = pinned.nodes.clone();
-        w.pinned = Some("k2".into());
-        assert_eq!(route_kind(&w).as_ref(), &w.kind);
-        assert!(w.pinned_node().is_none());
     }
 
     #[test]
@@ -696,7 +710,7 @@ mod tests {
         });
         // Without a shared connection (a Windows hub): the whole attempt in one command that may
         // prompt, and a user's ssh configuration cannot put it on a connection of its own.
-        let a = bootstrap_argv_via(&e, T, SshRoute::Plain).unwrap();
+        let a = bootstrap_argv_via(&e, None, T, SshRoute::Plain).unwrap();
         assert_eq!(a[0], "ssh");
         for o in [
             "ServerAliveInterval=15",
@@ -715,7 +729,7 @@ mod tests {
         // a background process of ssh's own (`ControlPersist=yes`) that the hub starts without
         // `-f` and never reads stdin of (`-n`), logging next to its socket.
         let ctl = Path::new("/run/m/ssh/0123456789abcdef");
-        let sign = bootstrap_argv_via(&e, T, SshRoute::SignIn { control: ctl }).unwrap();
+        let sign = bootstrap_argv_via(&e, None, T, SshRoute::SignIn { control: ctl }).unwrap();
         assert_eq!(&sign[..2], ["ssh", "-o"], "{sign:?}");
         for o in [
             "ServerAliveInterval=15",
@@ -743,7 +757,7 @@ mod tests {
             "no remote command"
         );
         // A link step rides the master and can never prompt.
-        let link = bootstrap_argv_via(&e, T, SshRoute::Link { control: ctl }).unwrap();
+        let link = bootstrap_argv_via(&e, None, T, SshRoute::Link { control: ctl }).unwrap();
         for o in [
             "-T",
             "BatchMode=yes",
@@ -782,7 +796,7 @@ mod tests {
         let w = entry(HostKind::Wsl {
             distro: "Ubuntu".into(),
         });
-        let wa = bootstrap_argv_via(&w, T, SshRoute::Plain).unwrap();
+        let wa = bootstrap_argv_via(&w, None, T, SshRoute::Plain).unwrap();
         assert!(wa[0].ends_with("wsl.exe"));
         assert_eq!(
             &wa[1..],
@@ -799,10 +813,10 @@ mod tests {
         );
         let mut bad = e.clone();
         bad.id = "a b;c".into();
-        assert!(bootstrap_argv_via(&bad, T, SshRoute::Plain).is_none());
+        assert!(bootstrap_argv_via(&bad, None, T, SshRoute::Plain).is_none());
         let bad_hub = BootTarget { hub_id: "x;y", ..T };
-        assert!(bootstrap_argv_via(&e, bad_hub, SshRoute::Plain).is_none());
-        assert!(bootstrap_argv_via(&entry(HostKind::Local), T, SshRoute::Plain).is_none());
+        assert!(bootstrap_argv_via(&e, None, bad_hub, SshRoute::Plain).is_none());
+        assert!(bootstrap_argv_via(&entry(HostKind::Local), None, T, SshRoute::Plain).is_none());
     }
 
     /// Whether the Windows line survives the outer parse of `cmd.exe /s /c "<line>"`, which
@@ -1046,9 +1060,9 @@ mod tests {
         });
         let ctl = Path::new("/run/m/ssh/0123456789abcdef");
         let mut argvs = vec![
-            bootstrap_argv_via(&e, T, SshRoute::Plain).unwrap(),
-            bootstrap_argv_via(&e, T, SshRoute::SignIn { control: ctl }).unwrap(),
-            bootstrap_argv_via(&e, T, SshRoute::Link { control: ctl }).unwrap(),
+            bootstrap_argv_via(&e, None, T, SshRoute::Plain).unwrap(),
+            bootstrap_argv_via(&e, None, T, SshRoute::SignIn { control: ctl }).unwrap(),
+            bootstrap_argv_via(&e, None, T, SshRoute::Link { control: ctl }).unwrap(),
         ];
         for what in [MasterCommand::Check, MasterCommand::Exit] {
             argvs.push(master_command_argv(&e.kind, ctl, what).unwrap());

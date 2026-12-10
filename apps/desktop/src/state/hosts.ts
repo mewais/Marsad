@@ -128,14 +128,6 @@ export interface HostView {
   feedError: string | null;
   /** The nodes (login-node machines) the host's route has reached, as the hub recorded them. */
   nodes: NodeInfo[];
-  /** The node the host is pinned to (`HostEntry.pinned`), from `nodes`; `null`: connect to whichever node the route lands on. */
-  pinnedNode: NodeInfo | null;
-}
-
-/** The node `entry` is pinned to (see `HostEntry.pinned`), among its known nodes. */
-export function pinnedNodeOf(entry: Pick<HostEntry, "pinned" | "nodes">): NodeInfo | null {
-  if (!entry.pinned) return null;
-  return (entry.nodes ?? []).find((n) => n.key === entry.pinned) ?? null;
 }
 
 const cache = new WeakMap<HostState, { hub: HubLink; live: boolean; view: HostView }>();
@@ -163,7 +155,6 @@ export function hostView(h: HostState, hub: HubLink, live: boolean): HostView {
     askBeforeConnecting: !!h.entry.ask_before_connecting,
     feedError: h.feedError,
     nodes: h.entry.nodes ?? [],
-    pinnedNode: pinnedNodeOf(h.entry),
   };
   cache.set(h, { hub, live, view: v });
   return v;

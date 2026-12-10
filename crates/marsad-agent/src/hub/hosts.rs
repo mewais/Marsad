@@ -9,7 +9,7 @@ use marsad_proto::diag::{
     HostChange, HostShape, HostsOp, LearnedWord, MarsadEvent, MasterExitOutcome, MasterExitWhy,
 };
 use marsad_proto::fleet::FleetLink;
-use marsad_proto::hosts::{HostDraft, HostEntry, HostKind, ImportSuggestions};
+use marsad_proto::hosts::{HostDraft, HostEntry, HostKind, ImportSuggestions, NodeInfo};
 use marsad_proto::{HostId, LinkState, MarsadError};
 use marsad_store::Store;
 use tokio::sync::mpsc;
@@ -20,7 +20,7 @@ use wasit_diag::Ident;
 use super::auth::Prompts;
 use super::fleet::Fleet;
 use super::master::Masters;
-use super::provision::{Entries, Learned};
+use super::provision::{Entries, Learned, Switches};
 use super::transport::safe_host_id;
 use crate::diag::{self, emit};
 use crate::util::now_ms;
@@ -64,6 +64,7 @@ struct Inner {
     /// The shared ssh connections: ended with their host (removed, or its route edited) or at
     /// the user's sign-out.
     masters: Masters,
+    switches: Switches,
     feeds: Mutex<HashMap<HostId, JoinHandle<()>>>,
     /// Held across every read-modify-write of a stored entry (`update`, `learned`): an edit and
     /// something a connect learned at the same time cannot overwrite each other.
@@ -91,6 +92,7 @@ pub struct RegistryParts {
     pub hub: Hub,
     pub fleet: Fleet,
     pub entries: Entries,
+    pub switches: Switches,
     pub local: HostEntry,
     pub prompts: Prompts,
     pub masters: Masters,
@@ -107,6 +109,7 @@ impl Registry {
             hub,
             fleet,
             entries,
+            switches,
             local,
             prompts,
             masters,
@@ -117,6 +120,7 @@ impl Registry {
                 hub,
                 fleet,
                 entries,
+                switches,
                 local,
                 prompts,
                 masters,
@@ -303,7 +307,6 @@ impl Registry {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,
@@ -346,14 +349,12 @@ impl Registry {
             entry.interactive_auth = false;
             entry.machine = None;
             entry.nodes = Vec::new();
-            entry.pinned = None;
         } else {
             entry.platform = old.platform.clone();
             entry.interactive_auth = old.interactive_auth;
             entry.machine = old.machine.clone();
-            // Learned by the hub, changed by `hosts.pin` only.
+            // Learned by the hub.
             entry.nodes = old.nodes.clone();
-            entry.pinned = old.pinned.clone();
         }
         entry.signed_out = old.signed_out;
         entry.disconnected = old.disconnected;
@@ -394,6 +395,11 @@ impl Registry {
         self.unlink(id).await;
         // After the link (its attempt ended with it): no prompt, no click is left for the host.
         self.inner.prompts.forget(id);
+        self.inner
+            .switches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         if let Some(entry) = &removed {
             self.end_shared(entry, MasterExitWhy::Removed).await;
         }
@@ -511,38 +517,20 @@ impl Registry {
         Ok(())
     }
 
-    /// `hosts.pin`: connect `id` to its known node `node` (by key), or to whichever node its
-    /// route lands on (`None`: "connect to any node", the pin is cleared), and reconnect now.
-    /// Only ssh hosts have nodes to choose between. When the node changes, the shared connection
-    /// (which reaches the previous node) ends, and the reconnect signs in to the new one.
-    pub async fn pin(&self, id: &HostId, node: Option<String>) -> Result<(), MarsadError> {
-        let (old, retargeted) = {
-            let _edit = self.inner.edits.lock().await;
-            let old = self.get(id).ok_or_else(|| MarsadError::NotFound {
-                what: format!("host {id}"),
-            })?;
-            let entry = pinned_entry(&old, node)?;
-            // The shared connection reaches the node it signed in to: another node (or any)
-            // needs a new one.
-            let retargeted = entry.pinned_node() != old.pinned_node();
-            if entry != old {
-                self.inner.store.put_host(entry.clone()).await?;
-                self.inner
-                    .entries
-                    .write()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(entry.id.clone(), entry.clone());
-                let state = self.link_state(id);
-                self.inner
-                    .fleet
-                    .host_upserted(entry, FleetLink::Remote { state })
-                    .await;
-            }
-            (old, retargeted)
-        };
-        if retargeted {
-            self.end_shared(&old, MasterExitWhy::Retargeted).await;
-        }
+    /// `hosts.pin`: connect `id` to its known node `node` (by key) for THIS reconnect only. Only
+    /// ssh hosts have nodes to choose between. The shared connection ends and the reconnect uses
+    /// the override; later reconnects are plain.
+    pub async fn pin(&self, id: &HostId, node: String) -> Result<(), MarsadError> {
+        let entry = self.get(id).ok_or_else(|| MarsadError::NotFound {
+            what: format!("host {id}"),
+        })?;
+        let switch = switch_node(&entry, &node)?;
+        self.inner
+            .switches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone(), switch);
+        self.end_shared(&entry, MasterExitWhy::Retargeted).await;
         self.reconnect(id).await
     }
 
@@ -750,33 +738,24 @@ impl Registry {
     }
 }
 
-/// `entry` pinned to its known node `node` (`None`: the pin cleared). A node the host has not
-/// reached, or one whose address is unknown, cannot be pinned; only ssh hosts are pinned.
-fn pinned_entry(entry: &HostEntry, node: Option<String>) -> Result<HostEntry, MarsadError> {
-    let mut out = entry.clone();
-    if let Some(key) = &node {
-        if !matches!(entry.kind, HostKind::Ssh { .. }) {
-            return Err(MarsadError::invalid(
-                "only an ssh host can be pinned to a node",
-            ));
-        }
-        match entry.nodes.iter().find(|n| &n.key == key) {
-            Some(n) if n.address.is_some() => {}
-            Some(n) => {
-                return Err(MarsadError::invalid(format!(
-                    "{} has no known address to connect to",
-                    n.hostname
-                )))
-            }
-            None => {
-                return Err(MarsadError::invalid(format!(
-                    "{key} is not a known node of this host"
-                )))
-            }
-        }
+/// The known node `key` of `entry` a "Switch node" goes to: an ssh host's node whose address
+/// is known (the switch connects by that address).
+fn switch_node(entry: &HostEntry, key: &str) -> Result<NodeInfo, MarsadError> {
+    if !matches!(entry.kind, HostKind::Ssh { .. }) {
+        return Err(MarsadError::invalid(
+            "only an ssh host can be switched to a node",
+        ));
     }
-    out.pinned = node;
-    Ok(out)
+    match entry.nodes.iter().find(|n| n.key == key) {
+        Some(n) if n.address.is_some() => Ok(n.clone()),
+        Some(n) => Err(MarsadError::invalid(format!(
+            "{} has no known address to connect to",
+            n.hostname
+        ))),
+        None => Err(MarsadError::invalid(format!(
+            "{key} is not a known node of this host"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -788,7 +767,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn connect_any_clears_pin() {
+    fn nodes_are_recorded_only_and_switch_needs_a_known_address() {
         let mut e = HostEntry {
             id: HostId::new("n"),
             name: "narval".into(),
@@ -803,7 +782,6 @@ mod tests {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: true,
             signed_out: false,
@@ -815,39 +793,24 @@ mod tests {
             hostname: format!("narval-{key}"),
             address: address.map(Into::into),
         };
-        // The first node reached is pinned; a later one is only recorded.
+        // Nodes are only recorded: the route stays the alias as configured.
         assert!(e.record_node(n("k2", Some("10.0.0.2"))));
-        assert_eq!(e.pinned.as_deref(), Some("k2"));
         assert!(e.record_node(n("k3", Some("10.0.0.3"))));
         assert!(e.record_node(n("k4", None)));
-        assert_eq!(e.pinned.as_deref(), Some("k2"));
         assert!(!e.record_node(n("k3", Some("10.0.0.3"))), "nothing new");
-        let pinned_route = super::super::transport::route_kind(&e).into_owned();
-        assert_ne!(pinned_route, e.kind);
-        // "Connect to any node": the pin goes, and the route is the alias as configured.
-        let any = pinned_entry(&e, None).unwrap();
-        assert_eq!(any.pinned, None);
-        assert_eq!(any.nodes, e.nodes, "the known nodes stay");
         assert_eq!(
-            super::super::transport::route_kind(&any).as_ref(),
-            &any.kind
+            super::super::transport::route_kind(&e, None).as_ref(),
+            &e.kind
         );
-        // "Switch node": another known node with an address.
-        let switched = pinned_entry(&e, Some("k3".into())).unwrap();
-        assert_eq!(switched.pinned.as_deref(), Some("k3"));
-        assert!(pinned_entry(&e, Some("k4".into())).is_err(), "no address");
-        assert!(pinned_entry(&e, Some("k9".into())).is_err(), "unknown node");
+        // "Switch node": a known node with an address, of an ssh host.
+        assert_eq!(switch_node(&e, "k3").unwrap().key, "k3");
+        assert!(switch_node(&e, "k4").is_err(), "no address");
+        assert!(switch_node(&e, "k9").is_err(), "unknown node");
         let mut wsl = e.clone();
         wsl.kind = HostKind::Wsl {
             distro: "Ubuntu".into(),
         };
-        wsl.pinned = None;
-        assert!(
-            pinned_entry(&wsl, Some("k2".into())).is_err(),
-            "ssh hosts only"
-        );
-        assert!(!wsl.record_node(n("k5", Some("10.0.0.5"))) || wsl.pinned.is_none());
-        assert_eq!(wsl.pinned, None, "a WSL host is never pinned");
+        assert!(switch_node(&wsl, "k2").is_err(), "ssh hosts only");
     }
 
     /// Links that never connect: the tests act on the registry, not on a host.
@@ -949,7 +912,6 @@ mod tests {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,
@@ -963,6 +925,7 @@ mod tests {
                 hub,
                 fleet: fleet.clone(),
                 entries: Arc::new(std::sync::RwLock::new(HashMap::new())),
+                switches: Arc::new(Mutex::new(HashMap::new())),
                 local,
                 prompts,
                 masters: masters.clone(),

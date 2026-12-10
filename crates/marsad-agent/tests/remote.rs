@@ -861,7 +861,6 @@ impl BootSession {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,
@@ -870,6 +869,7 @@ impl BootSession {
         };
         let argv = marsad_agent::hub::transport::bootstrap_argv_via(
             &entry,
+            None,
             boot_target("t", "0123456789abcdef"),
             marsad_agent::hub::transport::SshRoute::Plain,
         )
@@ -1271,7 +1271,6 @@ async fn a_link_step_without_a_connection_connects_a_key_and_never_asks_for_a_pa
                 interactive_auth: false,
                 ask_before_connecting: false,
                 nodes: Vec::new(),
-                pinned: None,
                 local_files: false,
                 shared_connection: true,
                 signed_out: false,
@@ -1280,6 +1279,7 @@ async fn a_link_step_without_a_connection_connects_a_key_and_never_asks_for_a_pa
             };
             let argv = bootstrap_argv_via(
                 &entry,
+                None,
                 boot_target("t", "0123456789abcdef"),
                 SshRoute::Link { control: &control },
             )
@@ -1358,12 +1358,11 @@ async fn boot_report_carries_hostname_and_address() {
 }
 
 /// The first successful connect records the node it reached (key from the daemon's hello, host
-/// name and address from the report) and pins it; the reconnect after it goes to the pinned
-/// node (`HostName=<address>`, `HostKeyAlias=<alias>`) and connects, the alias's known host
-/// key applying. "Connect to any node" clears the pin and connects through the alias, and the
-/// node it lands on is pinned again.
+/// name and address from the report), and nothing more: reconnects stay plain `ssh <alias>`.
+/// An explicit "Switch node" connects by the node's address (`HostName=<address>`,
+/// `HostKeyAlias=<alias>`, the alias's known host key applying) for that one connect.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn node_recorded_and_pinned_after_first_boot() {
+async fn node_recorded_and_switched_explicitly() {
     let d = TempDir::new();
     let sshd = Sshd::start(d.path());
     let c = hub_client(&d.path().join("l"), &[]);
@@ -1380,62 +1379,42 @@ async fn node_recorded_and_pinned_after_first_boot() {
         link_is(e, "box", LinkState::is_connected)
     })
     .await;
-    let entry = pinned_entry(&c, &id).await;
+    let entry = recorded_entry(&c, &id).await;
     let kernel = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
     assert_eq!(entry.nodes.len(), 1, "{entry:?}");
     let node = &entry.nodes[0];
     assert_eq!(Some(&node.key), entry.machine.as_ref());
     assert_eq!(node.hostname, kernel.trim());
     assert_eq!(node.address.as_deref(), Some("127.0.0.1"));
-    assert_eq!(entry.pinned.as_ref(), Some(&node.key));
 
-    // Reconnect over the pinned route.
     c.reconnect_host(&id).await.unwrap();
     until(&mut fleet, "box reconnecting", |e| {
         link_is(e, "box", |s| !s.is_connected())
     })
     .await;
-    until(&mut fleet, "box connected to its pinned node", |e| {
+    until(&mut fleet, "box reconnected", |e| {
         link_is(e, "box", LinkState::is_connected)
     })
     .await;
 
-    c.pin_host(&id, None).await.unwrap();
-    until(&mut fleet, "box reconnecting to any node", |e| {
+    c.pin_host(&id, node.key.clone()).await.unwrap();
+    until(&mut fleet, "box switching", |e| {
         link_is(e, "box", |s| !s.is_connected())
     })
     .await;
-    until(&mut fleet, "box connected to any node", |e| {
+    until(&mut fleet, "box connected to the chosen node", |e| {
         link_is(e, "box", LinkState::is_connected)
     })
     .await;
-    let after = pinned_entry(&c, &id).await;
-    assert_eq!(after.nodes, entry.nodes);
-    assert_eq!(
-        after.pinned, entry.pinned,
-        "the node reached is pinned again"
-    );
-    // A new sign-in goes to the pinned node: by its address, under the alias's known host key
-    // (a sign-out ends the shared connection that reached it).
-    let pinned = pinned_entry(&c, &id).await;
-    assert!(pinned.pinned.is_some());
-    c.sign_out_host(&id).await.unwrap();
-    until(&mut fleet, "box signed out", |e| {
-        link_is(e, "box", |s| !s.is_connected())
-    })
-    .await;
-    c.reconnect_host(&id).await.unwrap();
-    until(&mut fleet, "box signed in to its pinned node", |e| {
-        link_is(e, "box", LinkState::is_connected)
-    })
-    .await;
-    // An unknown node cannot be pinned.
-    assert!(c.pin_host(&id, Some("nope".into())).await.is_err());
+    let after = recorded_entry(&c, &id).await;
+    assert_eq!(after.nodes, entry.nodes, "a switch is not stored");
+    // An unknown node cannot be switched to.
+    assert!(c.pin_host(&id, "nope".into()).await.is_err());
 }
 
-/// The entry of `id` once a node is pinned (the hub records what a connect learned after the
+/// The entry of `id` once a node is recorded (the hub records what a connect learned after the
 /// link is up, so it is waited for, bounded).
-async fn pinned_entry(
+async fn recorded_entry(
     c: &marsad_client::MarsadClient,
     id: &HostId,
 ) -> marsad_proto::hosts::HostEntry {
@@ -1448,7 +1427,7 @@ async fn pinned_entry(
             .into_iter()
             .find(|h| h.id == *id)
             .unwrap();
-        if entry.pinned.is_some() || std::time::Instant::now() > deadline {
+        if !entry.nodes.is_empty() || std::time::Instant::now() > deadline {
             return entry;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;

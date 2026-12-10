@@ -86,11 +86,11 @@ export interface Actions {
    */
   signOutHost(id: HostId, name: string): Promise<boolean>;
   /**
-   * Connect a host to one of its known nodes (`node`: its key; `hosts.pin`, pending under `pinPendingKey`), or to any node
-   * (`null`: the pin is cleared). The hub reconnects at once; a node it cannot reach is a stated failure, never a fall back.
-   * Resolves true when the hub took the request.
+   * Switch a host to one of its known nodes (`node`: its key; `hosts.pin`, pending under `pinPendingKey`) for one reconnect,
+   * made at once. The choice is not stored: later connects go through the host's route as configured. Resolves true when the
+   * hub took the request.
    */
-  pinNode(id: HostId, node: string | null, name: string): Promise<boolean>;
+  pinNode(id: HostId, node: string, name: string): Promise<boolean>;
   /** Connect to the local daemon again now (the app's own link). */
   reconnectHub(): Promise<void>;
   /** Start the subscriptions that ended again. */
@@ -263,7 +263,7 @@ export function createActions(store: AppStore, api: Api, controller: Controller,
     reconnectHost: (id, name) => ok(run(reconnectPendingKey(id), `Could not connect to ${name}`, () => api.hosts.reconnect(id))),
     signOutHost: (id, name) => ok(run(signOutPendingKey(id), `Could not sign out of ${name}`, () => api.hosts.signOut(id))),
     disconnectHost: (id, name) => ok(run(disconnectPendingKey(id), `Could not disconnect ${name}`, () => api.hosts.disconnect(id))),
-    pinNode: (id, node, name) => ok(run(pinPendingKey(id), node ? `Could not switch ${name} to another node` : `Could not connect ${name} to any node`, () => api.hosts.pin(id, node))),
+    pinNode: (id, node, name) => ok(run(pinPendingKey(id), `Could not switch ${name} to another node`, () => api.hosts.pin(id, node))),
     reconnectHub: async () => {
       // The shell's answer is the link changing; a failure to even ask is the only thing to report here.
       try {

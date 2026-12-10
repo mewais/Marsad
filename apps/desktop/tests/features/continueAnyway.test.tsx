@@ -139,7 +139,7 @@ describe("continue anyway, exit reason and short placement status", () => {
     await noAddr.request("hosts.update", entry, {});
     await renderApp("/inbox", noAddr);
     const r = row(sessionByName(noAddr, "narval-training-sweep").key);
-    expect(within(r).queryByRole("button", { name: /Switch to|Connect to any node/ })).toBeNull();
+    expect(within(r).queryByRole("button", { name: /Switch to/ })).toBeNull();
     expect(within(r).getByTestId("node-unreachable")).toHaveTextContent("another machine sharing this home");
     expect(within(r).getByRole("button", { name: "Continue here anyway…" })).toBeInTheDocument();
     cleanup();
@@ -149,7 +149,7 @@ describe("continue anyway, exit reason and short placement status", () => {
     const other = quietBackend({ specs: [...SPECS, unlisted] });
     await renderApp("/inbox", other);
     const r2 = row(sessionByName(other, "unlisted-node-worker").key);
-    expect(within(r2).queryByRole("button", { name: /Switch to|Connect to any node/ })).toBeNull();
+    expect(within(r2).queryByRole("button", { name: /Switch to/ })).toBeNull();
     expect(within(r2).getByTestId("node-unreachable")).toBeInTheDocument();
     expect(within(r2).getByRole("button", { name: "Continue here anyway…" })).toBeInTheDocument();
   });

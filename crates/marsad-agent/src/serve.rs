@@ -1,9 +1,10 @@
 //! `serve`, `bridge` and `stop`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use marsad_proto::daemon::{DaemonInfo, Readiness};
@@ -39,7 +40,7 @@ use crate::hub::export::{ExportEnv, Exports};
 use crate::hub::fleet::Fleet;
 use crate::hub::gitwatch::GitWatch;
 use crate::hub::hosts::{Registry, RegistryParts};
-use crate::hub::provision::{BootstrapConnector, BIN_DIR_ENV};
+use crate::hub::provision::{BootstrapConnector, Switches, BIN_DIR_ENV};
 use crate::hub::workstreams::Workstreams;
 use crate::hub::{AskUserMcp, HubServices, WaslMcp};
 use crate::version;
@@ -478,6 +479,7 @@ async fn start_hub(
     crate::hub::hostenv::register_stored_secrets(&store, &HostId::new(host_id)).await;
     let fleet = Fleet::spawn();
     let entries = Arc::new(RwLock::new(Default::default()));
+    let switches: Switches = Arc::new(Mutex::new(HashMap::new()));
     let (ltx, lrx) = tokio::sync::mpsc::channel(16);
     let prompts = Prompts::new(fleet.clone());
     // The shared ssh connections of the hub's ssh hosts live in `<run>/ssh` and outlive this
@@ -490,6 +492,7 @@ async fn start_hub(
     }
     let connector = BootstrapConnector {
         entries: entries.clone(),
+        switches: switches.clone(),
         learned: ltx,
         prompts: prompts.clone(),
         links: Default::default(),
@@ -541,7 +544,6 @@ async fn start_hub(
         interactive_auth: false,
         ask_before_connecting: false,
         nodes: Vec::new(),
-        pinned: None,
         local_files: true,
         shared_connection: false,
         signed_out: false,
@@ -554,6 +556,7 @@ async fn start_hub(
             hub: hub.clone(),
             fleet: fleet.clone(),
             entries,
+            switches,
             local: local_entry,
             prompts: prompts.clone(),
             masters,

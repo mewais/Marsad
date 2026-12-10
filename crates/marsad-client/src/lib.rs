@@ -715,9 +715,9 @@ impl MarsadClient {
         Ok(())
     }
 
-    /// Connect a host to its known node `node` (by key), or to any node (`None`: the pin is
-    /// cleared); it reconnects at once.
-    pub async fn pin_host(&self, id: &HostId, node: Option<String>) -> Result<(), ClientError> {
+    /// Switch a host to its known node `node` (by key) for one reconnect, made at once (the
+    /// choice is not stored; later connects go through the host's route as configured).
+    pub async fn pin_host(&self, id: &HostId, node: String) -> Result<(), ClientError> {
         let _: Ack = self
             .call(
                 None,

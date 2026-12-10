@@ -183,7 +183,6 @@ impl Rig {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: true,
             signed_out: false,
@@ -206,6 +205,7 @@ impl Rig {
     fn command(&self, env: &[(&str, &str)], extra: &[String]) -> SignInCommand {
         let mut argv = bootstrap_argv_via(
             &self.entry,
+            None,
             boot_target("box", "0123456789abcdef"),
             SshRoute::SignIn {
                 control: &self.control,

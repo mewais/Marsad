@@ -338,7 +338,7 @@ wasit_diag::diag_enum! {
         /// now does it): the mark is cleared, and the host reconnects on its own again.
         NotInteractive,
         Machine,
-        /// A node the host reached was recorded or refreshed (and pinned if nothing was).
+        /// A node the host reached was recorded or refreshed.
         Node,
     }
 }

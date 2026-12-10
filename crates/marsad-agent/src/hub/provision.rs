@@ -84,6 +84,17 @@ pub const ASKPASS_DIAG_ENV: &str = "MARSAD_ASKPASS_DIAG";
 
 /// Host entries shared between the hosts registry and the connector.
 pub type Entries = Arc<RwLock<HashMap<HostId, HostEntry>>>;
+/// A user's "Switch node" (`hosts.pin`), per host: the node its next connect goes to by address.
+/// Held in memory only, and taken by that one connect attempt (see [`take_switch`]).
+pub type Switches = Arc<Mutex<HashMap<HostId, NodeInfo>>>;
+
+/// Takes the pending switch of `host`, if any: it applies to one connect attempt.
+pub fn take_switch(switches: &Switches, host: &HostId) -> Option<NodeInfo> {
+    switches
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(host)
+}
 
 /// Something a connect attempt learned, for the hosts registry to persist.
 #[derive(Debug, Clone)]
@@ -99,7 +110,7 @@ pub enum Learned {
     /// The machine key the host's daemon reported in its hello.
     Machine { host: HostId, machine: String },
     /// The node a successful connect reached (key from the daemon's hello, host name and
-    /// address from the boot report): recorded, and pinned if nothing is.
+    /// address from the boot report): recorded.
     Node { host: HostId, node: NodeInfo },
 }
 
@@ -118,6 +129,7 @@ impl Learned {
 
 pub struct BootstrapConnector {
     pub entries: Entries,
+    pub switches: Switches,
     pub learned: mpsc::Sender<Learned>,
     pub prompts: Prompts,
     /// The link command of each host's latest attempt (see [`LinkChildren`]).
@@ -1263,15 +1275,15 @@ impl LinkConnector for BootstrapConnector {
         attempt: Attempt,
     ) -> Result<ControlClient, ConnectError> {
         let trail = Trail::new(&spec.id, attempt);
-        let result = self.run(spec, opts, &trail).await;
+        // A user's switch applies to this one attempt only: taken here, it is gone whatever
+        // the outcome, and every later connect is plain `ssh <alias>`.
+        let switch = take_switch(&self.switches, &spec.id);
+        let result = self.run(spec, opts, &trail, switch.as_ref()).await;
         trail.finish();
         match result {
             Ok(client) => Ok(client),
             Err(f) => {
-                let error = match self.entry(&spec.id) {
-                    Ok(entry) => pinned_failure(&entry, f.error),
-                    Err(_) => f.error,
-                };
+                let error = switch_failure(switch.as_ref(), f.error);
                 trail.failed(f.stage, &error);
                 Err(error)
             }
@@ -1293,26 +1305,21 @@ fn twin_of<'a>(
         .map(|e| (e.id.clone(), e.name.clone()))
 }
 
-/// A failure to reach the pinned node of `entry` says so: the host is not silently connected to
-/// another node, and the user decides ("connect to any node", `hosts.pin`). Other failures are
-/// as they are.
-fn pinned_failure(entry: &HostEntry, error: ConnectError) -> ConnectError {
-    let Some(node) = entry.pinned_node() else {
+/// A failure of a connect switched to `node` (`hosts.pin`) names the node it could not reach;
+/// the switch is already dropped, so the next connect goes through the route as configured.
+fn switch_failure(node: Option<&NodeInfo>, error: ConnectError) -> ConnectError {
+    let Some(node) = node else {
         return error;
     };
     match error {
         ConnectError::Command {
-            kind: CommandFailureKind::Unreachable,
+            kind,
             exit_code,
             stderr,
         } => cmd_err(
-            CommandFailureKind::Unreachable,
+            kind,
             exit_code,
-            format!(
-                "{} (pinned node) isn't reachable: {}",
-                node.hostname,
-                stderr.trim()
-            ),
+            format!("couldn't reach {}: {}", node.hostname, stderr.trim()),
         ),
         other => other,
     }
@@ -1528,6 +1535,7 @@ impl BootstrapConnector {
         spec: &HostSpec,
         opts: ClientOptions,
         trail: &Trail,
+        switch: Option<&NodeInfo>,
     ) -> Result<ControlClient, Failure> {
         let entry = self.entry(&spec.id).map_err(at(BootStage::Prepare))?;
         let host = entry.id.clone();
@@ -1545,7 +1553,7 @@ impl BootstrapConnector {
         // and can never ask. Anywhere else the one command below does it all.
         let control = if Masters::applies(&entry) {
             Some(
-                self.shared_connection(spec, &entry, &exe, trail, &signin)
+                self.shared_connection(spec, &entry, switch, &exe, trail, &signin)
                     .await?,
             )
         } else {
@@ -1555,7 +1563,7 @@ impl BootstrapConnector {
             Some(c) => SshRoute::Link { control: &c.0 },
             None => SshRoute::Plain,
         };
-        let argv = bootstrap_argv_via(&entry, self.target(&host), route)
+        let argv = bootstrap_argv_via(&entry, switch, self.target(&host), route)
             .ok_or_else(|| ConnectError::Spawn("the local host has no link".into()))
             .map_err(at(BootStage::Prepare))?;
         // A reconnect waits for the previous link command of this host to end (G11).
@@ -1976,6 +1984,7 @@ impl BootstrapConnector {
         &self,
         spec: &HostSpec,
         entry: &HostEntry,
+        switch: Option<&NodeInfo>,
         exe: &Path,
         trail: &Trail,
         signin: &SignInAttempt,
@@ -2037,6 +2046,7 @@ impl BootstrapConnector {
         let began = Instant::now();
         let argv = bootstrap_argv_via(
             entry,
+            switch,
             self.target(host),
             SshRoute::SignIn { control: &control },
         )
@@ -2136,7 +2146,7 @@ mod tests {
         }
     }
 
-    fn ssh_entry(id: &str, nodes: Vec<NodeInfo>, pinned: Option<&str>) -> HostEntry {
+    fn ssh_entry(id: &str, nodes: Vec<NodeInfo>) -> HostEntry {
         HostEntry {
             id: HostId::new(id),
             name: id.to_uppercase(),
@@ -2151,7 +2161,6 @@ mod tests {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes,
-            pinned: pinned.map(Into::into),
             local_files: false,
             shared_connection: true,
             signed_out: false,
@@ -2161,15 +2170,12 @@ mod tests {
     }
 
     #[test]
-    fn pinned_unreachable_is_a_stated_failure_without_fallback() {
-        let pinned = ssh_entry(
-            "n",
-            vec![node("k2", "narval2", Some("10.0.0.2"))],
-            Some("k2"),
-        );
+    fn switch_is_one_shot_and_its_failure_names_the_node() {
+        let n2 = node("k2", "narval2", Some("10.0.0.2"));
+        let e = ssh_entry("n", vec![n2.clone()]);
         let ssh_says = "ssh: connect to host 10.0.0.2 port 22: No route to host\n";
         let unreachable = || cmd_err(CommandFailureKind::Unreachable, Some(255), ssh_says);
-        match pinned_failure(&pinned, unreachable()) {
+        match switch_failure(Some(&n2), unreachable()) {
             ConnectError::Command {
                 kind,
                 exit_code,
@@ -2179,24 +2185,31 @@ mod tests {
                 assert_eq!(exit_code, Some(255));
                 assert_eq!(
                     stderr,
-                    "narval2 (pinned node) isn't reachable: ssh: connect to host 10.0.0.2 port 22: No route to host"
+                    "couldn't reach narval2: ssh: connect to host 10.0.0.2 port 22: No route to host"
                 );
             }
             other => panic!("{other:?}"),
         }
-        // No fallback: the next attempt still goes to the pinned node, through the alias.
+        // Without a switch: ssh's words as they are.
+        assert_eq!(switch_failure(None, unreachable()), unreachable());
+        // The switch is taken by the attempt it applies to: the next connect has none, and so
+        // is plain `ssh <alias>`.
+        let switches: Switches = Arc::default();
+        switches.lock().unwrap().insert(e.id.clone(), n2.clone());
+        assert_eq!(take_switch(&switches, &e.id), Some(n2.clone()));
+        assert_eq!(take_switch(&switches, &e.id), None);
         let target = BootTarget {
             host_id: "n",
             hub_id: "0123456789abcdef",
             build: "b",
         };
-        let argv = bootstrap_argv_via(&pinned, target, SshRoute::Plain).unwrap();
-        assert!(argv.iter().any(|a| a == "HostName=10.0.0.2"), "{argv:?}");
-        // Not pinned: ssh's words as they are; another failure of a pinned host too.
-        let free = ssh_entry("n", pinned.nodes.clone(), None);
-        assert_eq!(pinned_failure(&free, unreachable()), unreachable());
-        let auth = || cmd_err(CommandFailureKind::AuthNeeded, Some(255), "denied");
-        assert_eq!(pinned_failure(&pinned, auth()), auth());
+        let switched = bootstrap_argv_via(&e, Some(&n2), target, SshRoute::Plain).unwrap();
+        assert!(
+            switched.iter().any(|a| a == "HostName=10.0.0.2"),
+            "{switched:?}"
+        );
+        let next = bootstrap_argv_via(&e, None, target, SshRoute::Plain).unwrap();
+        assert!(!next.iter().any(|a| a.starts_with("HostName=")), "{next:?}");
     }
 
     #[test]
@@ -2204,11 +2217,10 @@ mod tests {
         let mut a = ssh_entry(
             "a",
             vec![node("k1", "narval1", None), node("k2", "narval2", None)],
-            Some("k2"),
         );
         a.machine = Some("k2".into());
-        let b = ssh_entry("b", vec![node("k9", "other", None)], None);
-        let mut legacy = ssh_entry("old", Vec::new(), None);
+        let b = ssh_entry("b", vec![node("k9", "other", None)]);
+        let mut legacy = ssh_entry("old", Vec::new());
         legacy.machine = Some("k7".into());
         let all = [a.clone(), b.clone(), legacy];
         let me = HostId::new("new");
@@ -2541,7 +2553,6 @@ mod tests {
             interactive_auth: false,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: true,
@@ -2553,6 +2564,7 @@ mod tests {
         let prompts = Prompts::new(crate::hub::fleet::Fleet::spawn());
         let connector = BootstrapConnector {
             entries,
+            switches: Arc::default(),
             learned,
             prompts: prompts.clone(),
             links: LinkChildren::default(),
@@ -2575,6 +2587,7 @@ mod tests {
             .shared_connection(
                 &spec,
                 &entry,
+                None,
                 Path::new("/nonexistent/askpass"),
                 &trail,
                 &signin,
@@ -2780,7 +2793,6 @@ mod tests {
             interactive_auth: true,
             ask_before_connecting: false,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,
@@ -3098,6 +3110,7 @@ mod tests {
         let prompts = Prompts::new(crate::hub::fleet::Fleet::spawn());
         let connector = BootstrapConnector {
             entries,
+            switches: Arc::default(),
             learned,
             prompts: prompts.clone(),
             links: LinkChildren::default(),
@@ -3132,7 +3145,6 @@ mod tests {
             interactive_auth: false,
             ask_before_connecting: true,
             nodes: Vec::new(),
-            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,

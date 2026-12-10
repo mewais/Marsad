@@ -13,6 +13,6 @@ key: string,
  */
 hostname: string, 
 /**
- * The server address the connection to it reached (`None`: unknown, it cannot be pinned).
+ * The server address the connection to it reached (`None`: unknown, so it cannot be chosen explicitly).
  */
 address?: string | null, };
