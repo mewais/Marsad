@@ -23,6 +23,10 @@
 //! 3. moves `wasl/` and `store/` when this machine does not have its own yet, and removes the
 //!    legacy socket and lock files once nothing is left to protect.
 //!
+//! 4. adopts the sessions this machine left under an earlier machine key (a sibling
+//!    `machines/<old>` recorded with this kernel host name, e.g. after a reinstall changed the
+//!    machine id; `wasit_runtime::rehome`).
+//!
 //! Every step is a rename or a removal of something this machine owns; nothing is copied, and
 //! a failure only logs and leaves the legacy file where it was.
 
@@ -103,13 +107,30 @@ pub struct Report {
     pub stopped_daemon: bool,
     pub claimed: Vec<String>,
     pub left: Vec<String>,
+    /// Sessions adopted from this machine's directory under an earlier key.
+    pub rehomed: Vec<String>,
 }
 
 pub async fn run(layout: &Layout) -> Report {
-    let r = adopt(layout).await;
+    let r = adopt_all(layout, &wasit_runtime::machine::kernel_host_name()).await;
     if r != Report::default() {
         hub_events::migrate_adopted(&r);
     }
+    r
+}
+
+/// The legacy flat layout, then this machine's directory under an earlier key, for a machine
+/// whose kernel host name is `hostname`.
+async fn adopt_all(layout: &Layout, hostname: &str) -> Report {
+    let mut r = adopt(layout).await;
+    let re = wasit_runtime::rehome::adopt_same_host(
+        &layout.root,
+        &layout.machine,
+        hostname,
+        &layout.run,
+    )
+    .await;
+    r.rehomed = re.adopted.iter().map(|id| id.to_string()).collect();
     r
 }
 
@@ -338,6 +359,45 @@ mod tests {
         drop(taken);
         release.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A sibling directory recorded with this host name is this machine's under an earlier key:
+    /// its session moves here and its generation is ended.
+    #[tokio::test]
+    async fn sessions_of_an_earlier_key_on_this_host_are_adopted() {
+        let t = std::env::temp_dir().join(format!("mrs-rehome-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let root = t.join("home");
+        let run = t.join("run");
+        let layout = Layout::resolve_with_machine(&root, Some(run), "newkey".into()).unwrap();
+        let old = root.join("machines/oldkey");
+        let id = "abcdefgh2345";
+        std::fs::create_dir_all(old.join("sessions").join(id)).unwrap();
+        std::fs::write(
+            old.join("node.json"),
+            r#"{"key":"oldkey","hostname":"node-a","last_seen_ms":1}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            old.join("sessions").join(id).join(wasit_shim::JOURNAL_FILE),
+            "{\"seq\":1,\"t\":1,\"kind\":\"spawned\",\"data\":{}}\n",
+        )
+        .unwrap();
+        let r = adopt_all(&layout, "node-a").await;
+        assert_eq!(r.rehomed, vec![id.to_string()]);
+        let journal = std::fs::read_to_string(
+            layout
+                .data
+                .join("sessions")
+                .join(id)
+                .join(wasit_shim::JOURNAL_FILE),
+        )
+        .unwrap();
+        assert!(journal.contains("machine changed"), "{journal}");
+        // Another host's name: nothing moves.
+        let other = adopt_all(&layout, "node-b").await;
+        assert!(other.rehomed.is_empty());
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     /// No lock file: nothing to wait for.
