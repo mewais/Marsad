@@ -84,6 +84,28 @@ pub struct HostEntry {
     /// connects it (`hosts.reconnect`). Set by the user (`hosts.update`); `false` by default.
     #[serde(default)]
     pub ask_before_connecting: bool,
+    /// The nodes (machines) this host's route has reached: a cluster's login alias lands on one
+    /// of several. Recorded by the hub after each successful connect, by machine key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<NodeInfo>,
+    /// The key of the node (in `nodes`) the hub connects this host to (ssh hosts only): set to
+    /// the first node reached, changed or cleared only by the user (`hosts.pin`). A pinned node
+    /// that cannot be reached is a stated failure, never a silent fall back to another node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<String>,
+}
+
+/// One node of a host, as its boot report and daemon's hello told the hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct NodeInfo {
+    /// The machine key (`machines/<key>` on the host).
+    pub key: String,
+    /// The node's kernel host name (shown to people).
+    pub hostname: String,
+    /// The server address the connection to it reached (`None`: unknown, it cannot be pinned).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 impl HostEntry {
@@ -106,6 +128,47 @@ impl HostEntry {
                 .filter(|h| h.id != self.id && h.machine.as_deref() == Some(m))
                 .collect(),
         }
+    }
+
+    /// The node the hub connects this host to: the pinned one, for an ssh host, when its address
+    /// is known (`None`: connect through the route as configured, to whichever node it lands on).
+    pub fn pinned_node(&self) -> Option<&NodeInfo> {
+        if !matches!(self.kind, HostKind::Ssh { .. }) {
+            return None;
+        }
+        let key = self.pinned.as_deref()?;
+        self.nodes
+            .iter()
+            .find(|n| n.key == key && n.address.is_some())
+    }
+
+    /// Whether this host has reached the machine `key` (its last machine, or one of its nodes).
+    pub fn has_machine(&self, key: &str) -> bool {
+        self.machine.as_deref() == Some(key) || self.nodes.iter().any(|n| n.key == key)
+    }
+
+    /// Records `node` (replacing what was known of its key) and, for an ssh host with nothing
+    /// pinned, pins it when its address is known. Returns whether anything changed.
+    pub fn record_node(&mut self, node: NodeInfo) -> bool {
+        let mut changed = match self.nodes.iter_mut().find(|n| n.key == node.key) {
+            Some(n) if *n == node => false,
+            Some(n) => {
+                *n = node.clone();
+                true
+            }
+            None => {
+                self.nodes.push(node.clone());
+                true
+            }
+        };
+        if self.pinned.is_none()
+            && node.address.is_some()
+            && matches!(self.kind, HostKind::Ssh { .. })
+        {
+            self.pinned = Some(node.key);
+            changed = true;
+        }
+        changed
     }
 
     /// Whether a hub running on Windows (`hub_windows`) or elsewhere keeps a shared ssh
@@ -301,6 +364,17 @@ pub struct HostDraft {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct HostRef {
     pub id: HostId,
+}
+
+/// `hosts.pin`: connect the host to one of its known nodes (`node`: its key), or to whichever
+/// node its route lands on (`None`: "connect to any node", the pin is cleared). The host
+/// reconnects at once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct HostPin {
+    pub id: HostId,
+    #[serde(default)]
+    pub node: Option<String>,
 }
 
 /// Result of `hosts.list` (the local host first).
@@ -663,6 +737,8 @@ mod shared_connection_tests {
             created_at_ms: 0,
             interactive_auth: false,
             ask_before_connecting: false,
+            nodes: Vec::new(),
+            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,
@@ -684,6 +760,8 @@ mod shared_connection_tests {
             created_at_ms: 0,
             interactive_auth: false,
             ask_before_connecting: true,
+            nodes: Vec::new(),
+            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,

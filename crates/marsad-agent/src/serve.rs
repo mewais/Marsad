@@ -53,6 +53,14 @@ fn runtime_config(o: &Options) -> Result<RuntimeConfig, String> {
     let mut cfg = RuntimeConfig::new(layout.data.clone(), launcher);
     cfg.derivation = version::build_id();
     cfg.run_dir = Some(layout.run.clone());
+    // The node this daemon runs on, as wasit-hostd sets it: the key is the layout's own (already
+    // resolved, `MARSAD_MACHINE_KEY` included), so the owner records name the `machines/<key>`
+    // directory this daemon holds.
+    cfg.node = Some(wasit_runtime::wire::NodeIdentity {
+        key: layout.machine.clone(),
+        hostname: wasit_runtime::machine::kernel_host_name(),
+        boot_id: wasit_runtime::machine::boot_id(),
+    });
     for (d, p) in &o.driver_bin {
         let id = DriverId::new(d.clone());
         cfg.registry.get(&id).map_err(|e| e.to_string())?;
@@ -532,6 +540,8 @@ async fn start_hub(
         created_at_ms: 0,
         interactive_auth: false,
         ask_before_connecting: false,
+        nodes: Vec::new(),
+        pinned: None,
         local_files: true,
         shared_connection: false,
         signed_out: false,

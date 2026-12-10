@@ -182,6 +182,8 @@ impl Rig {
             created_at_ms: 0,
             interactive_auth: false,
             ask_before_connecting: false,
+            nodes: Vec::new(),
+            pinned: None,
             local_files: false,
             shared_connection: true,
             signed_out: false,

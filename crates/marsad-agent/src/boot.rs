@@ -116,6 +116,10 @@ pub async fn boot(mut o: Options) -> ExitCode {
         daemon_pid: None,
         daemon_hub: None,
         machine: Some(o.layout().machine.clone()),
+        hostname: Some(wasit_runtime::machine::kernel_host_name()),
+        address: std::env::var("SSH_CONNECTION")
+            .ok()
+            .and_then(|c| bootwire::server_address(&c)),
         installed: o.installed,
     };
     look_at_daemon(&o, &mut report).await;

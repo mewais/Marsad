@@ -48,7 +48,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use marsad_proto::daemon::VersionInfo;
 use marsad_proto::diag::{BootShell, BootStage, HelperAction, HostsOp, MarsadEvent, MasterExitWhy};
-use marsad_proto::hosts::{HostEntry, HostKind, HostPlatform};
+use marsad_proto::hosts::{HostEntry, HostKind, HostPlatform, NodeInfo};
 use marsad_proto::HostId;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, watch};
@@ -98,6 +98,9 @@ pub enum Learned {
     NotInteractive { host: HostId },
     /// The machine key the host's daemon reported in its hello.
     Machine { host: HostId, machine: String },
+    /// The node a successful connect reached (key from the daemon's hello, host name and
+    /// address from the boot report): recorded, and pinned if nothing is.
+    Node { host: HostId, node: NodeInfo },
 }
 
 impl Learned {
@@ -107,7 +110,8 @@ impl Learned {
             Learned::Platform { host, .. }
             | Learned::Interactive { host }
             | Learned::NotInteractive { host }
-            | Learned::Machine { host, .. } => host,
+            | Learned::Machine { host, .. }
+            | Learned::Node { host, .. } => host,
         }
     }
 }
@@ -1264,10 +1268,53 @@ impl LinkConnector for BootstrapConnector {
         match result {
             Ok(client) => Ok(client),
             Err(f) => {
-                trail.failed(f.stage, &f.error);
-                Err(f.error)
+                let error = match self.entry(&spec.id) {
+                    Ok(entry) => pinned_failure(&entry, f.error),
+                    Err(_) => f.error,
+                };
+                trail.failed(f.stage, &error);
+                Err(error)
             }
         }
+    }
+}
+
+/// The host among `entries`, other than `host`, that has reached the machine `machine` (any of
+/// its nodes): the same machine added twice, by id and name.
+fn twin_of<'a>(
+    entries: impl IntoIterator<Item = &'a HostEntry>,
+    host: &HostId,
+    machine: Option<&str>,
+) -> Option<(HostId, String)> {
+    let m = machine?;
+    entries
+        .into_iter()
+        .find(|e| e.id != *host && e.has_machine(m))
+        .map(|e| (e.id.clone(), e.name.clone()))
+}
+
+/// A failure to reach the pinned node of `entry` says so: the host is not silently connected to
+/// another node, and the user decides ("connect to any node", `hosts.pin`). Other failures are
+/// as they are.
+fn pinned_failure(entry: &HostEntry, error: ConnectError) -> ConnectError {
+    let Some(node) = entry.pinned_node() else {
+        return error;
+    };
+    match error {
+        ConnectError::Command {
+            kind: CommandFailureKind::Unreachable,
+            exit_code,
+            stderr,
+        } => cmd_err(
+            CommandFailureKind::Unreachable,
+            exit_code,
+            format!(
+                "{} (pinned node) isn't reachable: {}",
+                node.hostname,
+                stderr.trim()
+            ),
+        ),
+        other => other,
     }
 }
 
@@ -1401,13 +1448,8 @@ impl BootstrapConnector {
 
     /// The host that is the same machine as `host` (by the machine key `machine`), by name.
     fn twin(&self, host: &HostId, machine: Option<&str>) -> Option<(HostId, String)> {
-        let m = machine?;
-        self.entries
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .find(|e| e.id != *host && e.machine.as_deref() == Some(m))
-            .map(|e| (e.id.clone(), e.name.clone()))
+        let entries = self.entries.read().unwrap_or_else(|e| e.into_inner());
+        twin_of(entries.values(), host, machine)
     }
 
     /// The next protocol line tagged with one of `tags`; the stream ending (or anything else
@@ -1586,8 +1628,11 @@ impl BootstrapConnector {
             self.learn_login(&entry, &signin).await;
         }
         let mut uploaded = false;
+        // What the last report said of the node, recorded once the daemon's hello names it.
+        let mut reached: (Option<String>, Option<String>);
         let decision = loop {
             let report = Report::parse(&line);
+            reached = (report.hostname.clone(), report.address.clone());
             trail.report(&report);
             trail.reach(BootStage::Platform);
             // Learned from every report (B14: a reinstalled host is never stuck as what it was).
@@ -1709,6 +1754,18 @@ impl BootstrapConnector {
                     hello.host_id
                 )),
             });
+        }
+        if let Some(key) = hello.machine.clone() {
+            let (hostname, address) = reached;
+            self.learn(Learned::Node {
+                host: host.clone(),
+                node: NodeInfo {
+                    hostname: hostname.unwrap_or_else(|| key.clone()),
+                    key,
+                    address,
+                },
+            })
+            .await;
         }
         // Connected: whatever click there was is spent, asked or not (a key may have done it).
         self.prompts.disarm(&host);
@@ -2071,6 +2128,110 @@ impl BootstrapConnector {
 mod tests {
     use super::*;
 
+    fn node(key: &str, hostname: &str, address: Option<&str>) -> NodeInfo {
+        NodeInfo {
+            key: key.into(),
+            hostname: hostname.into(),
+            address: address.map(Into::into),
+        }
+    }
+
+    fn ssh_entry(id: &str, nodes: Vec<NodeInfo>, pinned: Option<&str>) -> HostEntry {
+        HostEntry {
+            id: HostId::new(id),
+            name: id.to_uppercase(),
+            kind: HostKind::Ssh {
+                target: "narval".into(),
+                port: None,
+                identity_file: None,
+                options: Vec::new(),
+            },
+            platform: None,
+            created_at_ms: 0,
+            interactive_auth: false,
+            ask_before_connecting: false,
+            nodes,
+            pinned: pinned.map(Into::into),
+            local_files: false,
+            shared_connection: true,
+            signed_out: false,
+            machine: None,
+        }
+    }
+
+    #[test]
+    fn pinned_unreachable_is_a_stated_failure_without_fallback() {
+        let pinned = ssh_entry(
+            "n",
+            vec![node("k2", "narval2", Some("10.0.0.2"))],
+            Some("k2"),
+        );
+        let ssh_says = "ssh: connect to host 10.0.0.2 port 22: No route to host\n";
+        let unreachable = || cmd_err(CommandFailureKind::Unreachable, Some(255), ssh_says);
+        match pinned_failure(&pinned, unreachable()) {
+            ConnectError::Command {
+                kind,
+                exit_code,
+                stderr,
+            } => {
+                assert_eq!(kind, CommandFailureKind::Unreachable);
+                assert_eq!(exit_code, Some(255));
+                assert_eq!(
+                    stderr,
+                    "narval2 (pinned node) isn't reachable: ssh: connect to host 10.0.0.2 port 22: No route to host"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // No fallback: the next attempt still goes to the pinned node, through the alias.
+        let target = BootTarget {
+            host_id: "n",
+            hub_id: "0123456789abcdef",
+            build: "b",
+        };
+        let argv = bootstrap_argv_via(&pinned, target, SshRoute::Plain).unwrap();
+        assert!(argv.iter().any(|a| a == "HostName=10.0.0.2"), "{argv:?}");
+        // Not pinned: ssh's words as they are; another failure of a pinned host too.
+        let free = ssh_entry("n", pinned.nodes.clone(), None);
+        assert_eq!(pinned_failure(&free, unreachable()), unreachable());
+        let auth = || cmd_err(CommandFailureKind::AuthNeeded, Some(255), "denied");
+        assert_eq!(pinned_failure(&pinned, auth()), auth());
+    }
+
+    #[test]
+    fn twin_works_over_node_sets() {
+        let mut a = ssh_entry(
+            "a",
+            vec![node("k1", "narval1", None), node("k2", "narval2", None)],
+            Some("k2"),
+        );
+        a.machine = Some("k2".into());
+        let b = ssh_entry("b", vec![node("k9", "other", None)], None);
+        let mut legacy = ssh_entry("old", Vec::new(), None);
+        legacy.machine = Some("k7".into());
+        let all = [a.clone(), b.clone(), legacy];
+        let me = HostId::new("new");
+        // Any node of another host, not only the one it last reached.
+        assert_eq!(
+            twin_of(&all, &me, Some("k1")),
+            Some((a.id.clone(), "A".into()))
+        );
+        assert_eq!(
+            twin_of(&all, &me, Some("k2")),
+            Some((a.id.clone(), "A".into()))
+        );
+        assert_eq!(
+            twin_of(&all, &me, Some("k9")),
+            Some((b.id.clone(), "B".into()))
+        );
+        // An entry from before nodes were recorded: its machine key.
+        assert_eq!(twin_of(&all, &me, Some("k7")).unwrap().1, "OLD");
+        assert_eq!(twin_of(&all, &me, Some("k5")), None);
+        assert_eq!(twin_of(&all, &me, None), None);
+        // A host reaching another of its own nodes is not its own twin.
+        assert_eq!(twin_of(&all, &a.id, Some("k1")), None);
+    }
+
     fn kind(e: &ConnectError) -> CommandFailureKind {
         match e {
             ConnectError::Command { kind, .. } => *kind,
@@ -2288,6 +2449,8 @@ mod tests {
             daemon_pid: Some(7),
             daemon_hub: Some("hub1".into()),
             machine: Some("m".into()),
+            hostname: None,
+            address: None,
             installed: false,
         }
     }
@@ -2376,6 +2539,8 @@ mod tests {
             created_at_ms: 0,
             interactive_auth: false,
             ask_before_connecting: false,
+            nodes: Vec::new(),
+            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: true,
@@ -2612,6 +2777,8 @@ mod tests {
             created_at_ms: 0,
             interactive_auth: true,
             ask_before_connecting: false,
+            nodes: Vec::new(),
+            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,
@@ -2961,6 +3128,8 @@ mod tests {
             created_at_ms: 0,
             interactive_auth: false,
             ask_before_connecting: true,
+            nodes: Vec::new(),
+            pinned: None,
             local_files: false,
             shared_connection: false,
             signed_out: false,

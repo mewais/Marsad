@@ -2,6 +2,7 @@
 import type { HostId } from "./HostId";
 import type { HostKind } from "./HostKind";
 import type { HostPlatform } from "./HostPlatform";
+import type { NodeInfo } from "./NodeInfo";
 
 /**
  * A host the hub knows.
@@ -48,4 +49,15 @@ machine?: string | null,
  * (after a start, a drop or a route change), the host is held in `held` until the user
  * connects it (`hosts.reconnect`). Set by the user (`hosts.update`); `false` by default.
  */
-ask_before_connecting: boolean, };
+ask_before_connecting: boolean, 
+/**
+ * The nodes (machines) this host's route has reached: a cluster's login alias lands on one
+ * of several. Recorded by the hub after each successful connect, by machine key.
+ */
+nodes?: Array<NodeInfo>, 
+/**
+ * The key of the node (in `nodes`) the hub connects this host to (ssh hosts only): set to
+ * the first node reached, changed or cleared only by the user (`hosts.pin`). A pinned node
+ * that cannot be reached is a stated failure, never a silent fall back to another node.
+ */
+pinned?: string | null, };

@@ -42,6 +42,7 @@
 //! | [`methods::HOSTS_IMPORT_SUGGESTIONS`] | — | [`hosts::ImportSuggestions`] |
 //! | [`methods::HOSTS_WSL_DISTROS`] | — | [`hosts::WslDistros`] |
 //! | [`methods::HOSTS_RECONNECT`] | [`hosts::HostRef`] | [`Ack`] |
+//! | [`methods::HOSTS_PIN`] | [`hosts::HostPin`] | [`Ack`] |
 //! | [`methods::HOSTS_SIGNOUT`] | [`hosts::HostRef`] | [`Ack`] |
 //! | [`methods::HOSTS_AUTH_ANSWER`] | [`hosts::AuthAnswer`] | [`Ack`] |
 //! | [`methods::HOSTS_AUTH_CANCEL`] | [`hosts::AuthCancel`] | [`Ack`] |
@@ -202,6 +203,7 @@ pub mod methods {
     pub const HOSTS_WSL_DISTROS: &str = "hosts.wsl_distros";
     /// Connect now (also the explicit "Connect" for a host that signs in interactively).
     pub const HOSTS_RECONNECT: &str = "hosts.reconnect";
+    pub const HOSTS_PIN: &str = "hosts.pin";
     /// End the shared ssh connection of a host (Linux and macOS hubs): its link drops and it
     /// waits for the user to sign in again.
     pub const HOSTS_SIGNOUT: &str = "hosts.signout";

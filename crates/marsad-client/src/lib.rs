@@ -29,7 +29,9 @@ use marsad_proto::git::{
     DiffSide, GitCommitReply, GitCommitRequest, GitDiff, GitDiffRequest, GitDiscardRequest,
     GitStatus, GitStatusRequest, GitTarget,
 };
-use marsad_proto::hosts::{HostDraft, HostEntry, HostList, HostRef, ImportSuggestions, LinkStates};
+use marsad_proto::hosts::{
+    HostDraft, HostEntry, HostList, HostPin, HostRef, ImportSuggestions, LinkStates,
+};
 use marsad_proto::pty::{
     PtyEvent, PtyInfo, PtyInputRequest, PtyList, PtyRef, PtyResizeRequest, PtyStartRequest,
     PtyStarted,
@@ -692,6 +694,22 @@ impl MarsadClient {
     pub async fn reconnect_host(&self, id: &HostId) -> Result<(), ClientError> {
         let _: Ack = self
             .call(None, methods::HOSTS_RECONNECT, HostRef { id: id.clone() })
+            .await?;
+        Ok(())
+    }
+
+    /// Connect a host to its known node `node` (by key), or to any node (`None`: the pin is
+    /// cleared); it reconnects at once.
+    pub async fn pin_host(&self, id: &HostId, node: Option<String>) -> Result<(), ClientError> {
+        let _: Ack = self
+            .call(
+                None,
+                methods::HOSTS_PIN,
+                HostPin {
+                    id: id.clone(),
+                    node,
+                },
+            )
             .await?;
         Ok(())
     }

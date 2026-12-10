@@ -165,8 +165,22 @@ pub struct Report {
     pub daemon_hub: Option<String>,
     /// The host's machine key.
     pub machine: Option<String>,
+    /// The host's kernel host name (the node this connection reached; shown, never a key).
+    pub hostname: Option<String>,
+    /// The server address this connection reached (`SSH_CONNECTION`'s third field): what the
+    /// hub connects to when it pins this node. `None` without ssh (WSL) or from the scripts.
+    pub address: Option<String>,
     /// This helper was installed by this connection's upload.
     pub installed: bool,
+}
+
+/// The server address of an ssh session, from `SSH_CONNECTION`
+/// (`<client ip> <client port> <server ip> <server port>`).
+pub fn server_address(ssh_connection: &str) -> Option<String> {
+    let mut parts = ssh_connection.split_whitespace();
+    let addr = parts.nth(2)?;
+    parts.next()?;
+    Some(addr.to_owned())
 }
 
 impl Report {
@@ -184,6 +198,8 @@ impl Report {
             daemon_pid: line.get("daemon_pid").and_then(|p| p.parse().ok()),
             daemon_hub: s("daemon_hub"),
             machine: s("machine"),
+            hostname: s("hostname"),
+            address: s("address"),
             installed: line.get("install") == Some("ok"),
         }
     }
@@ -203,6 +219,8 @@ impl Report {
                 ("daemon_pid", pid.as_deref()),
                 ("daemon_hub", self.daemon_hub.as_deref()),
                 ("machine", self.machine.as_deref()),
+                ("hostname", self.hostname.as_deref()),
+                ("address", self.address.as_deref()),
                 ("install", Some(if self.installed { "ok" } else { "none" })),
             ],
         )
@@ -322,6 +340,8 @@ mod tests {
             daemon_pid: Some(42),
             daemon_hub: None,
             machine: Some("m1".into()),
+            hostname: Some("narval2".into()),
+            address: Some("fe80::1".into()),
             installed: true,
         };
         let text = format!("{} future=thing", r.line());

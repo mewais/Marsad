@@ -618,6 +618,11 @@ impl HubServices {
                 self.registry.reconnect(&r.id).await?;
                 enc(ok(Ack {}))
             }
+            methods::HOSTS_PIN => {
+                let r: marsad_proto::hosts::HostPin = params(p).map_err(dec)?;
+                self.registry.pin(&r.id, r.node).await?;
+                enc(ok(Ack {}))
+            }
             methods::HOSTS_SIGNOUT => {
                 let r: HostRef = params(p).map_err(dec)?;
                 self.registry.signout(&r.id).await?;
