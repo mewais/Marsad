@@ -34,7 +34,7 @@ describe("new session: dialog", () => {
   it("starts a new session from inventory values and opens it", async () => {
     const user = userEvent.setup();
     const { backend, history } = await renderApp();
-    await user.keyboard("n");
+    await user.keyboard("{Control>}n{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New session" });
     await waitFor(() => expect(within(dlg).getByRole("radio", { name: /Claude Code/ })).toHaveAttribute("aria-checked", "true"));
     expect(within(dlg).getByRole("radio", { name: /Kilo Code/ })).toBeDisabled();
@@ -51,7 +51,7 @@ describe("new session: dialog", () => {
   it("Esc on the open model menu closes only the menu: the dialog and the typed message stay; the next Esc closes the dialog", async () => {
     const user = userEvent.setup();
     await renderApp();
-    await user.keyboard("n");
+    await user.keyboard("{Control>}n{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New session" });
     await waitFor(() => expect(within(dlg).getByLabelText("Project folder")).toHaveValue("~/src/ledgerline"));
     await user.type(within(dlg).getByLabelText(/First message/), "Add a health check");
@@ -71,7 +71,7 @@ describe("new session: dialog", () => {
   it("continues an existing CLI session picked from the list", async () => {
     const user = userEvent.setup();
     const { backend } = await renderApp();
-    await user.keyboard("n");
+    await user.keyboard("{Control>}n{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New session" });
     await waitFor(() => expect(within(dlg).getByLabelText("Project folder")).toHaveValue("~/src/ledgerline"));
     await user.click(within(dlg).getByRole("button", { name: "Continue an existing one" }));
@@ -88,7 +88,7 @@ describe("new session: the host's agent command", () => {
     const user = userEvent.setup();
     const { backend, history } = await renderApp();
     backend.envs.set({ host: "x1", setup: "module load tools", vars: [], commands: { claude: "genie" }, revision: "" }, true);
-    await user.keyboard("n");
+    await user.keyboard("{Control>}n{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New session" });
     const claude = await within(dlg).findByRole("radio", { name: /Claude Code/ });
     await waitFor(() => expect(claude).toHaveTextContent("genie"));
@@ -106,7 +106,7 @@ describe("new session: the host's agent command", () => {
     const user = userEvent.setup();
     const { backend } = await renderApp();
     backend.envs.set({ host: "x1", setup: "", vars: [], commands: { claude: "lister" }, revision: "" }, true);
-    await user.keyboard("n");
+    await user.keyboard("{Control>}n{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New session" });
     const claude = await within(dlg).findByRole("radio", { name: /Claude Code/ });
     await waitFor(() => expect(claude.querySelector(".cmd.c-needs")).not.toBeNull());

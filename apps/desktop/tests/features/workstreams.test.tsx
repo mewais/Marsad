@@ -155,7 +155,7 @@ describe("workstream screens", () => {
   it("new workstream from existing sessions creates a draft with those sessions as nodes", async () => {
     const user = userEvent.setup();
     const r = await renderApp("/inbox", quietBackend());
-    await user.keyboard("{Shift>}n{/Shift}");
+    await user.keyboard("{Control>}{Shift>}n{/Shift}{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New workstream" });
     await user.type(within(dlg).getByLabelText("Name"), "Release prep");
     await user.click(within(dlg).getByRole("radio", { name: /From existing sessions/ }));

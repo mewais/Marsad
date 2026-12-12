@@ -70,31 +70,32 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => applySurface(surface, strength, support), [surface, strength, support]);
 
   useShortcut({ id: "palette", keys: ["mod+k"], title: "Command palette", group: "Global", run: () => setPalette(true), allowInInput: true });
-  useShortcut({ id: "help", keys: ["?"], title: "Show shortcuts", group: "Global", run: () => setHelp(true) });
-  useShortcut({ id: "new", keys: ["n"], title: "New session", group: "Global", run: () => openNewSession() });
-  useShortcut({ id: "new-ws", keys: ["shift+n"], title: "New workstream", group: "Global", run: () => openNewWorkstream() });
-  useShortcut({ id: "go-config", keys: ["g", "c"], title: "Go to Config", group: "Global", run: () => nav("/config") });
-  useShortcut({ id: "go-settings", keys: ["g", "s"], title: "Go to Settings", group: "Global", run: () => nav("/settings") });
-  useShortcut({ id: "go-inbox", keys: ["g", "i"], title: "Go to Inbox", group: "Global", run: () => nav("/inbox") });
-  useShortcut({ id: "go-ws", keys: ["g", "w"], title: "Go to Workstreams", group: "Global", run: () => nav("/workstreams") });
-  useShortcut({ id: "go-hosts", keys: ["g", "h"], title: "Go to Hosts", group: "Global", run: () => nav("/hosts") });
+  // Ctrl chords: a plain letter or digit is typed text or a gate's answer, so it never navigates.
+  useShortcut({ id: "help", keys: ["mod+/"], title: "Show shortcuts", group: "Global", run: () => setHelp(true) });
+  useShortcut({ id: "new", keys: ["mod+n"], title: "New session", group: "Global", run: () => openNewSession() });
+  useShortcut({ id: "new-ws", keys: ["mod+shift+n"], title: "New workstream", group: "Global", run: () => openNewWorkstream() });
+  useShortcut({ id: "go-inbox", keys: ["mod+1"], title: "Go to Inbox", group: "Global", run: () => nav("/inbox") });
+  useShortcut({ id: "go-ws", keys: ["mod+2"], title: "Go to Workstreams", group: "Global", run: () => nav("/workstreams") });
+  useShortcut({ id: "go-hosts", keys: ["mod+3"], title: "Go to Hosts", group: "Global", run: () => nav("/hosts") });
+  useShortcut({ id: "go-config", keys: ["mod+4"], title: "Go to Config", group: "Global", run: () => nav("/config") });
+  useShortcut({ id: "go-settings", keys: ["mod+5"], title: "Go to Settings", group: "Global", run: () => nav("/settings") });
 
   useEffect(() => {
     applyTheme(loadTheme());
     const offs = [
-      registerAction({ id: "go-inbox", title: "Go to Inbox", section: "Navigate", icon: "inbox", shortcut: "G I", run: () => nav("/inbox") }),
-      registerAction({ id: "go-ws", title: "Go to Workstreams", section: "Navigate", icon: "graph", shortcut: "G W", run: () => nav("/workstreams") }),
-      registerAction({ id: "go-hosts", title: "Go to Hosts", section: "Navigate", icon: "server", shortcut: "G H", run: () => nav("/hosts") }),
-      registerAction({ id: "go-config", title: "Go to Config", section: "Navigate", icon: "layers", shortcut: "G C", run: () => nav("/config") }),
-      registerAction({ id: "go-settings", title: "Go to Settings", section: "Navigate", icon: "gear", shortcut: "G S", run: () => nav("/settings") }),
-      registerAction({ id: "new-session", title: "New session…", section: "Create", icon: "plus", shortcut: "N", keywords: "start launch continue resume agent", run: () => openNewSession() }),
-      registerAction({ id: "new-workstream", title: "New workstream…", section: "Create", icon: "graph", shortcut: "⇧ N", keywords: "graph agents handoff", run: () => openNewWorkstream() }),
+      registerAction({ id: "go-inbox", title: "Go to Inbox", section: "Navigate", icon: "inbox", shortcut: "Ctrl 1", run: () => nav("/inbox") }),
+      registerAction({ id: "go-ws", title: "Go to Workstreams", section: "Navigate", icon: "graph", shortcut: "Ctrl 2", run: () => nav("/workstreams") }),
+      registerAction({ id: "go-hosts", title: "Go to Hosts", section: "Navigate", icon: "server", shortcut: "Ctrl 3", run: () => nav("/hosts") }),
+      registerAction({ id: "go-config", title: "Go to Config", section: "Navigate", icon: "layers", shortcut: "Ctrl 4", run: () => nav("/config") }),
+      registerAction({ id: "go-settings", title: "Go to Settings", section: "Navigate", icon: "gear", shortcut: "Ctrl 5", run: () => nav("/settings") }),
+      registerAction({ id: "new-session", title: "New session…", section: "Create", icon: "plus", shortcut: "Ctrl N", keywords: "start launch continue resume agent", run: () => openNewSession() }),
+      registerAction({ id: "new-workstream", title: "New workstream…", section: "Create", icon: "graph", shortcut: "Ctrl ⇧ N", keywords: "graph agents handoff", run: () => openNewWorkstream() }),
       registerAction({ id: "add-host", title: "Add host…", section: "Hosts", icon: "server", keywords: "ssh wsl machine", run: () => nav("/hosts?add=1") }),
       registerAction({ id: "settings-notifications", title: "Notification settings", section: "Settings", icon: "bell", run: () => nav("/settings?s=notifications") }),
       registerAction({ id: "settings-theme", title: "Appearance and theme", section: "Settings", icon: "eye", keywords: "dark light", run: () => nav("/settings?s=general") }),
       registerAction({ id: "settings-keys", title: "Keyboard shortcuts settings", section: "Settings", icon: "slash", run: () => nav("/settings?s=keyboard") }),
       registerAction({ id: "mark-all-seen", title: "Mark all finished sessions as seen", section: "Sessions", icon: "eye", run: () => actions.markAllSeen() }),
-      registerAction({ id: "help", title: "Show keyboard shortcuts", section: "Help", icon: "slash", shortcut: "?", run: () => setHelp(true) }),
+      registerAction({ id: "help", title: "Show keyboard shortcuts", section: "Help", icon: "slash", shortcut: "Ctrl /", run: () => setHelp(true) }),
     ];
     return () => offs.forEach((o) => o());
   }, [nav, actions]);

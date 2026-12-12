@@ -22,8 +22,8 @@ describe("gate choice buttons", () => {
     const allow = screen.getByRole("button", { name: "Allow" });
     expect(screen.getByRole("button", { name: "Deny" })).toBeTruthy();
     // ...but the shortcut is still announced on the button.
-    expect(allow.getAttribute("aria-keyshortcuts")).toBe("1");
-    expect(screen.getByRole("button", { name: "Deny" }).getAttribute("aria-keyshortcuts")).toBe("2");
+    expect(allow.getAttribute("aria-keyshortcuts")).toBe("Alt+1");
+    expect(screen.getByRole("button", { name: "Deny" }).getAttribute("aria-keyshortcuts")).toBe("Alt+2");
     // And the digit is still shown to sighted users.
     expect(allow.textContent).toContain("1");
   });

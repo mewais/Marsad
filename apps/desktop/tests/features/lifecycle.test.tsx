@@ -301,7 +301,7 @@ describe("Esc on a session page, innermost first", () => {
   it("the shortcut sheet says the rule", async () => {
     const user = userEvent.setup();
     await open("docs-search-index");
-    await user.keyboard("?");
+    await user.keyboard("{Control>}/{/Control}");
     const help = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(help).getByText("Close the open menu, dialog, preview or editor (before anything else)")).toBeInTheDocument();
     expect(within(help).getByText("Interrupt")).toBeInTheDocument();

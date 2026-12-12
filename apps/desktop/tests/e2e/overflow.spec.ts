@@ -116,7 +116,7 @@ for (const width of [1024, 1440]) {
     test("new session dialog", async ({ page }) => {
       await go(page, "/inbox");
       await expect(page.getByRole("list", { name: "Sessions" }).getByText("pdf-renderer-worker")).toBeVisible();
-      await page.keyboard.press("n");
+      await page.keyboard.press("Control+n");
       const dlg = page.getByRole("dialog", { name: "New session" });
       await expect(dlg).toBeVisible();
       await noSideways(page, dlg, `newsession-${width}`);

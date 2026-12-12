@@ -13,7 +13,7 @@ const requests = (b: FixtureBackend, method: string) => b.requests.filter((r) =>
 
 async function openDialog(user: User, backend: FixtureBackend = quietBackend()) {
   const r = await renderApp("/inbox", backend);
-  await user.keyboard("n");
+  await user.keyboard("{Control>}n{/Control}");
   const dlg = await screen.findByRole("dialog", { name: "New session" });
   await waitFor(() => expect(within(dlg).getByLabelText("Project folder")).toHaveValue("~/src/ledgerline"));
   await waitFor(() => expect(within(dlg).getByRole("radio", { name: /Claude Code/ })).toHaveAttribute("aria-checked", "true"));

@@ -57,7 +57,7 @@ export function WorkstreamsPage() {
   return (
     <>
       <PageHeader title="Workstreams" subtitle="Agents that hand work to each other. Their sessions also show in your Inbox."
-        actions={<Button size="sm" variant="primary" icon="plus" kbd="⇧N" onClick={() => openNewWorkstream()}>New workstream</Button>} />
+        actions={<Button size="sm" variant="primary" icon="plus" kbd="Ctrl+Shift+N" onClick={() => openNewWorkstream()}>New workstream</Button>} />
       <div className="wsl">
         <div className="wsh" aria-hidden="true"><span>Name</span><span>Hosts</span><span>Sessions</span><span>Status</span><span className="r">Cost</span><span>Last</span><span /></div>
         {!loaded ? <><Skeleton height={56} /><Skeleton height={56} /></> : active.length === 0 ? (

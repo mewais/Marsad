@@ -24,12 +24,12 @@ export function TitleBar({ onPalette }: { onPalette: () => void }) {
         <SplitButton
           label="New session"
           icon="plus"
-          kbd="N"
+          kbd="Ctrl+N"
           onClick={() => openNewSession()}
           menuLabel="More ways to start"
           items={[
-            { id: "s", label: "New session", description: "One agent on one host", icon: "plus", kbd: "N", onSelect: () => openNewSession() },
-            { id: "w", label: "New workstream", description: "Several agents that hand work to each other", icon: "graph", kbd: "⇧N", onSelect: () => openNewWorkstream() },
+            { id: "s", label: "New session", description: "One agent on one host", icon: "plus", kbd: "Ctrl+N", onSelect: () => openNewSession() },
+            { id: "w", label: "New workstream", description: "Several agents that hand work to each other", icon: "graph", kbd: "Ctrl+Shift+N", onSelect: () => openNewWorkstream() },
           ]}
         />
       </div>

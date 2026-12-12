@@ -17,10 +17,10 @@ const startedMs = (backend: FixtureBackend, key: string) => {
 const startOrder = (backend: FixtureBackend, keys: string[]) =>
   [...keys].sort((a, b) => startedMs(backend, b) - startedMs(backend, a) || (a < b ? -1 : a > b ? 1 : 0));
 
-// Moves the selection with "j" until the named session is selected; the row order is not hard-coded.
+// Moves the selection with the down arrow until the named session is selected; the row order is not hard-coded.
 async function selectByName(user: ReturnType<typeof userEvent.setup>, backend: FixtureBackend, name: string) {
   const target = sessionByName(backend, name).key;
-  for (let i = 0; i < 20 && selected() !== target; i++) await user.keyboard("j");
+  for (let i = 0; i < 20 && selected() !== target; i++) await user.keyboard("{ArrowDown}");
   expect(selected()).toBe(target);
 }
 
@@ -35,26 +35,26 @@ describe("Inbox", () => {
     expect(screen.getByText(/finished since you looked at/)).toBeInTheDocument();
   });
 
-  it("J/K move the selection, Enter opens the session", async () => {
+  it("the arrow keys move the selection, Enter opens the session", async () => {
     const user = userEvent.setup();
     const { backend, history } = await renderApp();
     const needs = startOrder(backend, rowKeys().filter((k) => rowStatus(k) === "needs"));
     const first = selected();
     expect(first).toBe(needs[0]);
-    await user.keyboard("j");
+    await user.keyboard("{ArrowDown}");
     expect(selected()).toBe(needs[1]);
-    await user.keyboard("jk");
+    await user.keyboard("{ArrowDown}{ArrowUp}");
     expect(selected()).toBe(needs[1]);
     await user.keyboard("{Enter}");
     const [host, id] = needs[1].split("/");
     expect(history.store.get()).toBe(`/session/${host}/${id}`);
   });
 
-  it("a digit answers the selected permission gate with the agent's Nth choice", async () => {
+  it("Alt+1 answers the selected permission gate with the agent's first choice", async () => {
     const user = userEvent.setup();
     const { backend } = await renderApp();
     await selectByName(user, backend, "pdf-renderer-worker"); // permission gate
-    await user.keyboard("1");
+    await user.keyboard("{Alt>}1{/Alt}");
     await waitFor(() => expect(backend.requests.some((r) => r.method === "session.command")).toBe(true));
     const req = backend.requests.find((r) => r.method === "session.command")!;
     expect(req.params).toMatchObject({ command: { command: "answer_gate", request_id: "p-pdf", decision: { choice: "allow" } } });
@@ -62,31 +62,31 @@ describe("Inbox", () => {
     await waitFor(() => expect(document.querySelector(`[data-session="${sessionByName(backend, "pdf-renderer-worker").key}"]`)?.getAttribute("data-status")).not.toBe("needs"));
   });
 
-  it("D denies, 1-4 pick a question option and Enter sends", async () => {
+  it("Alt+2 picks a question option and Enter sends", async () => {
     const user = userEvent.setup();
     const { backend } = await renderApp();
     await selectByName(user, backend, "migrate-auth-middleware"); // question row
-    await user.keyboard("2"); // option 2
+    await user.keyboard("{Alt>}2{/Alt}"); // option 2
     expect(screen.getByRole("radio", { name: /Migrate on first request/ })).toHaveAttribute("aria-checked", "true");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(backend.requests.find((r) => r.method === "session.command")?.params).toMatchObject({ command: { command: "answer_question" } }));
   });
 
-  it("E marks a finished session seen", async () => {
+  it("Ctrl+E marks a finished session seen", async () => {
     const user = userEvent.setup();
     const { backend } = await renderApp();
     const target = sessionByName(backend, "ci-repro-windows").key;
-    for (let i = 0; i < 12 && selected() !== target; i++) await user.keyboard("j");
+    for (let i = 0; i < 12 && selected() !== target; i++) await user.keyboard("{ArrowDown}");
     expect(selected()).toBe(target);
     expect(document.querySelector(`[data-session="${target}"]`)?.getAttribute("data-status")).toBe("done");
-    await user.keyboard("e");
+    await user.keyboard("{Control>}e{/Control}");
     await waitFor(() => expect(document.querySelector(`[data-session="${target}"]`)?.getAttribute("data-status")).toBe("idle"));
   });
 
-  it("/ focuses the filter and typing narrows the list", async () => {
+  it("Ctrl+F focuses the filter and typing narrows the list", async () => {
     const user = userEvent.setup();
     await renderApp();
-    await user.keyboard("/");
+    await user.keyboard("{Control>}f{/Control}");
     const input = screen.getByRole("searchbox", { name: "Filter sessions" });
     expect(document.activeElement).toBe(input);
     await user.type(input, "tile-cache");
@@ -96,10 +96,10 @@ describe("Inbox", () => {
     expect(input).toHaveValue("");
   });
 
-  it("? opens the shortcut sheet listing the registered keys; Ctrl-K opens the palette", async () => {
+  it("Ctrl+/ opens the shortcut sheet listing the registered keys; Ctrl-K opens the palette", async () => {
     const user = userEvent.setup();
     await renderApp();
-    await user.keyboard("?");
+    await user.keyboard("{Control>}/{/Control}");
     const help = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
     expect(within(help).getAllByText("Next session").length).toBeGreaterThan(0);
     await user.keyboard("{Escape}");

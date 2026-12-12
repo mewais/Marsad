@@ -12,13 +12,14 @@ import { permissionKind, permissionLine, permissionTitle } from "../../lib/gatew
 type P = PendingGate & { gate: Extract<GateRequest, { gate_type: "permission" | "plan" }> };
 
 function PermissionKeys({ g }: { g: ReturnType<typeof usePermissionGate> }) {
-  // Fixed number of hooks; digits beyond the choice count are skipped by `when`.
+  // Fixed number of hooks; digits beyond the choice count are skipped by `when`. Alt, not a plain
+  // key: a plain letter or digit is typed text and must never answer a gate by accident.
   for (let i = 0; i < 4; i++) {
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    useShortcut({ id: `gate-digit-${i + 1}`, keys: [String(i + 1)], title: `Pick choice ${i + 1}`, group: "Answering a gate", priority: 10, when: () => i < g.set.choices.length, run: () => g.choose(g.set.choices[i]) });
+    useShortcut({ id: `gate-digit-${i + 1}`, keys: [`alt+${i + 1}`], title: `Pick choice ${i + 1}`, group: "Answering a gate", priority: 10, when: () => i < g.set.choices.length, run: () => g.choose(g.set.choices[i]) });
   }
-  useShortcut({ id: "gate-allow", keys: ["a"], title: "Allow (the agent's first allow choice)", group: "Answering a gate", priority: 10, when: () => !!g.first("allow"), run: () => g.choose(g.first("allow")!) });
-  useShortcut({ id: "gate-deny", keys: ["d"], title: "Deny", group: "Answering a gate", priority: 10, when: () => !!g.first("deny"), run: () => g.choose(g.first("deny")!) });
+  useShortcut({ id: "gate-allow", keys: ["alt+a"], title: "Allow (the agent's first allow choice)", group: "Answering a gate", priority: 10, when: () => !!g.first("allow"), run: () => g.choose(g.first("allow")!) });
+  useShortcut({ id: "gate-deny", keys: ["alt+d"], title: "Deny", group: "Answering a gate", priority: 10, when: () => !!g.first("deny"), run: () => g.choose(g.first("deny")!) });
   return null;
 }
 

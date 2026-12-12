@@ -147,7 +147,7 @@ describe("session view: the first prompt and what became of each prompt", () => 
   it("shows the first prompt typed in the New session dialog as the first message", async () => {
     const user = userEvent.setup();
     const { history: h } = await renderApp();
-    await user.keyboard("n");
+    await user.keyboard("{Control>}n{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New session" });
     await waitFor(() => expect(within(dlg).getByLabelText("Project folder")).toHaveValue("~/src/ledgerline"));
     await user.type(within(dlg).getByLabelText(/First message/), "Add a health check");

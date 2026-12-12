@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { NodePosition, WorkstreamView } from "../../bridge/wire";
 import { linkView, osWord, useAppState, useHost } from "../../state";
+import { useShortcut } from "../../shortcuts/useShortcut";
 import { Button, ConnState, Icon, hostIcon, useEscape } from "../../ui";
 import { GraphNode, NODE_H, NODE_W } from "./GraphNode";
 import { arrange, labelSize, layoutGraph, type Laid, type LayoutInput } from "./layout";
@@ -107,6 +108,8 @@ export function Canvas({ view, design, lanesFor, sel, onSelect, onConnect, onMov
     if (!laid || !wrap.current) return;
     setZoom(Math.max(0.5, Math.min(1.25, (wrap.current.clientWidth - 24) / laid.width)));
   };
+  // The catalog's "Fit the graph" key; the Fit button below runs the same function.
+  useShortcut({ id: "ws-fit", keys: ["mod+0"], title: "Fit the graph to the window", group: "Workstream", run: fit });
   const pending = view.edges.find((e) => e.pending_gates.length);
   const spawnWait = view.pending_spawns?.[0];
   const spawnGate = spawnWait?.gate.gate_type === "spawn" ? spawnWait.gate : null;
@@ -123,7 +126,7 @@ export function Canvas({ view, design, lanesFor, sel, onSelect, onConnect, onMov
         <div className="gbanner" role="status">
           <Icon name="handoff" size="sm" className="c-needs" />
           <span><b>Handoff waiting</b> · {w.nodes.find((n) => n.id === pending.from)?.name} → {w.nodes.find((n) => n.id === pending.to)?.name}</span>
-          <Button size="sm" variant="warn" kbd="R" onClick={() => onSelect({ kind: "edge", from: pending.from, to: pending.to })}>Review</Button>
+          <Button size="sm" variant="warn" kbd="Alt+R" onClick={() => onSelect({ kind: "edge", from: pending.from, to: pending.to })}>Review</Button>
         </div>
       ) : null}
       {!laid ? <div className="canvas-loading faint" role="status">Laying out the graph…</div> : (

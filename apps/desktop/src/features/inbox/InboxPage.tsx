@@ -66,13 +66,12 @@ export function InboxPage() {
   };
   const selView = selected ? selectView(store.get(), selected) : undefined;
 
-  useShortcut({ id: "inbox-next", keys: ["j"], title: "Next session", group: "Inbox", run: () => move(1) });
-  useShortcut({ id: "inbox-prev", keys: ["k"], title: "Previous session", group: "Inbox", run: () => move(-1) });
   useShortcut({ id: "inbox-down", keys: ["arrowdown"], title: "Next session", group: "Inbox", run: () => move(1) });
   useShortcut({ id: "inbox-up", keys: ["arrowup"], title: "Previous session", group: "Inbox", run: () => move(-1) });
   useShortcut({ id: "inbox-open", keys: ["enter"], title: "Open the selected session", group: "Inbox", when: () => !!selected, run: () => selected && open(selected) });
-  useShortcut({ id: "inbox-seen", keys: ["e"], title: "Mark seen", group: "Inbox", when: () => selView?.status === "done", run: () => selected && actions.markSeen([selected]) });
-  useShortcut({ id: "inbox-filter", keys: ["/"], title: "Filter", group: "Inbox", run: () => window.dispatchEvent(new Event("marsad:focus-filter")) });
+  useShortcut({ id: "inbox-seen", keys: ["mod+e"], title: "Mark seen", group: "Inbox", when: () => selView?.status === "done", run: () => selected && actions.markSeen([selected]) });
+  // Ctrl+F only on this page: the transcript's own Ctrl+F is registered on the session page alone.
+  useShortcut({ id: "inbox-filter", keys: ["mod+f"], title: "Filter", group: "Inbox", run: () => window.dispatchEvent(new Event("marsad:focus-filter")) });
 
   const loading = !loaded;
   return (
@@ -115,13 +114,13 @@ export function InboxPage() {
         />
       )}
       <div className="keyhints">
-        <span><Kbd>J</Kbd><Kbd>K</Kbd> move</span>
+        <span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
         <span><Kbd>Enter</Kbd> open</span>
-        <span><Kbd>1</Kbd>–<Kbd>3</Kbd> pick the agent's choice</span>
-        <span><Kbd>A</Kbd> allow · <Kbd>D</Kbd> deny</span>
-        <span><Kbd>E</Kbd> mark seen</span>
-        <span><Kbd>/</Kbd> filter</span>
-        <span><Kbd>G</Kbd> then <Kbd>W</Kbd> workstreams</span>
+        <span><Kbd>Alt+1</Kbd>–<Kbd>Alt+3</Kbd> pick the agent's choice</span>
+        <span><Kbd>Alt+A</Kbd> allow · <Kbd>Alt+D</Kbd> deny</span>
+        <span><Kbd>Ctrl+E</Kbd> mark seen</span>
+        <span><Kbd>Ctrl+F</Kbd> filter</span>
+        <span><Kbd>Ctrl+2</Kbd> workstreams</span>
       </div>
     </>
   );

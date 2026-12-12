@@ -66,7 +66,7 @@ export function HomeToolbar() {
   const opt = (value: string, label: string): SelectOption => ({ value, label });
   return (
     <div className="toolbar" role="search">
-      <SearchField ref={input} id={FILTER_INPUT_ID} width={280} placeholder="Filter by name, project, branch, error" aria-label="Filter sessions" kbd="/" value={f.q} onChange={(e) => setFilters({ q: e.target.value })}
+      <SearchField ref={input} id={FILTER_INPUT_ID} width={280} placeholder="Filter by name, project, branch, error" aria-label="Filter sessions" kbd="Ctrl+F" value={f.q} onChange={(e) => setFilters({ q: e.target.value })}
         onKeyDown={(e) => { if (e.key === "Escape") { setFilters({ q: "" }); (e.target as HTMLElement).blur(); } }} />
       <Select label="Status" buttonClass={`chip ${f.status !== "all" ? "on" : ""}`} display={`Status: ${f.status === "all" ? "all" : STATUS[f.status].label.toLowerCase()}`} value={f.status}
         options={[opt("all", "All"), ...STATUS_ORDER.map((s) => opt(s, STATUS[s].label))]} onChange={(v) => setFilters({ status: v as typeof f.status })} />

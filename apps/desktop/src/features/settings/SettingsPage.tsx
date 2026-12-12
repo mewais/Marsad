@@ -353,7 +353,7 @@ function Keyboard() {
   for (const s of list) groups.set(s.group, [...(groups.get(s.group) ?? []), s]);
   return (
     <>
-      <div><h1 className="h1">Keyboard</h1><div className="muted">Every shortcut in Marsad. Press <Kbd>?</Kbd> anywhere to see them.</div></div>
+      <div><h1 className="h1">Keyboard</h1><div className="muted">Every shortcut in Marsad. Press <Kbd>Ctrl+/</Kbd> anywhere to see them.</div></div>
       {[...groups.entries()].map(([g, items]) => (
         <Card key={g} className="setcard">
           <div className="eyebrow">{g}</div>

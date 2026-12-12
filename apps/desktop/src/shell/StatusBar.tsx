@@ -35,7 +35,7 @@ export function StatusBar({ onHelp }: { onHelp: () => void }) {
         {ready ? `Today ${money(counts.todayCost)} · ${counts.todaySessions} sessions` : "Today: not reported yet"}
       </span>
       <button type="button" className="sb-item" onClick={onHelp}>
-        <kbd>?</kbd> Shortcuts
+        <kbd>Ctrl /</kbd> Shortcuts
       </button>
     </footer>
   );

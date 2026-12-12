@@ -32,10 +32,10 @@ type P = PendingGate & { gate: Extract<GateRequest, { gate_type: "handoff" }> };
 function Keys({ g }: { g: ReturnType<typeof usePermissionGate> }) {
   for (let i = 0; i < 3; i++) {
     // eslint-disable-next-line react-hooks/rules-of-hooks
-    useShortcut({ id: `gate-digit-${i + 1}`, keys: [String(i + 1)], title: `Pick handoff choice ${i + 1}`, group: "Answering a gate", priority: 10, when: () => i < g.set.choices.length, run: () => g.choose(g.set.choices[i]) });
+    useShortcut({ id: `gate-digit-${i + 1}`, keys: [`alt+${i + 1}`], title: `Pick handoff choice ${i + 1}`, group: "Answering a gate", priority: 10, when: () => i < g.set.choices.length, run: () => g.choose(g.set.choices[i]) });
   }
-  useShortcut({ id: "gate-allow", keys: ["a"], title: "Allow handoff once", group: "Answering a gate", priority: 10, when: () => !!g.first("allow"), run: () => g.choose(g.first("allow")!) });
-  useShortcut({ id: "gate-deny", keys: ["d"], title: "Deny handoff", group: "Answering a gate", priority: 10, when: () => !!g.first("deny"), run: () => g.choose(g.first("deny")!) });
+  useShortcut({ id: "gate-allow", keys: ["alt+a"], title: "Allow handoff once", group: "Answering a gate", priority: 10, when: () => !!g.first("allow"), run: () => g.choose(g.first("allow")!) });
+  useShortcut({ id: "gate-deny", keys: ["alt+d"], title: "Deny handoff", group: "Answering a gate", priority: 10, when: () => !!g.first("deny"), run: () => g.choose(g.first("deny")!) });
   return null;
 }
 

@@ -35,7 +35,7 @@ afterEach(() => closeDialogs());
 async function openDialog(folder = "~/src/scratch") {
   const user = userEvent.setup();
   const r = await renderApp();
-  await user.keyboard("n");
+  await user.keyboard("{Control>}n{/Control}");
   const dlg = await screen.findByRole("dialog", { name: "New session" });
   await waitFor(() => expect(within(dlg).getByLabelText("Project folder")).toHaveValue("~/src/ledgerline"));
   const field = within(dlg).getByLabelText("Project folder");

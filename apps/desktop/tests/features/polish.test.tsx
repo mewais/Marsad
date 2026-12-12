@@ -305,7 +305,7 @@ describe("first prompt with attachments: the dialog", () => {
   async function openDialog() {
     const user = userEvent.setup();
     const r = await renderApp();
-    await user.keyboard("n");
+    await user.keyboard("{Control>}n{/Control}");
     const dlg = await screen.findByRole("dialog", { name: "New session" });
     await waitFor(() => expect(within(dlg).getByRole("radio", { name: /Claude Code/ })).toHaveAttribute("aria-checked", "true"));
     await waitFor(() => expect(within(dlg).getByLabelText("Project folder")).toHaveValue("~/src/ledgerline"));

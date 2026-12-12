@@ -92,13 +92,13 @@ describe("gate components", () => {
       expect(sent()[0].params).toMatchObject({ id: s.id, command: { command: "answer_gate", request_id: "p-effects", decision: { choice: "allow_always" } } });
     });
 
-    it("its number key still answers with it", async () => {
+    it("its Alt+number key still answers with it", async () => {
       const user = userEvent.setup();
       // The global key listener is installed by the App; this test mounts the gate alone.
       const off = installShortcuts();
       try {
         const { sent } = await setup("csv-schema-worker", "full", remembered(EFFECTS));
-        await user.keyboard("2");
+        await user.keyboard("{Alt>}2{/Alt}");
         await waitFor(() => expect(sent().length).toBe(1));
         expect(sent()[0].params).toMatchObject({ command: { request_id: "p-effects", decision: { choice: "allow_always" } } });
       } finally {
@@ -116,7 +116,7 @@ describe("gate components", () => {
 
   it("permission (Codex): exactly the decisions codex offers", async () => {
     await setup("ws-reconnect-backoff");
-    const labels = within(screen.getByRole("group", { name: /choices/i })).getAllByRole("button").map((b) => b.textContent?.replace(/\d$/, ""));
+    const labels = within(screen.getByRole("group", { name: /choices/i })).getAllByRole("button").map((b) => b.textContent?.replace(/Alt\+\d$/, ""));
     expect(labels).toEqual(["Allow", "Allow and remember", "Deny and stop the turn"]);
   });
 

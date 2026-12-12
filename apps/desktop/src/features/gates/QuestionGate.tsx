@@ -19,8 +19,8 @@ function Keys({ q, focusOther }: { q: Q; focusOther: (qi: number) => void }) {
     // eslint-disable-next-line react-hooks/rules-of-hooks
     useShortcut({
       id: `gate-digit-${i + 1}`,
-      keys: [String(i + 1)],
-      title: `Pick option ${i + 1} (last number = Other)`,
+      keys: [`alt+${i + 1}`],
+      title: `Pick option ${i + 1} (the last number = Other)`,
       group: "Answering a gate", priority: 10,
       when: () => i < n || (other && i === n),
       run: () => {
@@ -97,7 +97,7 @@ export function QuestionGate({ view, pg, density, active, expanded, onActivate }
                   <button key={o.label} type="button" role={qq.multi_select ? "checkbox" : "radio"} aria-checked={on} className={`opt ${on ? "on" : ""}`} onClick={() => q.toggle(qi, o.label)} disabled={q.busy} title={o.description}>
                     <span className="rad" />
                     {o.label}
-                    {qi === 0 ? <span className="k">{i + 1}</span> : null}
+                    {qi === 0 ? <span className="k">{`Alt+${i + 1}`}</span> : null}
                   </button>
                 );
               })}
@@ -106,7 +106,7 @@ export function QuestionGate({ view, pg, density, active, expanded, onActivate }
                   <span className="rad" />
                   {qq.options?.length ? "Other" : "Answer"}
                   {otherInput(qi, "other")}
-                  {qi === 0 && qq.options?.length ? <span className="k">{qq.options.length + 1}</span> : null}
+                  {qi === 0 && qq.options?.length ? <span className="k">{`Alt+${qq.options.length + 1}`}</span> : null}
                 </span>
               ) : null}
             </div>
@@ -142,7 +142,7 @@ export function QuestionGate({ view, pg, density, active, expanded, onActivate }
                     <div>{o.label}</div>
                     {o.description ? <div className="d">{o.description}</div> : null}
                   </div>
-                  {qi === 0 ? <span className="k"><Kbd>{String(i + 1)}</Kbd></span> : null}
+                  {qi === 0 ? <span className="k"><Kbd>{`Alt+${i + 1}`}</Kbd></span> : null}
                 </div>
               );
             })}
@@ -153,7 +153,7 @@ export function QuestionGate({ view, pg, density, active, expanded, onActivate }
                   <div>{qq.options?.length ? "Other" : "Your answer"}</div>
                   <div className="optother mt3">{otherInput(qi, "other")}</div>
                 </div>
-                {qi === 0 && qq.options?.length ? <span className="k"><Kbd>{String(qq.options.length + 1)}</Kbd></span> : null}
+                {qi === 0 && qq.options?.length ? <span className="k"><Kbd>{`Alt+${qq.options.length + 1}`}</Kbd></span> : null}
               </div>
             ) : null}
           </div>

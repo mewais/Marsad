@@ -2,7 +2,7 @@ import { createStore } from "../lib/store";
 
 export interface Shortcut {
   id: string;
-  /** Key chords: "j", "mod+k", "shift+n", "?", "enter"; two entries = sequence ("g", "w"). */
+  /** One key chord each: "alt+1", "mod+k", "mod+shift+n", "mod+/", "enter". Modifiers in the order mod, alt, shift. */
   keys: string[];
   title: string;
   group: string;
@@ -22,11 +22,17 @@ export function registerShortcut(s: Shortcut): () => void {
   return () => shortcutStore.set((l) => l.filter((x) => x !== s));
 }
 
-/** "mod+k", "shift+n", "enter", "?" ... from a keyboard event. */
-export function chordOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey">): string {
+/**
+ * "mod+k", "alt+1", "mod+shift+n", "enter", "mod+/" ... from a keyboard event.
+ * With Alt held, a letter or digit is read from the physical key (`code`): on macOS Option+1 reports
+ * "¡" as `key`, so the chord would otherwise never match.
+ */
+export function chordOf(e: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"> & { code?: string }): string {
   let k = e.key;
   if (k === " ") k = "space";
-  k = k.length === 1 ? k.toLowerCase() : k.toLowerCase();
+  k = k.toLowerCase();
+  const physical = e.altKey ? /^(?:Key|Digit)([A-Z0-9])$/.exec(e.code ?? "") : null;
+  if (physical) k = physical[1].toLowerCase();
   const isLetter = /^[a-z]$/.test(k);
   const parts: string[] = [];
   if (e.ctrlKey || e.metaKey) parts.push("mod");
@@ -43,9 +49,15 @@ export const isTyping = (t: EventTarget | null) => {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable;
 };
 
-/** One global listener; supports two-key sequences ("g" then "w"). Skips while a modal is open. */
+/**
+ * One global listener for single-chord shortcuts. Rules, by chord:
+ * - a plain key (letter, digit, "?", "/") or an Alt chord acts only outside text fields and modals,
+ *   so typing never triggers it; Alt also types characters on some layouts, so it is not taken from a text field;
+ * - a Ctrl/Cmd ("mod+") chord acts everywhere, including text fields and modals, unless a shortcut
+ *   opts out; the matched key is prevented so the WebView/browser does not also act on it.
+ * A shortcut with `allowInInput` acts in text fields too (Enter in a gate's answer, Ctrl+K).
+ */
 export function installShortcuts(target: Document = document): () => void {
-  let pending: { key: string; at: number } | null = null;
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing) return;
     const chord = chordOf(e);
@@ -53,12 +65,8 @@ export function installShortcuts(target: Document = document): () => void {
     const modal = !!target.querySelector('[aria-modal="true"]');
     const typing = isTyping(e.target);
     const list = [...shortcutStore.get()].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
-    const seqKey = pending && Date.now() - pending.at < 900 ? pending.key : null;
-    pending = null;
     for (const s of list) {
-      const matchSeq = s.keys.length === 2 && seqKey === s.keys[0] && s.keys[1] === chord;
-      const matchOne = s.keys.length === 1 && s.keys[0] === chord;
-      if (!matchSeq && !matchOne) continue;
+      if (s.keys[0] !== chord) continue;
       if (modal && !chord.startsWith("mod+")) continue;
       if (typing && !s.allowInInput && !chord.startsWith("mod+")) continue;
       if (s.when && !s.when()) continue;
@@ -66,11 +74,10 @@ export function installShortcuts(target: Document = document): () => void {
       s.run(e);
       return;
     }
-    if (!typing && !modal && list.some((s) => s.keys.length === 2 && s.keys[0] === chord)) pending = { key: chord, at: Date.now() };
   };
   target.addEventListener("keydown", onKey);
   return () => target.removeEventListener("keydown", onKey);
 }
 
 export const prettyKey = (k: string): string =>
-  k.split("+").map((p) => (p === "mod" ? "Ctrl" : p === "shift" ? "⇧" : p === "enter" ? "Enter" : p === "escape" ? "Esc" : p.length === 1 ? p.toUpperCase() : p)).join(" ");
+  k.split("+").map((p) => (p === "mod" ? "Ctrl" : p === "shift" ? "⇧" : p === "alt" ? "Alt" : p === "enter" ? "Enter" : p === "escape" ? "Esc" : p === "arrowup" ? "↑" : p === "arrowdown" ? "↓" : p.length === 1 ? p.toUpperCase() : p)).join(" ");

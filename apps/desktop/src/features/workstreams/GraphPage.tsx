@@ -35,8 +35,8 @@ export function GraphPage({ id }: { id: string }) {
       .sort((a, b) => Number(used.has(b)) - Number(used.has(a)));
   }, [v, hosts, design]);
 
-  useShortcut({ id: "ws-review", keys: ["r"], title: "Review the waiting handoff", group: "Workstream", when: () => !!v?.edges.some((e) => e.pending_gates.length), run: () => { const e = v!.edges.find((x) => x.pending_gates.length)!; setSel({ kind: "edge", from: e.from, to: e.to }); } });
-  useShortcut({ id: "ws-add", keys: ["a"], title: "Add agent (design)", group: "Workstream", when: () => !!design, run: () => setAdding({}) });
+  useShortcut({ id: "ws-review", keys: ["alt+r"], title: "Review the waiting handoff", group: "Workstream", when: () => !!v?.edges.some((e) => e.pending_gates.length), run: () => { const e = v!.edges.find((x) => x.pending_gates.length)!; setSel({ kind: "edge", from: e.from, to: e.to }); } });
+  useShortcut({ id: "ws-add", keys: ["mod+shift+a"], title: "Add agent (design)", group: "Workstream", when: () => !!design, run: () => setAdding({}) });
 
   if (!v) return loaded ? <div className="placeholder"><EmptyState icon="graph" title="Workstream not found" action={<Button size="sm" onClick={() => nav("/workstreams")}>All workstreams</Button>}>It may have been deleted.</EmptyState></div> : <div className="placeholder faint">Loading…</div>;
   const w = v.workstream;
@@ -73,7 +73,7 @@ export function GraphPage({ id }: { id: string }) {
         {design ? <span className="st draft"><Icon name="edit" size="sm" />Design · not launched</span> : s.parts.map((p) => <span key={p.text} className={`st ${p.cls}`}><Icon name={p.icon} size="sm" spin={p.icon === "working"} />{p.text}</span>)}
         <span className="muted small">{design ? `Draft saved ${clockTime(w.updated_at_ms)} · nothing is running yet` : `${s.sessions} session${s.sessions === 1 ? "" : "s"} · ${s.hosts.length} host${s.hosts.length === 1 ? "" : "s"} · ${money(s.cost)} · started ${clockTime(w.created_at_ms)}`}</span>
         <span className="sp" />
-        <Button size="sm" icon="plus" kbd={design ? "A" : undefined} onClick={() => setAdding({})}>Add agent</Button>
+        <Button size="sm" icon="plus" kbd={design ? "Ctrl+Shift+A" : undefined} onClick={() => setAdding({})}>Add agent</Button>
         {design ? <><Button size="sm" blocked={reach} onClick={saveDraft}>Save as draft</Button><Button size="sm" variant="primary" icon="send" blocked={reach} pending={launching} disabled={!w.nodes.length} onClick={() => void launch()}>Launch</Button></>
           : w.state !== "archived" ? <Button size="sm" icon={w.state === "paused" ? "send" : "pause"} blocked={reach} onClick={pauseResume}>{w.state === "paused" ? "Resume" : "Pause all"}</Button> : null}
       </div>

@@ -153,7 +153,7 @@ test("new session: attach an image to the first prompt; it is uploaded and sent 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/${FX}#/inbox`);
   await expect(page.locator("[data-session]").first()).toBeVisible();
-  await page.keyboard.press("n");
+  await page.keyboard.press("Control+n");
   const dlg = page.getByRole("dialog", { name: "New session" });
   await expect(dlg.getByLabel("Project folder")).not.toHaveValue("");
   await expect(dlg.getByRole("button", { name: "Attach files" })).toBeEnabled();

@@ -82,7 +82,7 @@ for (const theme of ["dark", "light"] as const) {
         await go(page, "/workstreams");
         await expect(page.getByRole("link", { name: /Invoice export v2/ })).toBeVisible();
         await shot(page, "workstreams-dark-1440");
-        await page.keyboard.press("Shift+N");
+        await page.keyboard.press("Control+Shift+N");
         await page.getByRole("dialog", { name: "New workstream" }).getByLabel("Name").fill("Docs search revamp 2");
         await page.getByRole("radio", { name: /From existing sessions/ }).check();
         await shot(page, "workstreams-new-dark-1440");
@@ -113,7 +113,7 @@ test.describe("settings and dialogs (dark)", () => {
     }
     await go(page, "/inbox");
     await expect(page.getByRole("list", { name: "Sessions" }).getByText("pdf-renderer-worker")).toBeVisible();
-    await page.keyboard.press("n");
+    await page.keyboard.press("Control+n");
     const ns = page.getByRole("dialog", { name: "New session" });
     await expect(ns.getByRole("radio", { name: /Claude Code/ })).toHaveAttribute("aria-checked", "true");
     await shot(page, "new-session-dark-1440");
@@ -125,7 +125,7 @@ test.describe("settings and dialogs (dark)", () => {
     await page.getByRole("dialog", { name: "Command palette" }).getByRole("combobox").fill("work");
     await shot(page, "palette-dark-1440");
     await page.keyboard.press("Escape");
-    await page.keyboard.press("?");
+    await page.keyboard.press("Control+/");
     await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" }).getByText("Review the waiting handoff")).toBeVisible();
     await shot(page, "shortcuts-dark-1440");
   });
@@ -136,7 +136,7 @@ test.describe("1024x700", () => {
   test("new session and graph fit", async ({ page }) => {
     await go(page, "/inbox");
     await expect(page.getByRole("list", { name: "Sessions" }).getByText("pdf-renderer-worker")).toBeVisible();
-    await page.keyboard.press("n");
+    await page.keyboard.press("Control+n");
     const ns = page.getByRole("dialog", { name: "New session" });
     await expect(ns.getByRole("button", { name: /Start session/ })).toBeInViewport();
     await shot(page, "new-session-dark-1024");

@@ -107,7 +107,7 @@ export function DoneActions({ view, showStat = true, keys, seen = true }: { view
       <Button size="sm" variant="ghost" icon="file" onClick={() => nav(sessionPath(view.host, view.id, "changes"))}>Review changes</Button>
       {seen ? (
         <Button size="sm" variant="ghost" icon="eye" blocked={blocked} onClick={() => actions.markSeen([view.key])}>
-          Mark seen {keys ? <Kbd>E</Kbd> : null}
+          Mark seen {keys ? <Kbd>Ctrl+E</Kbd> : null}
         </Button>
       ) : null}
     </>
