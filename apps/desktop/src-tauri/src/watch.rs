@@ -3,10 +3,13 @@
 //! and "clicking a notification focuses what it was about".
 //!
 //! Click handling: desktop notification APIs do not report clicks uniformly, but clicking
-//! one brings the app forward (focus, a second launch caught by single-instance, or the tray).
-//! The last notified target (a session, or just a host: the one that waits for a sign-in, the
-//! one that was lost) is remembered for a few minutes; when the window is brought forward in
-//! that time the webview gets a `navigate` event `{host, session?}` for it.
+//! one brings the app forward. The last notified target (a session, or just a host: the one that
+//! waits for a sign-in, the one that was lost) is remembered for a few minutes.
+//!
+//! The rule: plain window focus never navigates. Only the explicit bring-forward actions (a tray
+//! icon click, the tray's "Show", a second launch caught by single-instance) consume the stored
+//! target, and only then does the webview get a `navigate` event `{host, session?}` for it. A user
+//! who clicks back into the window to carry on with what they were doing is not moved elsewhere.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -46,8 +49,8 @@ impl FocusTarget {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((n, Instant::now()));
     }
 
-    /// Take the target if it is recent.
-    pub fn take(&self) -> Option<Navigate> {
+    /// Take the target if it is recent. Only [`bring_forward_target`] calls this.
+    fn take(&self) -> Option<Navigate> {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -55,6 +58,12 @@ impl FocusTarget {
             .filter(|(_, at)| at.elapsed() < FOCUS_WINDOW)
             .map(|(n, _)| n)
     }
+}
+
+/// The target an explicit bring-forward action navigates to, consuming it. Plain window focus
+/// never calls this: the stored target stays until the user asks for the app to come forward.
+pub(crate) fn bring_forward_target(target: &FocusTarget) -> Option<Navigate> {
+    target.take()
 }
 
 /// Show and focus the main window; navigate to what the last notification was about, if recent.
@@ -68,11 +77,7 @@ pub fn bring_forward(app: &AppHandle) {
             diag::failed("bring_forward", &e);
         }
     }
-    navigate_pending(app);
-}
-
-pub fn navigate_pending(app: &AppHandle) {
-    if let Some(n) = app.state::<FocusTarget>().take() {
+    if let Some(n) = bring_forward_target(&app.state::<FocusTarget>()) {
         if let Err(e) = app.emit("navigate", &n) {
             diag::failed("navigate", &e);
         }
@@ -430,9 +435,9 @@ mod tests {
             local_files: false,
             shared_connection: false,
             signed_out: false,
+            disconnected: false,
             machine: None,
             nodes: Vec::new(),
-            pinned: None,
         };
         let mut hosts = Vec::new();
         apply(&mut hosts, &FleetEvent::HostUpserted { host: entry("gpu") });
@@ -472,17 +477,45 @@ mod tests {
     #[test]
     fn the_last_notification_is_the_target_once() {
         let t = FocusTarget::default();
-        assert_eq!(t.take(), None);
+        assert_eq!(bring_forward_target(&t), None);
         let n = Navigate {
             host: HostId::new("gpu"),
             session: None,
         };
         t.set(n.clone());
-        assert_eq!(t.take(), Some(n));
+        assert_eq!(bring_forward_target(&t), Some(n));
         assert_eq!(
-            t.take(),
+            bring_forward_target(&t),
             None,
             "bringing the window forward again goes nowhere"
         );
+    }
+
+    #[test]
+    fn plain_focus_leaves_the_target_for_an_explicit_bring_forward() {
+        // Window focus has no navigation path: the window-event hook is gone, so a focus change
+        // is simply not a call to `bring_forward_target`. Nothing here consumes the target.
+        let t = FocusTarget::default();
+        let n = Navigate {
+            host: HostId::new("gpu"),
+            session: Some(SessionId::random()),
+        };
+        t.set(n.clone());
+        // The user clicks back into the window and keeps working; the target is still held
+        // until an explicit bring-forward asks for it.
+        assert_eq!(bring_forward_target(&t), Some(n));
+    }
+
+    #[test]
+    fn a_stale_target_is_not_navigated_to() {
+        let t = FocusTarget::default();
+        *t.0.lock().unwrap() = Some((
+            Navigate {
+                host: HostId::new("gpu"),
+                session: None,
+            },
+            Instant::now() - FOCUS_WINDOW - Duration::from_secs(1),
+        ));
+        assert_eq!(bring_forward_target(&t), None);
     }
 }

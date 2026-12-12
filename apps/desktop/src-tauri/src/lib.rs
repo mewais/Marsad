@@ -33,7 +33,7 @@ pub mod watch;
 use std::path::PathBuf;
 
 use marsad_client::{ClientConfig, MarsadClient};
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent};
 
 /// Where the daemon finds `marsad-agent` builds for other targets: `$MARSAD_AGENT_BIN_DIR`
 /// when set (the daemon reads it itself, so nothing is added), else the bundle's
@@ -135,11 +135,6 @@ pub fn run() {
         .on_page_load(|webview, payload| {
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 smoke::on_page_load(webview);
-            }
-        })
-        .on_window_event(|window, ev| {
-            if let WindowEvent::Focused(true) = ev {
-                watch::navigate_pending(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
