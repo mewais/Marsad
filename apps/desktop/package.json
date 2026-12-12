@@ -1,7 +1,7 @@
 {
   "name": "marsad-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "type": "module",
   "author": "Mohammad Ewais <user@example.com>",
   "license": "Apache-2.0",

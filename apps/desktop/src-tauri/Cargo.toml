@@ -1,6 +1,6 @@
 [package]
 name = "marsad-desktop"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 authors = ["Mohammad Ewais <user@example.com>"]
 license = "Apache-2.0"
@@ -34,9 +34,9 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 marsad-client = { path = "../../../crates/marsad-client" }
 marsad-proto = { path = "../../../crates/marsad-proto" }
-wasit-control = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
-wasit-process = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
-wasit-diag = { git = "https://github.com/mewais/Wasit", branch = "layer2-sessions" }
+wasit-control = { git = "https://github.com/mewais/Wasit", branch = "main" }
+wasit-process = { git = "https://github.com/mewais/Wasit", branch = "main" }
+wasit-diag = { git = "https://github.com/mewais/Wasit", branch = "main" }
 tokio = { version = "1", features = ["sync", "time", "macros", "fs", "io-util", "rt"] }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
