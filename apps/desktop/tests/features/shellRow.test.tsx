@@ -44,9 +44,41 @@ describe("shell row", () => {
     expect(screen.getByTestId("shell-exit")).toHaveTextContent("exit 0");
   });
 
-  it("shows 'stopped' when no exit code was reported", () => {
+  it("a finished command with no exit code reported reads as done, neutral: never 'stopped' or a failure tone", () => {
+    renderRow(rowsOf([shell("npm test", "", { exit_code: null })])[0]);
+    const exit = screen.getByTestId("shell-exit");
+    expect(exit).toHaveTextContent(/^done$/);
+    expect(exit).not.toHaveTextContent("stopped");
+    expect(exit.className).not.toMatch(/c-failed|c-needs/);
+    expect(exit.className).toMatch(/faint/);
+  });
+
+  it("a command with no exit code field at all also reads as done, neutral", () => {
     renderRow(rowsOf([shell("npm test", "", { exit_code: undefined })])[0]);
-    expect(screen.getByTestId("shell-exit")).toHaveTextContent("stopped");
+    expect(screen.getByTestId("shell-exit")).toHaveTextContent(/^done$/);
+  });
+
+  it("exit 0 reads 'exit 0' with the success tone", () => {
+    renderRow(rowsOf([shell("npm test", "ok\n", { exit_code: 0 })])[0]);
+    const exit = screen.getByTestId("shell-exit");
+    expect(exit).toHaveTextContent(/^exit 0$/);
+    expect(exit).toHaveClass("c-done");
+  });
+
+  it("a non-zero exit reads 'exit N' with the failed tone", () => {
+    renderRow(rowsOf([shell("make", "boom\n", { exit_code: 3 })])[0]);
+    const exit = screen.getByTestId("shell-exit");
+    expect(exit).toHaveTextContent(/^exit 3$/);
+    expect(exit).toHaveClass("c-failed");
+  });
+
+  it("no shell row ever reads 'stopped': the fold has no interruption signal for shell items", () => {
+    const rows = rowsOf([shell("a", "", { exit_code: null }), shell("b", "", { exit_code: 130 }), shell("c", "", { exit_code: undefined })]);
+    for (const row of rows) {
+      const { unmount } = renderRow(row);
+      expect(screen.getByTestId("shell-exit").textContent).not.toMatch(/stopped/);
+      unmount();
+    }
   });
 
   it("expands to show monospace output and a truncated note", async () => {

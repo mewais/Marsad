@@ -204,17 +204,22 @@ function SubagentCard({ item, info, caps, scope }: { item: ToolItem; info?: Suba
 /**
  * A shell command the session ran: its command and folder, and how it ended, in one row; opened, its output (monospace, the end of
  * it is kept by the host only up to its cap, which is said). Its open state is kept in the transcript's expansion like any row's.
+ *
+ * The event arrives only once the command has finished, so a shell row is never running and the fold has no interruption signal
+ * for it: there is no "stopped". Kilo's shell endpoint reports no exit code at all, so an absent code means "finished, exit unknown":
+ * a muted "done", with no failure or attention tone. Only a reported code is judged: 0 succeeds, anything else failed.
  */
 const ShellRow = memo(function ShellRow({ item }: { item: ShellItem }) {
   const [open, toggle] = useOpenRow(`shell:${item.key}`);
-  const exited = item.exitCode !== undefined;
-  const tone = !exited ? "c-needs" : item.exitCode === 0 ? "c-done" : "c-failed";
+  const known = item.exitCode !== undefined;
+  const label = known ? `exit ${item.exitCode}` : "done";
+  const tone = !known ? "faint" : item.exitCode === 0 ? "c-done" : "c-failed";
   return (
     <div className="shell-row" data-testid="shell-row">
       <button type="button" className="tool-h plainbtn wfull" aria-expanded={open} onClick={toggle}>
         <span className="faint">$</span> <span className="nm">{item.command}</span>
         {item.cwd ? <span className="shell-row-cwd" title={item.cwd}>{item.cwd}</span> : null}
-        <span data-testid="shell-exit" className={tone}>{exited ? `exit ${item.exitCode}` : "stopped"}</span>
+        <span data-testid="shell-exit" className={tone}>{label}</span>
         <Icon name={open ? "chev" : "chevr"} size="xs" className="faint" />
       </button>
       {open ? (
