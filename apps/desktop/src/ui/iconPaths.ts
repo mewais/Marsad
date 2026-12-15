@@ -4,6 +4,7 @@ export const ICON_PATHS = {
   failed: '<path d="M8 2.8h8l5.2 5.2v8L16 21.2H8L2.8 16V8Z"/><path d="m9 9 6 6M15 9l-6 6"/>',
   done: '<circle cx="12" cy="12" r="9"/><path d="m8 12.3 2.7 2.7L16.2 9.4"/>',
   working: '<circle cx="12" cy="12" r="9" opacity=".3"/><path d="M12 3a9 9 0 0 1 9 9"/>',
+  ring: '<circle cx="12" cy="12" r="4.5"/>',
   idle: '<circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><path d="M10 9v6M14 9v6"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
   chev: '<path d="m7 10 5 5 5-5"/>',

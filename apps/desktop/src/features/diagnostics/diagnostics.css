@@ -51,7 +51,7 @@
 .dgr-main:hover{background:var(--surface)}
 .dgr-main:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .dgr-t{color:var(--fg-3);flex:none;font-size:11px}
-.dgr-dot{width:7px;height:7px;border-radius:50%;background:var(--idle);flex:none;align-self:center}
+.dgr-dot{width:7px;height:7px;border-radius:50%;background:var(--fg-3);flex:none;align-self:center}
 .dgr.ok .dgr-dot{background:var(--done)} .dgr.warn .dgr-dot{background:var(--needs)} .dgr.bad .dgr-dot{background:var(--failed)} .dgr.info .dgr-dot{background:var(--working)}
 .dgr.bad .dgr-w{color:var(--failed)}
 .dgr-w{flex:1;min-width:0;overflow-wrap:anywhere}

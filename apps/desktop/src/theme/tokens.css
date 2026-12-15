@@ -11,7 +11,7 @@
   --failed:#f2695c; --failed-bg:rgba(242,105,92,.13); --failed-line:rgba(242,105,92,.45);
   --done:#52c992; --done-bg:rgba(82,201,146,.12); --done-line:rgba(82,201,146,.4);
   --working:#4cc0e4; --working-bg:rgba(76,192,228,.12); --working-line:rgba(76,192,228,.4);
-  --idle:#8f98a8; --idle-bg:rgba(143,152,168,.12);
+  --idle:#8fb3dc; --idle-bg:rgba(143,179,220,.12); --ended:var(--fg-3);
   --drv-0:#e0957a; --drv-1:#62c2b6; --drv-2:#ae98f5; --drv-3:#e38cc1; --drv-4:#e3c76f; --drv-5:#7fb4f0; --drv-6:#9ad17a; --drv-7:#d9a0e8;
   --add:#52c992; --add-bg:rgba(82,201,146,.10); --del:#f2695c; --del-bg:rgba(242,105,92,.10);
   /* Richer transcript roles (scheme engine sets these per scheme; here are the Marsad Dark defaults). */
@@ -42,7 +42,7 @@
   --failed:#c2321f; --failed-bg:rgba(210,60,40,.09); --failed-line:rgba(194,50,31,.4);
   --done:#147a4d; --done-bg:rgba(30,150,95,.10); --done-line:rgba(20,122,77,.35);
   --working:#0a6f93; --working-bg:rgba(15,130,170,.10); --working-line:rgba(10,111,147,.35);
-  --idle:#5d6676; --idle-bg:rgba(93,102,118,.10);
+  --idle:#3d6289; --idle-bg:rgba(61,98,137,.10); --ended:var(--fg-3);
   --drv-0:#b4532f; --drv-1:#167a6e; --drv-2:#6a4fd0; --drv-3:#b1407f; --drv-4:#8a6a00; --drv-5:#2b6cb0; --drv-6:#3f7d20; --drv-7:#8f3fa8;
   --add:#147a4d; --add-bg:rgba(30,150,95,.09); --del:#c2321f; --del-bg:rgba(210,60,40,.08);
   --fg-strong:#090c10; --md-heading:#090c10; --md-link:var(--accent); --md-code:#a8346f;
@@ -67,7 +67,7 @@
   --failed:#c2321f; --failed-bg:rgba(210,60,40,.09); --failed-line:rgba(194,50,31,.4);
   --done:#147a4d; --done-bg:rgba(30,150,95,.10); --done-line:rgba(20,122,77,.35);
   --working:#0a6f93; --working-bg:rgba(15,130,170,.10); --working-line:rgba(10,111,147,.35);
-  --idle:#5d6676; --idle-bg:rgba(93,102,118,.10);
+  --idle:#3d6289; --idle-bg:rgba(61,98,137,.10); --ended:var(--fg-3);
   --drv-0:#b4532f; --drv-1:#167a6e; --drv-2:#6a4fd0; --drv-3:#b1407f; --drv-4:#8a6a00; --drv-5:#2b6cb0; --drv-6:#3f7d20; --drv-7:#8f3fa8;
   --add:#147a4d; --add-bg:rgba(30,150,95,.09); --del:#c2321f; --del-bg:rgba(210,60,40,.08);
   --fg-strong:#090c10; --md-heading:#090c10; --md-link:var(--accent); --md-code:#a8346f;

@@ -304,7 +304,7 @@ const VARS = [
   "--c-bg", "--c-win", "--c-sf", "--c-sf2", "--c-sunken", "--c-raised",
   "--fg", "--fg-2", "--fg-3", "--fg-strong",
   "--accent", "--accent-strong", "--accent-fg", "--accent-bg",
-  "--on-needs", "--idle", "--idle-bg",
+  "--on-needs", "--idle", "--idle-bg", "--ended",
   "--needs", "--needs-bg", "--needs-line", "--failed", "--failed-bg", "--failed-line",
   "--done", "--done-bg", "--done-line", "--working", "--working-bg", "--working-line",
   "--add", "--add-bg", "--del", "--del-bg",
@@ -318,6 +318,10 @@ const VARS = [
 const rgba = (c: RGB, a = 1) =>
   a >= 1 ? `rgb(${c.map(Math.round).join(" ")})` : `rgb(${c.map(Math.round).join(" ")} / ${+a.toFixed(3)})`;
 
+/** Idle's base colour per scheme kind; the same values as the `--idle` tokens in tokens.css. */
+export const IDLE_BASE_DARK = "#8fb3dc";
+export const IDLE_BASE_LIGHT = "#3d6289";
+
 /** The full variable set for a scheme, as a name→value map (also used by tests). */
 export function schemeVars(s: Scheme): Record<string, string> {
   const dark = s.kind === "dark";
@@ -329,7 +333,12 @@ export function schemeVars(s: Scheme): Record<string, string> {
   };
   const pole = hex(dark ? "#ffffff" : "#000000");
   const strong = lift(mix(C.fg, pole, 0.55), C.win, 9, pole);
-  const idle = mix(C.fg3, C.win, 0.15);
+  // Idle is a fixed steel blue, never the accent: it must read differently from "working" and from
+  // the accent. The pill background is the same colour at low alpha (tokens.css matches these values).
+  const idleBase = hex(dark ? IDLE_BASE_DARK : IDLE_BASE_LIGHT);
+  const idle = lift(idleBase, mix(C.win, idleBase, 0.12), 4.5, pole);
+  // Ended is the neutral grey of the secondary text, lifted to 4.5:1 on the window.
+  const ended = lift(C.fg3, C.win, 4.5, pole);
   const v: Record<string, string> = {
     "--bg": s.win, "--win": s.win, "--surface": s.panel, "--surface-2": s.hover, "--raised": s.raised, "--sunken": s.sunken,
     "--line": s.line, "--line-2": s.line2,
@@ -338,7 +347,7 @@ export function schemeVars(s: Scheme): Record<string, string> {
     "--fg": s.fg, "--fg-2": s.fg2, "--fg-3": s.fg3, "--fg-strong": toHex(strong),
     "--accent": s.accent, "--accent-strong": toHex(mix(C.accent, C.fg, 0.12)), "--accent-fg": s.accentFg,
     "--accent-bg": rgba(C.accent, dark ? 0.13 : 0.09),
-    "--on-needs": s.onNeeds, "--idle": toHex(idle), "--idle-bg": rgba(idle, 0.12),
+    "--on-needs": s.onNeeds, "--idle": toHex(idle), "--idle-bg": rgba(idle, dark ? 0.12 : 0.1), "--ended": toHex(ended),
     "--needs": s.needs, "--needs-bg": rgba(C.needs, 0.13), "--needs-line": rgba(C.needs, 0.45),
     "--failed": s.failed, "--failed-bg": rgba(C.failed, 0.13), "--failed-line": rgba(C.failed, 0.45),
     "--done": s.done, "--done-bg": rgba(C.done, 0.12), "--done-line": rgba(C.done, 0.4),

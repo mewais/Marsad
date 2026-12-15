@@ -281,3 +281,68 @@ describe("resolveScheme", () => {
     expect(BUILTINS.map((s) => s.id)).toEqual(["marsad-dark", "marsad-light"]);
   });
 });
+
+/* Idle and ended must read apart: idle is a steel-blue pill, ended is neutral grey. */
+describe("idle and ended roles", () => {
+  const BLUE_ACCENT = {
+    name: "Blue Accent",
+    type: "dark",
+    colors: { "editor.background": "#1e2030", "textLink.foreground": "#3b82f6" },
+  };
+
+  /** Relative luminance contrast, as WCAG defines it. */
+  const parse = (c: string): [number, number, number] => {
+    const m = c.match(/^#([0-9a-f]{6})$/i);
+    if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) as [number, number, number];
+    const r = c.match(/^rgb\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/);
+    if (!r) throw new Error("unparsed colour " + c);
+    return [1, 2, 3].map((i) => Number(r[i])) as [number, number, number];
+  };
+  const lum = (c: [number, number, number]) => {
+    const [r, g, b] = c.map((v) => {
+      const x = v / 255;
+      return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a: [number, number, number], b: [number, number, number]) => {
+    const x = lum(a), y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  /** The idle pill is `--idle-bg` (an alpha colour) laid over the window colour. */
+  const pillOver = (bgVar: string, win: [number, number, number]) => {
+    const m = bgVar.match(/\/\s*([\d.]+)\s*\)/);
+    const a = m ? Number(m[1]) : 1;
+    const top = parse(bgVar);
+    return top.map((v, i) => v * a + win[i] * (1 - a)) as [number, number, number];
+  };
+
+  const cases: [string, Parameters<typeof schemeVars>[0]][] = [
+    ["Marsad Dark", MARSAD_DARK],
+    ["Marsad Light", MARSAD_LIGHT],
+    ["One Dark", fromVsCode(ONE_DARK, "vscode:one-dark")],
+    ["blue-accent import", fromVsCode(BLUE_ACCENT, "vscode:blue-accent")],
+  ];
+
+  it.each(cases)("--idle reaches 4.5:1 on its pill in %s, and is not the accent", (_name, s) => {
+    const v = schemeVars(s);
+    const win = parse(v["--win"]);
+    const pill = pillOver(v["--idle-bg"], win);
+    expect(ratio(parse(v["--idle"]), pill)).toBeGreaterThanOrEqual(4.5);
+    expect(v["--idle"].toLowerCase()).not.toBe(v["--accent"].toLowerCase());
+  });
+
+  it.each(cases)("--ended reaches 4.5:1 on the window in %s", (_name, s) => {
+    const v = schemeVars(s);
+    expect(ratio(parse(v["--ended"]), parse(v["--win"]))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("built-in idle colours agree with tokens.css (applyScheme and the stylesheet must match)", () => {
+    expect(schemeVars(MARSAD_DARK)["--idle"]).toBe("#8fb3dc");
+    expect(schemeVars(MARSAD_LIGHT)["--idle"]).toBe("#3d6289");
+    expect(schemeVars(MARSAD_DARK)["--idle-bg"]).toBe("rgb(143 179 220 / 0.12)");
+    expect(schemeVars(MARSAD_LIGHT)["--idle-bg"]).toBe("rgb(61 98 137 / 0.1)");
+    expect(schemeVars(MARSAD_DARK)["--ended"]).toBe(MARSAD_DARK.fg3);
+    expect(schemeVars(MARSAD_LIGHT)["--ended"]).toBe(MARSAD_LIGHT.fg3);
+  });
+});

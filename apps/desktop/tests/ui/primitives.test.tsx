@@ -357,3 +357,13 @@ describe("Clipboard and CopyButton", () => {
     expect(toastStore.get()[0]).toMatchObject({ tone: "err", title: "Could not copy", detail: expect.stringContaining("denied by the webview") });
   });
 });
+
+describe("idle and ended pills", () => {
+  it("idle renders the hollow ring; ended keeps the stop square", () => {
+    const { container, unmount } = render(<StatusPill status="idle" />);
+    expect(container.querySelector("svg use")?.getAttribute("href")).toBe("#i-ring");
+    unmount();
+    const ended = render(<StatusPill status="ended" />);
+    expect(ended.container.querySelector("svg use")?.getAttribute("href")).toBe("#i-stop");
+  });
+});

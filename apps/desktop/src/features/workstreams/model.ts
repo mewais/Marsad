@@ -57,7 +57,7 @@ export function summary(v: WorkstreamView, isStale: (host: HostId) => boolean = 
   const parts: WsSummary["parts"] = [];
   const st = v.workstream.state;
   if (st === "draft") parts.push({ cls: "accent", text: "Draft, not launched", icon: "edit" });
-  else if (st === "archived") parts.push({ cls: "idle", text: "Archived", icon: "idle" });
+  else if (st === "archived") parts.push({ cls: "ended", text: "Archived", icon: "stop" });
   else {
     if (st === "paused") parts.push({ cls: "needs", text: "Paused", icon: "pause" });
     if (c.needs) parts.push({ cls: "needs", text: `${c.needs} need${c.needs === 1 ? "s" : ""} you`, icon: "needs" });
@@ -65,7 +65,7 @@ export function summary(v: WorkstreamView, isStale: (host: HostId) => boolean = 
     if (c.working) parts.push({ cls: "working", text: `${c.working} working`, icon: "working" });
     if (c.ended) parts.push({ cls: "ended", text: `${c.ended} ended`, icon: "stop" });
     if (c.stale) parts.push({ cls: "idle", text: `${c.stale} last known`, icon: "clock" });
-    if (!parts.length) parts.push({ cls: "idle", text: "All idle", icon: "idle" });
+    if (!parts.length) parts.push({ cls: "idle", text: "All idle", icon: "ring" });
   }
   const spawned = v.workstream.nodes.filter((n) => n.spawned_by).length;
   return { hosts, sessions: live.length, planned: v.nodes.length - live.length, parts, cost: v.cost.sessions_usd, pending, spawned };

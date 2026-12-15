@@ -16,7 +16,7 @@ export const STATUS: Record<StatusKey, StatusMeta> = {
   failed: { label: "Failed", icon: "failed", group: "Failed" },
   done: { label: "Finished", icon: "done", group: "Finished, not seen yet" },
   working: { label: "Working", icon: "working", group: "Working" },
-  idle: { label: "Idle", icon: "idle", group: "Idle" },
+  idle: { label: "Idle", icon: "ring", group: "Idle" },
   ended: { label: "Ended", icon: "stop", group: "Ended" },
 };
 

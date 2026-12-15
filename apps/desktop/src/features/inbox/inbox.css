@@ -34,6 +34,10 @@
   .toolbar .chip.hide-n{display:none}
 }
 
+/* Ended: the process is gone and the session needs Continue; its row recedes so live rows stand out. */
+.ibx-item[data-status="ended"]:not(.sel):not(:hover) .nm{opacity:.65}
+.ibx-item[data-status="ended"] .s,.ibx-item[data-status="ended"] .p,.ibx-item[data-status="ended"] .ago,.ibx-item[data-status="ended"] .cost{color:var(--fg-3)}
+
 /* Last known: the host is not reporting; the row says where the session was. */
 .ibx-item[data-stale] .ibx-row{opacity:.72}
 
