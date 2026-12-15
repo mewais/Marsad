@@ -23,7 +23,7 @@ export function activeLink(href: string | undefined): { href: string; open: stri
 }
 
 /** Hand a link to the system: the shell's native opener, `window.open` in a browser tab. */
-async function openExternal(api: Api | null, url: string) {
+export async function openExternal(api: Api | null, url: string) {
   try {
     if (inShell() && api) await api.desktop.open(url);
     else window.open(url, "_blank", "noopener,noreferrer");

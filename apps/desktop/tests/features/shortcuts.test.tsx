@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
-import { chordOf } from "../../src/shortcuts/registry";
+import { afterEach, describe, expect, it } from "vitest";
+import { chordOf, installShortcuts, registerShortcut } from "../../src/shortcuts/registry";
 import { mountApp, renderApp, sessionByName } from "../helpers";
 import type { FixtureBackend } from "../../src/bridge/fixture/FixtureBackend";
 
@@ -188,5 +188,65 @@ describe("Enter in the 'Other' answer of a question gate", () => {
     await user.click(screen.getByLabelText("Other answer"));
     await user.keyboard("{Enter}");
     expect(answers(backend)).toHaveLength(0);
+  });
+});
+
+describe("keys typed in a terminal belong to the shell", () => {
+  const undo: (() => void)[] = [];
+  afterEach(() => {
+    undo.splice(0).forEach((f) => f());
+    document.body.innerHTML = "";
+  });
+
+  /** A terminal's input element (xterm.js types into a textarea inside the box), the registry listening, and shortcuts that record what fired. */
+  function setup() {
+    const box = document.createElement("div");
+    box.className = "xterm-box";
+    const input = document.createElement("textarea");
+    box.append(input);
+    const outside = document.createElement("button");
+    document.body.append(box, outside);
+    const fired: string[] = [];
+    undo.push(installShortcuts(document));
+    for (const keys of ["escape", "mod+n", "mod+e", "mod+k", "mod+f", "mod+1", "mod+5", "alt+1", "mod+shift+n"])
+      undo.push(registerShortcut({ id: `t-${keys}`, keys: [keys], title: keys, group: "Test", allowInInput: true, run: () => fired.push(keys) }));
+    const press = (target: HTMLElement, init: KeyboardEventInit) => {
+      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(e);
+      return e;
+    };
+    return { input, outside, fired, press };
+  }
+
+  it("Esc, Ctrl+N/E/K/F/1/5 and Alt+1 do not fire app shortcuts and are not prevented", () => {
+    const { input, fired, press } = setup();
+    const keys: KeyboardEventInit[] = [
+      { key: "Escape" },
+      { key: "n", ctrlKey: true },
+      { key: "e", ctrlKey: true },
+      { key: "k", ctrlKey: true },
+      { key: "f", ctrlKey: true },
+      { key: "1", ctrlKey: true },
+      { key: "5", ctrlKey: true },
+      { key: "1", code: "Digit1", altKey: true },
+    ];
+    for (const k of keys) expect(press(input, k).defaultPrevented).toBe(false);
+    expect(fired).toEqual([]);
+  });
+
+  it("a Ctrl+Shift chord still reaches the app from a terminal; Ctrl+Shift+V stays the terminal's paste", () => {
+    const { input, fired, press } = setup();
+    undo.push(registerShortcut({ id: "t-v", keys: ["mod+shift+v"], title: "v", group: "Test", run: () => fired.push("mod+shift+v") }));
+    expect(press(input, { key: "N", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+    expect(press(input, { key: "V", ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    expect(fired).toEqual(["mod+shift+n"]);
+  });
+
+  it("outside a terminal the same keys fire as before", () => {
+    const { outside, fired, press } = setup();
+    press(outside, { key: "n", ctrlKey: true });
+    press(outside, { key: "1", code: "Digit1", altKey: true });
+    press(outside, { key: "Escape" });
+    expect(fired).toEqual(["mod+n", "alt+1", "escape"]);
   });
 });

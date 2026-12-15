@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FixtureBackend } from "../../src/bridge/fixture/FixtureBackend";
-import { MAX_DIRECTORY_TERMINALS } from "../../src/bridge/fixture/pty";
+import { MAX_DIRECTORY_TERMINALS, MAX_SESSION_TERMINALS } from "../../src/bridge/fixture/pty";
 import type { PtyEvent, PtyStarted } from "../../src/bridge/wire";
 import { hold, quietBackend, renderApp, sessionByName } from "../helpers";
 
@@ -15,7 +15,37 @@ const xt = vi.hoisted(() => {
     shown = "";
     focused = 0;
     helper: HTMLTextAreaElement;
+    selection = "";
+    pasted: string[] = [];
+    keyHandler: ((e: KeyboardEvent) => boolean) | null = null;
+    private titleHandlers = new Set<(t: string) => void>();
     private handlers = new Set<(d: string) => void>();
+    attachCustomKeyEventHandler(h: (e: KeyboardEvent) => boolean) {
+      this.keyHandler = h;
+    }
+    /** A key pressed in the terminal: what xterm.js does with it (sends it unless the custom handler says no). */
+    press(init: KeyboardEventInit) {
+      const e = new KeyboardEvent("keydown", { cancelable: true, ...init });
+      if (!this.keyHandler || this.keyHandler(e)) this.type(init.key ?? "");
+      return e;
+    }
+    hasSelection() {
+      return this.selection !== "";
+    }
+    getSelection() {
+      return this.selection;
+    }
+    paste(t: string) {
+      this.pasted.push(t);
+      this.type(t);
+    }
+    onTitleChange(cb: (t: string) => void) {
+      this.titleHandlers.add(cb);
+      return { dispose: () => void this.titleHandlers.delete(cb) };
+    }
+    setTitle(t: string) {
+      this.titleHandlers.forEach((h) => h(t));
+    }
     constructor(el: HTMLElement) {
       this.helper = document.createElement("textarea");
       el.append(this.helper);
@@ -46,7 +76,7 @@ vi.mock("../../src/features/session/tabs/xterm", () => ({
   createTerminal: (el: HTMLElement) => {
     const term = new xt.FakeTerm(el);
     xt.terms.push(term);
-    return { term, fit: { fit: () => undefined } };
+    return { term, fit: { fit: () => undefined }, search: { findNext: () => true, findPrevious: () => true, clearDecorations: () => undefined } };
   },
 }));
 
@@ -77,7 +107,8 @@ const ptySubs = (b: FixtureBackend) => b.subscriptions.filter((s) => s.topic.sta
 const last = () => xt.terms[xt.terms.length - 1];
 /** The line above the terminal: what the tab knows, in words. */
 const status = () => document.querySelector(".term-status") as HTMLElement;
-const prompted = (t: { shown: string }) => waitFor(() => expect(t.shown).toContain("$ "));
+/** `t` may still be undefined when the pane has not drawn yet: then the newest terminal, once there is one. */
+const prompted = (t: { shown: string } | undefined) => waitFor(() => expect((t ?? last())?.shown).toContain("$ "));
 const typed = async (t: { type: (d: string) => void; shown: string }, line: string, expectShown: string) => {
   act(() => t.type(`${line}\r`));
   await waitFor(() => expect(t.shown).toContain(expectShown));
@@ -192,7 +223,7 @@ describe("Terminal tab: the shell exits, and the terminal is closed", () => {
     expect(backend.ptys.list(s.host)[0]).toMatchObject({ exited: true, exit_code: 3 });
   });
 
-  it("revisiting an exited terminal shows its exit and output without starting a shell; Open a new terminal replaces it", async () => {
+  it("revisiting an exited terminal shows its exit and output without starting a shell; its tab is muted as exited, and closing it asks nothing", async () => {
     const user = userEvent.setup();
     const backend = quietBackend();
     const { s, term } = await openTerminal(backend);
@@ -207,11 +238,15 @@ describe("Terminal tab: the shell exits, and the terminal is closed", () => {
     expect(last().shown).toContain("bye-1");
     expect(requests(backend, "pty.start")).toHaveLength(1);
     expect(ptySubs(backend)).toHaveLength(0); // its stream ended with the exit
+    expect(screen.getByRole("tab", { name: "Terminal 1 (exited)" })).toBeInTheDocument();
     const first = last();
+    await user.click(screen.getByRole("button", { name: "Close tab" }));
+    expect(await screen.findByText("No terminal is open")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(first.disposed).toBe(true);
     await user.click(screen.getByRole("button", { name: "Open a new terminal" }));
     await waitFor(() => expect(status()).toHaveTextContent(s.snap.cwd!));
     expect(requests(backend, "pty.start")).toHaveLength(2);
-    expect(first.disposed).toBe(true);
     const now = backend.ptys.list(s.host);
     expect(now).toHaveLength(1);
     expect(now[0].id).not.toBe(old);
@@ -360,10 +395,164 @@ describe("Terminal tab: Esc belongs to the shell", () => {
   });
 });
 
+describe("Terminal tab: keys and the clipboard", () => {
+  const clip = { writeText: vi.fn(async (_t: string) => undefined), readText: vi.fn(async () => "pasted-text") };
+  /** After `userEvent.setup()`, which installs its own clipboard. */
+  const stubClipboard = () => {
+    clip.writeText.mockClear();
+    clip.readText.mockReset().mockResolvedValue("pasted-text");
+    Object.defineProperty(navigator, "clipboard", { value: clip, configurable: true });
+  };
+  const inputs = (b: FixtureBackend) => requests(b, "pty.input").map((r) => (r.params as { data: string }).data).join("");
+
+  it("Ctrl+Shift+C copies the selection and sends nothing to the shell; every Ctrl+Shift chord is kept from xterm.js", async () => {
+    const backend = quietBackend();
+    const { term } = await openTerminal(backend);
+    await term();
+    await prompted(last());
+    stubClipboard();
+    last().selection = "copied-line";
+    let e!: KeyboardEvent;
+    act(() => void (e = last().press({ key: "C", ctrlKey: true, shiftKey: true })));
+    expect(e.defaultPrevented).toBe(true);
+    await waitFor(() => expect(clip.writeText).toHaveBeenCalledWith("copied-line"));
+    act(() => void last().press({ key: "X", ctrlKey: true, shiftKey: true }));
+    // Ctrl+Shift+V: not prevented, so the browser's paste event reaches xterm.js; not sent as a key either.
+    act(() => void (e = last().press({ key: "V", ctrlKey: true, shiftKey: true })));
+    expect(e.defaultPrevented).toBe(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(inputs(backend)).toBe("");
+  });
+
+  it("right-click copies when there is a selection, else pastes; a clipboard that cannot be read is said", async () => {
+    const backend = quietBackend();
+    const { term } = await openTerminal(backend);
+    await term();
+    await prompted(last());
+    stubClipboard();
+    const box = document.querySelector(".xterm-box") as HTMLElement;
+    last().selection = "sel";
+    act(() => void box.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    await waitFor(() => expect(clip.writeText).toHaveBeenCalledWith("sel"));
+    expect(clip.readText).not.toHaveBeenCalled();
+    last().selection = "";
+    act(() => void box.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    await waitFor(() => expect(last().pasted).toEqual(["pasted-text"]));
+    await waitFor(() => expect(inputs(backend)).toContain("pasted-text"));
+    clip.readText.mockRejectedValue(new Error("permission denied"));
+    act(() => void box.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+    expect(await screen.findByText("Could not read the clipboard: permission denied")).toHaveAttribute("role", "alert");
+  });
+
+  it("Ctrl+Shift+F opens the find bar; Esc closes it without leaving the page", async () => {
+    const backend = quietBackend();
+    const { term } = await openTerminal(backend);
+    await term();
+    await prompted(last());
+    act(() => void last().press({ key: "F", ctrlKey: true, shiftKey: true }));
+    const find = await screen.findByRole("textbox", { name: "Find in terminal" });
+    await waitFor(() => expect(find).toHaveFocus());
+    const user = userEvent.setup();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Find in terminal" })).toBeNull());
+    expect(screen.getByRole("heading", { name: "docs-search-index" })).toBeInTheDocument();
+  });
+});
+
+describe("Terminal tab: one tab per terminal of the session", () => {
+  const termTabs = () => within(screen.getByRole("tablist", { name: "Terminals" })).getAllByRole("tab").map((t) => t.textContent);
+  const live = () => xt.terms.filter((t) => !t.disposed);
+
+  it("lists, adds, switches and closes tabs with exactly one attached terminal and one subscription", async () => {
+    const backend = quietBackend();
+    const { s, term, user } = await openTerminal(backend);
+    await term();
+    await prompted(last());
+    expect(termTabs()).toEqual(["Terminal 1"]);
+    await user.click(screen.getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(termTabs()).toEqual(["Terminal 1", "Terminal 2"]));
+    expect(requests(backend, "pty.start").map((r) => (r.params as { new: boolean }).new)).toEqual([false, true]);
+    expect(screen.getByRole("tab", { name: "Terminal 2" })).toHaveAttribute("aria-selected", "true");
+    await prompted(last());
+    expect(live()).toHaveLength(1);
+    expect(ptySubs(backend)).toHaveLength(1);
+    const [one, two] = backend.ptys.list(s.host);
+    await typed(last(), "echo in-two", "in-two");
+
+    // Switching reattaches with the host's replay.
+    await user.click(screen.getByRole("tab", { name: "Terminal 1" }));
+    await waitFor(() => expect(ptySubs(backend).map((x) => x.topic)).toEqual([`pty.output:${one.id}`]));
+    await prompted(last());
+    expect(live()).toHaveLength(1);
+    expect(backend.ptys.subscribers).toBe(1);
+    // Ctrl+Shift+Right in the terminal: the next tab, its scrollback replayed.
+    act(() => void last().press({ key: "ArrowRight", ctrlKey: true, shiftKey: true }));
+    await waitFor(() => expect(ptySubs(backend).map((x) => x.topic)).toEqual([`pty.output:${two.id}`]));
+    await waitFor(() => expect(last().shown).toContain("in-two"));
+    expect(live()).toHaveLength(1);
+
+    // The shell's title names its tab.
+    act(() => last().setTitle("vim notes.md"));
+    await waitFor(() => expect(termTabs()).toEqual(["Terminal 1", "vim notes.md"]));
+
+    // × asks first for a live shell, then closes it; the neighbour becomes active.
+    await user.click(screen.getByRole("button", { name: "Close vim notes.md" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "Close this terminal?" })).getByRole("button", { name: "Close terminal" }));
+    await waitFor(() => expect(termTabs()).toEqual(["Terminal 1"]));
+    expect(requests(backend, "pty.close").map((r) => r.params)).toEqual([{ id: two.id }]);
+    await waitFor(() => expect(ptySubs(backend).map((x) => x.topic)).toEqual([`pty.output:${one.id}`]));
+    expect(backend.ptys.subscribers).toBe(1);
+    expect(live()).toHaveLength(1);
+  });
+
+  it("Ctrl+Shift+T opens a tab and Ctrl+Shift+W closes one, nothing reaching the shell", async () => {
+    const backend = quietBackend();
+    const { term } = await openTerminal(backend);
+    await term();
+    await prompted(last());
+    act(() => void last().press({ key: "T", ctrlKey: true, shiftKey: true }));
+    await waitFor(() => expect(termTabs()).toEqual(["Terminal 1", "Terminal 2"]));
+    await prompted(last());
+    act(() => void last().press({ key: "W", ctrlKey: true, shiftKey: true }));
+    expect(await screen.findByRole("dialog", { name: "Close this terminal?" })).toBeInTheDocument();
+    expect(requests(backend, "pty.input")).toHaveLength(0);
+  });
+
+  it("an exited terminal stays as a muted tab until closed", async () => {
+    const backend = quietBackend();
+    const { term, user } = await openTerminal(backend);
+    await term();
+    await prompted(last());
+    await user.click(screen.getByRole("button", { name: "New terminal" }));
+    await waitFor(() => expect(termTabs()).toHaveLength(2));
+    await prompted(last());
+    act(() => last().type("exit 2\r"));
+    await waitFor(() => expect(termTabs()).toEqual(["Terminal 1", "Terminal 2 (exited)"]));
+    expect(screen.getByText("Terminal 2 (exited)")).toHaveClass("faint");
+    await user.click(screen.getByRole("button", { name: "Close Terminal 2" }));
+    await waitFor(() => expect(termTabs()).toEqual(["Terminal 1"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("the host's limit is said inline, and nothing else changes", async () => {
+    const backend = quietBackend();
+    const { s, term, user } = await openTerminal(backend);
+    await term();
+    await prompted(last());
+    for (let i = 1; i < MAX_SESSION_TERMINALS; i++)
+      await act(async () => void (await backend.request("pty.start", { target: { session: s.id }, cols: 80, rows: 24, new: true }, { host: s.host })));
+    await user.click(screen.getByRole("button", { name: "New terminal" }));
+    expect(await screen.findByText(`This session already has ${MAX_SESSION_TERMINALS} terminals: close one to open another.`)).toHaveAttribute("role", "alert");
+    expect(termTabs()).toHaveLength(MAX_SESSION_TERMINALS);
+    expect(backend.ptys.list(s.host)).toHaveLength(MAX_SESSION_TERMINALS);
+    expect(ptySubs(backend)).toHaveLength(1);
+  });
+});
+
 /** The fixture's terminals follow the host's contract (marsad-agent `host/pty.rs`). */
 describe("fixture terminals follow the host's contract", () => {
-  const start = (b: FixtureBackend, host: string, target: { session?: string; cwd?: string }) =>
-    b.request<PtyStarted>("pty.start", { target, cols: 80, rows: 24 }, { host });
+  const start = (b: FixtureBackend, host: string, target: { session?: string; cwd?: string }, fresh = false) =>
+    b.request<PtyStarted>("pty.start", { target, cols: 80, rows: 24, new: fresh }, { host });
   const subscribe = (b: FixtureBackend, host: string, id: string, from?: number) => {
     const events: PtyEvent[] = [];
     const ends: unknown[] = [];
@@ -413,7 +602,7 @@ describe("fixture terminals follow the host's contract", () => {
     part.off();
   });
 
-  it("an exit ends the stream with `exited`, replayable for a later subscriber; closing and a new open replace it", async () => {
+  it("an exit ends the stream with `exited`, replayable for a later subscriber; a new open starts beside it, closing removes it", async () => {
     const b = quietBackend();
     const s = sessionByName(b, "docs-search-index");
     const { pty } = await start(b, s.host, { session: s.id });
@@ -436,11 +625,13 @@ describe("fixture terminals follow the host's contract", () => {
     expect(done.events).toEqual([]);
     await waitFor(() => expect(bogus.ends).toHaveLength(1));
     expect((bogus.ends[0] as { code: string }).code).toBe("invalid_params");
-    // Input to it is refused; the next open replaces it.
+    // Input to it is refused; the next open starts a live one beside it, and the exited one stays listed until closed.
     expect(await codeOf(b.request("pty.input", { id: pty.id, data: "x" }, { host: s.host }))).toBe("invalid_params");
     const fresh = await start(b, s.host, { session: s.id });
     expect(fresh.created).toBe(true);
     expect(fresh.pty.id).not.toBe(pty.id);
+    expect(((await b.request("pty.list", undefined, { host: s.host })) as { ptys: unknown[] }).ptys).toHaveLength(2);
+    await b.request("pty.close", { id: pty.id }, { host: s.host });
     expect(((await b.request("pty.list", undefined, { host: s.host })) as { ptys: unknown[] }).ptys).toHaveLength(1);
     // Closing ends it: its subscribers see `exited`.
     const live = subscribe(b, s.host, fresh.pty.id);

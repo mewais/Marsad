@@ -6,9 +6,11 @@ import { err } from "./runtime";
  * Fixture-only: the host's terminals (marsad-agent `host/pty.rs`) with a scripted shell, following
  * the same contract:
  *
- * - a session has one terminal; `start` for it returns the live one (`created: false`), replaces an
- *   exited one and otherwise starts one; a directory target always starts a new terminal, up to
- *   `MAX_DIRECTORY_TERMINALS`;
+ * - a session has up to `MAX_SESSION_TERMINALS` terminals (its tabs); `start` without `new` returns
+ *   its oldest live one (`created: false`) and starts one only when it has none, `start` with `new`
+ *   always starts another; beyond the cap either is refused with `limit_reached`. A directory target
+ *   always starts a new terminal, up to `MAX_DIRECTORY_TERMINALS`;
+ * - an exited terminal stays listed (and counts) until it is closed;
  * - output has byte offsets; a subscription replays the scrollback from `from` (0 = from the start)
  *   and then follows live; `exited` closes the stream (its cursor is the end offset plus one), and a
  *   later subscriber reads the scrollback, then `exited`;
@@ -17,6 +19,8 @@ import { err } from "./runtime";
 
 /** Terminals not tied to a session a host keeps at most (the host's `MAX_DIRECTORY_TERMINALS`). */
 export const MAX_DIRECTORY_TERMINALS = 8;
+/** Terminals one session may have (the host's `MAX_SESSION_TERMINALS`). */
+export const MAX_SESSION_TERMINALS = 8;
 const SCROLLBACK = 256 * 1024;
 const enc = new TextEncoder();
 
@@ -79,17 +83,21 @@ export class FixturePtys {
   }
 
   list(host: HostId): PtyInfo[] {
-    return [...this.terms.values()].filter((t) => t.host === host).map((t) => this.info(t)).sort((a, b) => a.id.localeCompare(b.id));
+    return [...this.terms.values()].filter((t) => t.host === host).map((t) => this.info(t)).sort((a, b) => a.created_at_ms - b.created_at_ms || a.id.localeCompare(b.id));
   }
 
   start(host: HostId, r: PtyStartRequest, target: PtyTarget): PtyStarted {
     if (r.cols === 0 || r.rows === 0) throw err("invalid_params", "invalid request: cols and rows must be positive", { marsad_error: "invalid_request", message: "cols and rows must be positive" });
     const mine = [...this.terms.values()].filter((t) => t.host === host);
     if (target.session != null) {
-      const have = mine.find((t) => t.session === target.session);
-      if (have && !have.exit) return { pty: this.info(have), created: false };
-      // An exited terminal is replaced: one slot per session.
-      if (have) this.terms.delete(have.id);
+      // `mine` is in start order (ids grow), so the first live one is the oldest.
+      const its = mine.filter((t) => t.session === target.session);
+      const live = its.find((t) => !t.exit);
+      if (live && !r.new) return { pty: this.info(live), created: false };
+      if (its.length >= MAX_SESSION_TERMINALS) {
+        const message = `a session has at most ${MAX_SESSION_TERMINALS} terminals; close one first`;
+        throw err("limit_reached", `limit reached: ${message}`, { marsad_error: "limit_reached", message });
+      }
     } else if (mine.filter((t) => t.session == null).length >= MAX_DIRECTORY_TERMINALS) {
       const message = `this host keeps at most ${MAX_DIRECTORY_TERMINALS} terminals that are not tied to a session; close one first`;
       throw err("limit_reached", `limit reached: ${message}`, { marsad_error: "limit_reached", message });

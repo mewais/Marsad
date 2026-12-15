@@ -49,6 +49,12 @@ export const isTyping = (t: EventTarget | null) => {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable;
 };
 
+/** The element that holds a terminal: keys typed in it belong to the shell. */
+export const TERMINAL_SELECTOR = ".xterm-box";
+
+/** The key was typed in a terminal. */
+export const inTerminal = (t: EventTarget | null) => !!(t as Element | null)?.closest?.(TERMINAL_SELECTOR);
+
 /**
  * One global listener for single-chord shortcuts. Rules, by chord:
  * - a plain key (letter, digit, "?", "/") or an Alt chord acts only outside text fields and modals,
@@ -56,12 +62,15 @@ export const isTyping = (t: EventTarget | null) => {
  * - a Ctrl/Cmd ("mod+") chord acts everywhere, including text fields and modals, unless a shortcut
  *   opts out; the matched key is prevented so the WebView/browser does not also act on it.
  * A shortcut with `allowInInput` acts in text fields too (Enter in a gate's answer, Ctrl+K).
+ * In a terminal every key belongs to the shell (Esc for vim, Ctrl+K/E/N for readline, Alt+digits)
+ * except Ctrl+Shift chords; Ctrl+Shift+V is the terminal's paste and is never taken from it.
  */
 export function installShortcuts(target: Document = document): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing) return;
     const chord = chordOf(e);
     if (["mod", "shift", "alt", "control", "meta"].includes(chord)) return;
+    if (inTerminal(e.target) && (!(e.ctrlKey || e.metaKey) || !e.shiftKey || chord === "mod+shift+v")) return;
     const modal = !!target.querySelector('[aria-modal="true"]');
     const typing = isTyping(e.target);
     const list = [...shortcutStore.get()].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));

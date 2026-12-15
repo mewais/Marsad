@@ -404,6 +404,14 @@ export function errorMessage(e: unknown): string {
   return String(e);
 }
 
+/** The host refused because a bound was reached (`limit_reached`), directly or relayed by the hub (`upstream`). */
+export function isLimitReached(e: unknown): boolean {
+  const data = (e as Partial<W.RpcError> | undefined)?.data as { marsad_error?: string; cause?: Partial<W.RpcError> } | null | undefined;
+  if (data?.marsad_error === "limit_reached") return true;
+  const cause = data?.marsad_error === "upstream" ? (data.cause?.data as { marsad_error?: string } | null | undefined) : null;
+  return cause?.marsad_error === "limit_reached" || (e as { code?: string })?.code === "limit_reached";
+}
+
 /** The runtime's codes (`wasit-runtime` `wire.rs` `codes`) for a working directory it refused and for a folder with no conversation to continue. */
 const BAD_WORKING_DIRECTORY = "bad_working_directory";
 const NOTHING_TO_CONTINUE = "nothing_to_continue";

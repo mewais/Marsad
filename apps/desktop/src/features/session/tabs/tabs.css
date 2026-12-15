@@ -46,3 +46,12 @@
 .term-cwd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tabbody{flex:1;min-height:0;display:flex;flex-direction:column}
 @media (max-width:1100px){.chg{grid-template-columns:240px 1fr}}
+.term-tabs{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line);min-width:0}
+.term-tabs .tabs-list{overflow-x:auto;min-width:0}
+.term-tab{display:inline-flex;align-items:center}
+.term-tab [role="tab"]{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:4px}
+.tabs-list .term-tab-x,.tabs-list .term-tab-add{padding:4px 8px;color:var(--fg-2)}
+.tabs-list .term-tab-x:hover,.tabs-list .term-tab-add:hover{color:var(--fg)}
+.term-note{font-size:12px}
+.term-find{display:flex}
+.term-find .input{flex:1;font-size:12px}
