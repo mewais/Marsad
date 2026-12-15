@@ -1,12 +1,12 @@
 import { memo } from "react";
-import type { SessionKey, SessionSnapshot, SubagentInfo, SubagentSupport, TaskInfo } from "../../bridge/wire";
+import type { SessionKey, SubagentInfo, SubagentSupport } from "../../bridge/wire";
 import { Link, sessionPath } from "../../router";
 import { stopTaskPendingKey, useActions, useAppState, usePending, useSessionReach, useSessionView } from "../../state";
 import { Button, Elapsed, Icon, STATUS } from "../../ui";
-import { otherBackgroundTasks, subagentFacts, subagentState, taskLabel, type SubagentState } from "./tasks";
+import { subagentFacts, subagentState, type SubagentState } from "./tasks";
 
-/** The icon and colour class of a subagent's state. Stopped and unknown read as neutral, not as a failure or a success. */
-export const subagentIcon = (st: SubagentState) => {
+/** The icon and colour class of a work item's state (a subagent's or a background task's). Stopped and unknown read as neutral, not as a failure or a success. */
+export const stateIcon = (st: SubagentState) => {
   const cls = st.status === "working" ? "c-working" : st.status === "done" ? "c-done" : st.status === "failed" ? "c-failed" : "faint";
   return { icon: STATUS[st.status].icon, cls } as const;
 };
@@ -47,7 +47,7 @@ export function SubagentMeta({ s, caps }: { s: SubagentInfo; caps: SubagentSuppo
 
 export const SubagentRow = memo(function SubagentRow({ sessionKey, host, id, s, selected, caps }: { sessionKey: SessionKey; host: string; id: string; s: SubagentInfo; selected: boolean; caps: SubagentSupport }) {
   const st = subagentState(s);
-  const { icon, cls } = subagentIcon(st);
+  const { icon, cls } = stateIcon(st);
   const label = s.description || subagentName(s);
   return (
     <div className="subrow" data-testid="subagent-strip-row" data-running={s.running ? "" : undefined} data-selected={selected ? "" : undefined}>
@@ -70,39 +70,3 @@ export const SubagentRow = memo(function SubagentRow({ sessionKey, host, id, s, 
     </div>
   );
 });
-
-const Task = memo(function Task({ sessionKey, t }: { sessionKey: SessionKey; t: TaskInfo }) {
-  return (
-    <div className="wk" data-testid="side-task">
-      <div className="wk-main">
-        <Icon name="working" size="sm" spin className="c-working" />
-        <b className="ell">{taskLabel(t)}</b>
-        <span />
-        <span className="w">Running</span>
-      </div>
-      <div className="wk-meta faint">
-        <span className="ell mono">{t.kind}</span>
-        <span className="ell">{t.last_tool ? `${t.last_tool} · ` : ""}<Elapsed t={t} /></span>
-        <span className="flex1" />
-        <StopTask sessionKey={sessionKey} taskId={t.task_id} what={`task ${taskLabel(t)}`} />
-      </div>
-    </div>
-  );
-});
-
-/**
- * Background tasks running in this session that are not subagents (subagents live in the expandable strip above the
- * composer). Nothing is listed that the snapshot does not hold.
- */
-export function SessionWork({ sessionKey, snap }: { sessionKey: SessionKey; snap: Pick<SessionSnapshot, "subagents" | "tasks"> }) {
-  const tasks = otherBackgroundTasks(snap);
-  if (!tasks.length) return null;
-  return (
-    <div>
-      <h4>Background tasks · {tasks.length}</h4>
-      <div className="hist work" data-testid="side-tasks">
-        {tasks.map((t) => <Task key={t.task_id} sessionKey={sessionKey} t={t} />)}
-      </div>
-    </div>
-  );
-}

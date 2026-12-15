@@ -17,6 +17,11 @@ import { useTranscriptJump, type JumpTarget } from "./useTranscriptJump";
 import { useTranscriptRows } from "./useTranscriptRows";
 import { useTranscriptItems, type TranscriptEntry } from "./useTranscriptItems";
 import { clearMarks } from "./textMarks";
+import { callCursor, onCallJump, takeCallJump } from "./callJump";
+import { toast } from "../../ui/toast";
+
+/** How many earlier pages a request to show a tool call may read before it gives up (a call older than that is not shown). */
+const CALL_PAGES = 50;
 
 const sameReport = (a: EarlierHistory | undefined, b: EarlierHistory | undefined) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -90,6 +95,42 @@ export function TranscriptList({ sessionKey, host, id, scope, driver, followKey,
   const onReachStart = () => {
     if (canLoad && !slice?.loading && !slice?.earlier.loading) loadEarlier();
   };
+
+  // A tool call asked for from outside (the background strip). It is jumped to once its row is loaded; until then earlier pages are
+  // read, a bounded number of them. The main transcript only: a subagent's has no calls of the session's own.
+  const [callReq, setCallReq] = useState<string | null>(null);
+  const callPages = useRef(0);
+  useEffect(() => {
+    if (scope.kind !== "main") return;
+    const take = () => {
+      const callId = takeCallJump(sessionKey);
+      if (callId === undefined) return;
+      callPages.current = 0;
+      setCallReq(callId);
+    };
+    take();
+    return onCallJump((key) => {
+      if (key === sessionKey) take();
+    });
+  }, [sessionKey, scope.kind]);
+  useEffect(() => {
+    if (callReq === null || !slice) return;
+    const cursor = callCursor(items, callReq);
+    if (cursor !== undefined) {
+      setCallReq(null);
+      jumps.jump({ part: "live", cursor, query: "" });
+      return;
+    }
+    if (slice.loading || slice.earlier.loading) return;
+    if (slice.hasMore && callPages.current < CALL_PAGES) {
+      callPages.current++;
+      loadEarlier();
+      return;
+    }
+    setCallReq(null);
+    toast({ tone: "warn", title: "Tool call not in this transcript", detail: "The call that started the task is not among the events the session holds." });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resolved on each change of what is loaded; `jumps.jump` is stable and the paging is read from `slice`.
+  }, [callReq, items, slice]);
 
   // The rows shown: the detached window while the reader is in one, else the transcript's list.
   const detachedEntries: TranscriptEntry[] = [

@@ -16,8 +16,9 @@ import { ExternalActivityBanner } from "./ExternalActivityBanner";
 import { ForkedBanner } from "./ForkedBanner";
 import { MediaCtx } from "../media/Parts";
 import { SessionFacts } from "./SessionFacts";
-import { SessionWork } from "./SessionWork";
-import { SubagentStrip, type SubagentFilter } from "./SubagentStrip";
+import { BackgroundStrip } from "./BackgroundStrip";
+import { requestCallJump } from "./callJump";
+import { SubagentStrip } from "./SubagentStrip";
 import { SubagentFoot, SubagentView } from "./SubagentView";
 import { TranscriptList } from "./TranscriptList";
 import { MAIN } from "../../state";
@@ -27,6 +28,7 @@ import { ConfigTab } from "./tabs/ConfigTab";
 import { SessionDiagnostics } from "../diagnostics/SessionDiagnostics";
 import { TerminalTab } from "./tabs/TerminalTab";
 import { rememberedTab, rememberTab } from "./tabMemory";
+import { useStripMemory } from "./WorkStrip";
 import "./session.css";
 import "./tabs/tabs.css";
 
@@ -81,8 +83,8 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
   const [confirmDelete, setConfirmDelete] = useState(false);
   /** The running sub-agents the end would stop, counted when the question is asked (null: not asked). */
   const [confirmEnd, setConfirmEnd] = useState<number | null>(null);
-  const [subStripOpen, setSubStripOpen] = useState(false);
-  const [subStripFilter, setSubStripFilter] = useState<SubagentFilter | null>(null);
+  const subStrip = useStripMemory();
+  const bgStrip = useStripMemory();
   const saveName = () => {
     const name = renaming?.trim() ?? "";
     setRenaming(null);
@@ -222,17 +224,17 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
                   ))}
                 </TranscriptList>
               )}
-              <SubagentStrip
+              <BackgroundStrip
                 sessionKey={key}
-                host={host}
-                id={id}
                 snap={snap}
-                selected={sub}
-                open={subStripOpen}
-                onOpenChange={setSubStripOpen}
-                filter={subStripFilter}
-                onFilterChange={setSubStripFilter}
+                memory={bgStrip}
+                onOpenCall={(callId) => {
+                  // The transcript shows the call; from a subagent's transcript the session's own is opened first.
+                  requestCallJump(key, callId);
+                  if (sub) nav(sessionPath(host, id, "activity"));
+                }}
               />
+              <SubagentStrip sessionKey={key} host={host} id={id} snap={snap} selected={sub} memory={subStrip} />
               {sub ? <SubagentFoot sessionKey={key} snap={snap} callId={sub} /> : <Composer sessionKey={key} snap={snap} />}
             </MediaCtx.Provider>
           </div>
@@ -263,7 +265,6 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
                 </div>
               </div>
             ) : null}
-            <SessionWork sessionKey={key} snap={snap} />
             <SessionFacts snap={snap} />
           </aside>
         </div>

@@ -76,12 +76,9 @@ describe("Activity lists the subagents in the strip above the composer; selectin
     const user = userEvent.setup();
     await open();
     const aside = screen.getByRole("complementary", { name: "Session details" });
-    // Subagents moved out of the sidebar; non-subagent background tasks stay in the sidebar.
+    // Subagents and background tasks both live in the strips above the composer, not the sidebar.
     expect(within(aside).queryByTestId("side-subagents")).toBeNull();
-    const tasks = within(aside).getByTestId("side-tasks");
-    expect(within(tasks).getAllByTestId("side-task")).toHaveLength(1);
-    expect(tasks).toHaveTextContent("pnpm test --run");
-    expect(tasks).toHaveTextContent("local_bash");
+    expect(within(aside).queryByTestId("side-tasks")).toBeNull();
 
     const toggle = await screen.findByTestId("subagent-strip-toggle");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -295,6 +292,7 @@ describe("stopping work", () => {
     const backend = backgroundBackend();
     const { s } = await open(backend);
     await user.click(await screen.findByTestId("subagent-strip-toggle"));
+    await user.click(screen.getByTestId("background-strip-toggle"));
     const h = hold(backend, "session.command");
     // The card in the transcript and the row in the strip both stop it.
     const stripList = () => within(screen.getByTestId("subagent-strip-list"));
@@ -324,6 +322,7 @@ describe("stopping work", () => {
     const { s } = await open(backend);
     const h = hold(backend, "session.command");
     h.failAll({ code: "unsupported", message: "not supported: stop_task", data: null });
+    await user.click(await screen.findByTestId("background-strip-toggle"));
     await user.click(await screen.findByRole("button", { name: "Stop task pnpm test --run" }));
     expect(await screen.findByText("Could not stop the task")).toBeInTheDocument();
     expect(snap(backend, s).background_running).toBe(2);
@@ -337,7 +336,9 @@ describe("stopping work", () => {
     backend.patchSession(s.host, s.id, { capabilities: { ...s.snap.capabilities, stop_task: false } });
     await open(backend);
     await user.click(await screen.findByTestId("subagent-strip-toggle"));
+    await user.click(screen.getByTestId("background-strip-toggle"));
     await screen.findByTestId("subagent-strip-list");
+    expect(screen.getByRole("button", { name: "Show pnpm test --run in the transcript" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
     // Interrupt is still the session's.
     expect(screen.getByRole("button", { name: "Interrupt" })).toBeEnabled();

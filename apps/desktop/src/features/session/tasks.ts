@@ -42,17 +42,33 @@ export function subagentState(s: { running: boolean; outcome?: TaskOutcome | nul
 export const taskLabel = (t: { description?: string; kind: string }): string => t.description || t.kind;
 
 
-/** The session's subagents: the running ones first, then the finished, each newest first. */
-export function orderSubagents(list: readonly SubagentInfo[]): SubagentInfo[] {
-  return [...list].sort((a, b) => Number(b.running) - Number(a.running) || (b.running ? b.started_at_ms : b.ended_at_ms ?? b.started_at_ms) - (a.running ? a.started_at_ms : a.ended_at_ms ?? a.started_at_ms));
+/** Work the session lists (subagents, background tasks): the running ones first, then the finished, each newest first. */
+export function orderWork<T extends { running: boolean; started_at_ms: number; ended_at_ms?: number | null }>(list: readonly T[]): T[] {
+  const at = (x: T) => (x.running ? x.started_at_ms : x.ended_at_ms ?? x.started_at_ms);
+  return [...list].sort((a, b) => Number(b.running) - Number(a.running) || at(b) - at(a));
 }
+
+/** The session's subagents, in the order the strip lists them. */
+export const orderSubagents = (list: readonly SubagentInfo[]): SubagentInfo[] => orderWork(list);
 
 /** Whether the agent's task `t` is the one a subagent runs as. */
 const isSubagentTask = (subagents: readonly SubagentInfo[], t: TaskInfo): boolean => subagents.some((s) => (s.task_id ? s.task_id === t.task_id : !!t.call_id && s.call_id === t.call_id));
 
-/** The background tasks running now that are not subagents (those are listed as subagents), as the daemon lists them. */
-export function otherBackgroundTasks(snap: Pick<SessionSnapshot, "tasks" | "subagents">): TaskInfo[] {
-  return snap.tasks.filter((t) => t.running && t.background && !isSubagentTask(snap.subagents, t)).sort((a, b) => b.started_at_ms - a.started_at_ms);
+/** The background tasks that are not subagents (those are listed as subagents), in the order the strip lists them. */
+export function backgroundTasks(snap: Pick<SessionSnapshot, "tasks" | "subagents">): TaskInfo[] {
+  return orderWork(snap.tasks.filter((t) => t.background && !isSubagentTask(snap.subagents, t)));
+}
+
+/**
+ * A background task's state, from the daemon's facts: Running while it runs; then Stopped when the agent says it was stopped or
+ * killed; else Done or Failed by its `ok` flag. With neither, the agent's own status word is shown as it said it.
+ */
+export function taskState(t: Pick<TaskInfo, "running" | "status" | "ok">): SubagentState {
+  if (t.running) return { status: "working", word: "Running" };
+  if (t.status && /stop|kill/i.test(t.status)) return { status: "ended", word: "Stopped" };
+  if (t.ok === true) return { status: "done", word: "Done" };
+  if (t.ok === false) return { status: "failed", word: "Failed" };
+  return { status: "idle", word: t.status || "Unknown", why: t.status ? undefined : "State not available." };
 }
 
 /** The line in the transcript where a task started. */

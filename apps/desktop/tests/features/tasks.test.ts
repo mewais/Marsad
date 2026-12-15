@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SubagentInfo, TaskInfo } from "../../src/bridge/wire";
-import { NO_SUBAGENT_SUPPORT, orderSubagents, otherBackgroundTasks, originWords, subagentFacts, subagentState, taskEndedWords, taskStartedWords } from "../../src/features/session/tasks";
+import { NO_SUBAGENT_SUPPORT, backgroundTasks, orderSubagents, originWords, subagentFacts, subagentState, taskEndedWords, taskStartedWords, taskState } from "../../src/features/session/tasks";
 import { taskElapsedMs } from "../../src/ui/Elapsed";
 import { elapsed } from "../../src/lib/format";
 import { parseRoute, sessionPath } from "../../src/router";
@@ -52,10 +52,19 @@ describe("the subagents list", () => {
     expect(list[0].call_id).toBe("old");
   });
 
-  it("background tasks that are not subagents: running ones the agent runs in the background, newest first", () => {
+  it("background tasks that are not subagents: running ones first, then finished, each newest first; subagents are not among them", () => {
     const subagents = [sub("c1", { task_id: "a" }), sub("c2")];
-    const tasks = [task("a"), task("b", { started_at_ms: 1 }), task("c", { started_at_ms: 2 }), task("d", { running: false }), task("e", { background: false }), task("f", { call_id: "c2" })];
-    expect(otherBackgroundTasks({ subagents, tasks }).map((t) => t.task_id)).toEqual(["c", "b"]);
+    const tasks = [task("a"), task("b", { started_at_ms: 1 }), task("c", { started_at_ms: 2 }), task("d", { running: false, ended_at_ms: 9 }), task("e", { background: false }), task("f", { call_id: "c2" })];
+    expect(backgroundTasks({ subagents, tasks }).map((t) => t.task_id)).toEqual(["c", "b", "d"]);
+  });
+
+  it("a background task's state is the daemon's: running, stopped or killed, done, failed; else the agent's own word", () => {
+    expect(taskState({ running: true, status: null, ok: null })).toMatchObject({ status: "working", word: "Running" });
+    expect(taskState({ running: false, status: "killed", ok: false })).toMatchObject({ status: "ended", word: "Stopped" });
+    expect(taskState({ running: false, status: "completed", ok: true })).toMatchObject({ status: "done", word: "Done" });
+    expect(taskState({ running: false, status: "failed", ok: false })).toMatchObject({ status: "failed", word: "Failed" });
+    expect(taskState({ running: false, status: "weird", ok: null })).toMatchObject({ status: "idle", word: "weird" });
+    expect(taskState({ running: false, status: null, ok: null })).toMatchObject({ word: "Unknown" });
   });
 });
 
