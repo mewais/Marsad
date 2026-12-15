@@ -125,6 +125,24 @@ describe("Fork in the session header", () => {
     expect(await screen.findByText("Could not fork the session")).toBeInTheDocument();
     expect(history.store.get()).toBe(sessionPath(s.host, s.id));
   });
+
+  it("a refusal's reason is what the toast says, and a refusal without one says its code", async () => {
+    const backend = quietBackend();
+    const s = sessionByName(backend, NAME);
+    idleSession(backend, withCaps(backend, s.host, s.id, { fork: true }));
+    const refusal = hold(backend, "sessions.fork");
+    refusal.failAll({ code: "invalid_state", message: "the session is working" });
+    const user = userEvent.setup();
+    await open(backend, s);
+    await user.click(screen.getByRole("button", { name: "Fork" }));
+    expect(await screen.findByText("the session is working")).toBeInTheDocument();
+    expect(screen.queryByText("invalid_state")).not.toBeInTheDocument();
+    refusal.healAll();
+    refusal.failAll({ code: "invalid_state" });
+    await user.click(screen.getByRole("button", { name: "Fork" }));
+    expect(await screen.findByText("invalid_state")).toBeInTheDocument();
+    expect(screen.queryByText("[object Object]")).not.toBeInTheDocument();
+  });
 });
 
 describe("the banner of a forked session", () => {

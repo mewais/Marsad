@@ -392,6 +392,8 @@ export type Api = ReturnType<typeof createApi>;
 
 /** The backend's error message, whatever shape the rejection has (RpcError, MarsadError data, Error). */
 export function errorMessage(e: unknown): string {
+  // Strings are already the words; objects must never reach String(), which renders "[object Object]".
+  if (typeof e === "string") return e;
   const r = e as Partial<W.RpcError> | undefined;
   const data = r?.data as Partial<W.MarsadError> & { stderr?: string } | undefined;
   if (data && typeof data === "object" && "marsad_error" in data) {
@@ -399,9 +401,10 @@ export function errorMessage(e: unknown): string {
     const m = (d.message ?? d.what ?? d.path ?? d.tool) as string | undefined;
     if (m && r?.message && !r.message.includes(m)) return `${r.message}: ${m}`;
   }
-  if (r?.message) return r.message;
-  if (e instanceof Error) return e.message;
-  return String(e);
+  if (typeof r?.message === "string" && r.message) return r.message;
+  if (e instanceof Error && e.message) return e.message;
+  if (typeof r?.code === "string" && r.code) return r.code;
+  return "The request failed.";
 }
 
 /** The host refused because a bound was reached (`limit_reached`), directly or relayed by the hub (`upstream`). */
