@@ -5,7 +5,7 @@ import { useApi } from "../../state";
 import { Button, Dialog, Icon, Skeleton } from "../../ui";
 import { toast } from "../../ui/toast";
 import { b64ToBytes, bytesToB64, formatBytes, kindOf, readTarget, type Kind, type Loaded } from "./fetch";
-import { closePreview, usePreview, type PreviewRequest } from "./preview";
+import { closePreview, openPreview, usePreview, type PreviewRequest } from "./preview";
 import { dirnameOf, resolveHtmlResources, type Resource } from "./htmlResources";
 import { htmlPreviewDoc, previewCsp } from "./sanitize";
 import "./media.css";
@@ -226,6 +226,30 @@ export function PreviewHost() {
     };
   }, [req, api, state.meta?.path]);
 
+  const gallery = req?.gallery ?? null;
+  const stepTo = (i: number) => {
+    if (!req || !gallery || i < 0 || i >= gallery.items.length) return;
+    const it = gallery.items[i];
+    openPreview({ ...req, target: it.target, name: it.name, mime: it.mime ?? null, size: it.size ?? null, gallery: { items: gallery.items, index: i } });
+  };
+  // Left and right step through a message's images; nothing else in the viewer takes the arrows.
+  const stepRef = useRef((d: number) => stepTo((gallery?.index ?? 0) + d));
+  stepRef.current = (d: number) => stepTo((gallery?.index ?? 0) + d);
+  const galleryOn = !!gallery && gallery.items.length > 1;
+  useEffect(() => {
+    if (!galleryOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      e.preventDefault();
+      stepRef.current(e.key === "ArrowLeft" ? -1 : 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [galleryOn]);
+
   if (!req) return null;
   const meta = state.meta;
   const download = async (open: boolean) => {
@@ -249,8 +273,21 @@ export function PreviewHost() {
   };
   const nativeAction = (f: (p: string, distro?: string | null) => Promise<unknown>, what: string) => () =>
     meta && f(meta.path, req.distro).catch((e: unknown) => toast({ tone: "err", title: `Could not ${what}`, detail: (e as { message?: string })?.message ?? String(e) }));
+  const index = gallery?.index ?? 0;
+  const count = gallery?.items.length ?? 0;
   const footer = (
     <>
+      {gallery && count > 1 ? (
+        <span className="pv-gallery" role="group" aria-label="Images in this message">
+          <button type="button" className="btn sm" aria-label="Previous image" disabled={index === 0} onClick={() => stepTo(index - 1)}>
+            <Icon name="chevr" size="xs" className="pv-prev" />
+          </button>
+          <span className="faint fs12" data-testid="preview-count">{index + 1} / {count}</span>
+          <button type="button" className="btn sm" aria-label="Next image" disabled={index >= count - 1} onClick={() => stepTo(index + 1)}>
+            <Icon name="chevr" size="xs" />
+          </button>
+        </span>
+      ) : null}
       {meta ? <span className="faint fs12 pv-meta" title={meta.path}>{meta.mime} · {formatBytes(meta.size)}{state.data?.truncated ? ` · showing the first ${formatBytes(state.data.bytes.length)}` : ""}</span> : null}
       <span className="sp" />
       {req.localFiles ? (

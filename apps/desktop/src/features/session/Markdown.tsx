@@ -79,7 +79,8 @@ export function isLocalImagePath(src: string): boolean {
 /** An image in an agent's message: a path is read through the session's files, a URL is shown as written. */
 function ChatImage({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
   if (src && isLocalImagePath(src)) return <LocalImage path={src} alt={alt ?? ""} />;
-  return <img src={src} alt={alt} title={title} />;
+  // Shown as written (not fetched by the app), in the same bounded box as a thumbnail.
+  return <img className="media-thumb-fit" src={src} alt={alt} title={title} />;
 }
 
 const COMMON: Components = {

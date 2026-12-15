@@ -3,7 +3,7 @@ import type { Attachment, ContentPart, HostId, SessionId } from "../../bridge/wi
 import { useApi } from "../../state";
 import { Icon } from "../../ui";
 import { baseName, formatBytes, loadCached, targetOf, type Target } from "./fetch";
-import { openPreview } from "./preview";
+import { openPreview, type PreviewItem } from "./preview";
 
 /** Which session the media in a transcript belongs to (reads go to its host). */
 export interface MediaScope {
@@ -64,21 +64,37 @@ function useNearViewport<T extends Element>(): [React.RefObject<T>, boolean] {
   return [ref, near];
 }
 
-/** An inline image: a lazily loaded, size-capped thumbnail that opens the lightbox. */
-export function MediaImage({ target, mime, alt, width, height, size }: { target: Target; mime: string; alt: string; width?: number | null; height?: number | null; size?: number | null }) {
+/** The thumbnail box: the largest size that fits the bounds at the image's aspect (the bounds when it is unknown). */
+export const THUMB_MAX_W = 240;
+export const THUMB_MAX_H = 160;
+export function thumbBox(width?: number | null, height?: number | null): { width: number; height: number } {
+  if (!width || !height) return { width: THUMB_MAX_W, height: THUMB_MAX_H };
+  const scale = Math.min(THUMB_MAX_W / width, THUMB_MAX_H / height);
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
+/** Where a message's images sit in its gallery (the viewer steps through them with the arrows). */
+export interface Gallery {
+  items: PreviewItem[];
+  index: number;
+}
+
+/** An inline image: a lazily loaded thumbnail in a bounded box that opens the viewer. */
+export function MediaImage({ target, mime, alt, width, height, size, gallery }: { target: Target; mime: string; alt: string; width?: number | null; height?: number | null; size?: number | null; gallery?: Gallery }) {
   const scope = useMediaScope();
   const [ref, near] = useNearViewport<HTMLButtonElement>();
   const { url, error } = useObjectUrl(target, mime, near);
-  const ratio = width && height ? `${width} / ${height}` : undefined;
+  const box = thumbBox(width, height);
   return (
     <button
       ref={ref}
       type="button"
-      className="media-thumb plainbtn"
+      className="media-thumb media-thumb-fit plainbtn"
       data-testid="media-image"
-      style={ratio ? { aspectRatio: ratio } : undefined}
+      style={{ width: box.width, height: box.height }}
       title={`${alt}${width && height ? ` · ${width}×${height}` : ""}${size ? ` · ${formatBytes(size)}` : ""}`}
-      onClick={() => scope && openPreview({ ...scope, target, name: alt, mime, size: size ?? null })}
+      aria-label={alt}
+      onClick={() => scope && openPreview({ ...scope, target, name: alt, mime, size: size ?? null, gallery: gallery ?? null })}
     >
       {url ? <img src={url} alt={alt} loading="lazy" decoding="async" draggable={false} /> : error ? <span className="media-err fs12">Image unavailable: {error}</span> : <span className="media-ph" aria-label={`Loading ${alt}`} />}
     </button>
@@ -95,9 +111,15 @@ export function LocalImage({ path, alt }: { path: string; alt: string }) {
   const scope = useMediaScope();
   const { url, error } = useObjectUrl(scope ? { path } : null, undefined, !!scope);
   const name = baseName(path);
-  if (url) return <img src={url} alt={alt} loading="lazy" decoding="async" draggable={false} data-testid="local-image" />;
+  const box = thumbBox(null, null);
+  if (url)
+    return (
+      <button type="button" className="media-thumb media-thumb-fit plainbtn" style={{ width: box.width, height: box.height }} aria-label={alt || name} onClick={() => scope && openPreview({ ...scope, target: { path }, name: alt || name, mime: null, size: null })}>
+        <img src={url} alt={alt} loading="lazy" decoding="async" draggable={false} data-testid="local-image" />
+      </button>
+    );
   if (!scope || error) return <span className="media-err fs12" data-testid="local-image-missing" title={error ?? path}>image not available: {name}</span>;
-  return <span className="media-ph" aria-label={`Loading ${name}`} data-testid="local-image-loading" />;
+  return <span className="media-ph media-thumb-fit" style={{ width: box.width, height: box.height }} aria-label={`Loading ${name}`} data-testid="local-image-loading" />;
 }
 
 const fileIcon = (mime?: string | null) => (mime?.startsWith("image/") ? "eye" : "file");
@@ -126,6 +148,16 @@ export function FileChip({ target, name, mime, size, note, onRemove, testId = "f
 /** Images inline, every other part as a file chip; text parts as plain text. */
 export function PartsView({ parts }: { parts: ContentPart[] }) {
   if (!parts.length) return null;
+  // The loadable images of this message, in order: each thumbnail's viewer steps through them.
+  const images: PreviewItem[] = [];
+  const slot = new Map<number, number>();
+  parts.forEach((p, i) => {
+    const t = p.type === "image" ? targetOf(p.source) : null;
+    if (p.type !== "image" || !t) return;
+    const alt = p.alt ?? (p.source.source === "path" ? baseName(p.source.path) : "image");
+    slot.set(i, images.length);
+    images.push({ target: t, name: alt, mime: p.mime, size: p.source.source === "blob" ? p.source.size : null });
+  });
   return (
     <div className="parts" data-testid="parts">
       {parts.map((p, i) => {
@@ -136,7 +168,7 @@ export function PartsView({ parts }: { parts: ContentPart[] }) {
         const size = p.source.source === "blob" ? p.source.size : null;
         if (p.type === "image") {
           const alt = p.alt ?? (p.source.source === "path" ? baseName(p.source.path) : "image");
-          if (t) return <MediaImage key={i} target={t} mime={p.mime} alt={alt} width={p.width} height={p.height} size={size} />;
+          if (t) return <MediaImage key={i} target={t} mime={p.mime} alt={alt} width={p.width} height={p.height} size={size} gallery={{ items: images, index: slot.get(i) ?? 0 }} />;
           return <span key={i} className="fchip faint" title={p.source.source === "url" ? p.source.url : undefined}><Icon name="eye" size="xs" /> {alt} (remote image, not loaded)</span>;
         }
         const name = p.name ?? (p.source.source === "path" ? baseName(p.source.path) : p.uri ? baseName(p.uri) : "file");
@@ -150,11 +182,14 @@ export function PartsView({ parts }: { parts: ContentPart[] }) {
 /** A user's attachments as sent: images as thumbnails, other files as chips. */
 export function AttachmentsView({ attachments }: { attachments: Attachment[] }) {
   if (!attachments.length) return null;
+  const isImage = (a: Attachment) => a.mime.startsWith("image/") && a.mime !== "image/svg+xml";
+  const images: PreviewItem[] = attachments.filter(isImage).map((a) => ({ target: { path: a.path }, name: a.name, mime: a.mime, size: a.size }));
+  let k = 0;
   return (
     <div className="parts" data-testid="sent-attachments">
       {attachments.map((a, i) =>
-        a.mime.startsWith("image/") && a.mime !== "image/svg+xml" ? (
-          <MediaImage key={i} target={{ path: a.path }} mime={a.mime} alt={a.name} size={a.size} />
+        isImage(a) ? (
+          <MediaImage key={i} target={{ path: a.path }} mime={a.mime} alt={a.name} size={a.size} gallery={{ items: images, index: k++ }} />
         ) : (
           <FileChip key={i} target={{ path: a.path }} name={a.name} mime={a.mime} size={a.size} />
         ),
