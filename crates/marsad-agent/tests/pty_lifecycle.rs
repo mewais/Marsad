@@ -1,6 +1,6 @@
-//! A terminal's lifetime, against a real daemon and real shells: a session has one terminal
-//! that clients open (idempotently) and detach from; it ends only when its shell exits, when it
-//! is closed, when its session is deleted or when the daemon stops. Shell processes are
+//! A terminal's lifetime, against a real daemon and real shells: a session has terminals (tabs)
+//! that clients open (idempotently) or start anew, and detach from; each ends only when its shell
+//! exits, when it is closed, when its session is deleted or when the daemon stops. Shell processes are
 //! identified by the PID the shell itself reports (`$$`) and found gone with `kill -0`, after the
 //! host's own signal that it reaped them (the reply of `pty.close`, the `exited` event, the
 //! daemon's exit): never by searching processes and never by waiting a while.
@@ -30,6 +30,15 @@ fn req(target: GitTarget) -> PtyStartRequest {
         cols: 80,
         rows: 24,
         shell: Some(SH.into()),
+        new: false,
+    }
+}
+
+/// `req`, starting another terminal for the session (`new`).
+fn req_new(target: GitTarget) -> PtyStartRequest {
+    PtyStartRequest {
+        new: true,
+        ..req(target)
     }
 }
 
@@ -361,18 +370,31 @@ async fn a_shell_that_exits_stays_readable_until_replaced_or_closed() {
         Ok(Some(Err(_)))
     ));
 
-    // Opening the session's terminal again replaces the exited one: one slot.
+    // Opening the session's terminal does not bring the exited one back: there is no live one,
+    // so a new one starts beside it, and the exited entry stays listed until it is closed.
     let fresh = open(&c, target()).await;
     assert!(fresh.created && fresh.pty.id != info.id && !fresh.pty.exited);
     let listed = c.pty_list(None).await.unwrap();
     assert_eq!(
         listed.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
-        [fresh.pty.id.as_str()]
+        [info.id.as_str(), fresh.pty.id.as_str()]
     );
+    assert!(listed[0].exited && !listed[1].exited);
+    // Closing the exited one removes only it; closing it again is refused.
+    c.pty_close(None, &info.id).await.unwrap();
     assert!(matches!(
         marsad(c.pty_close(None, &info.id).await.unwrap_err()),
         MarsadError::NotFound { .. }
     ));
+    assert_eq!(
+        c.pty_list(None)
+            .await
+            .unwrap()
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        [fresh.pty.id.as_str()]
+    );
     // An exited entry is also gone when it is closed.
     let mut out = c.pty_output(None, &fresh.pty.id, None);
     c.pty_input(None, &fresh.pty.id, "exit 0\n").await.unwrap();
@@ -380,6 +402,156 @@ async fn a_shell_that_exits_stays_readable_until_replaced_or_closed() {
     c.pty_close(None, &fresh.pty.id).await.unwrap();
     assert!(c.pty_list(None).await.unwrap().is_empty());
     end_own_daemon(daemon).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_holds_several_terminals_and_opening_returns_the_oldest_live_one() {
+    let d = TempDir::new();
+    let data = d.path().join("d");
+    let daemon = own_daemon(&data).await;
+    let c = client_of(&data);
+    let id = session(&c, &d, &d.path().join("w")).await;
+    let target = || GitTarget::session(id.clone());
+
+    let first = open(&c, target()).await.pty;
+    let second = c.pty_start(None, req_new(target())).await.unwrap();
+    assert!(second.created, "{second:?}");
+    assert!(second.pty.id != first.id && !second.pty.exited);
+    assert_eq!(second.pty.session.as_deref(), Some(id.as_str()));
+
+    // Opening without `new` is the oldest live terminal, not the newest.
+    let again = open(&c, target()).await;
+    assert!(!again.created && again.pty.id == first.id);
+    let listed = c.pty_list(None).await.unwrap();
+    assert_eq!(
+        listed.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        [first.id.as_str(), second.pty.id.as_str()],
+        "listed in the order they were started"
+    );
+    assert!(listed[0].created_at_ms <= listed[1].created_at_ms);
+
+    // Once the oldest has exited, opening gives the next live one.
+    let mut out = c.pty_output(None, &first.id, None);
+    c.pty_input(None, &first.id, "exit 0\n").await.unwrap();
+    assert_eq!(exits(&mut out).await.1, Some(0));
+    let next = open(&c, target()).await;
+    assert!(!next.created && next.pty.id == second.pty.id);
+    end_own_daemon(daemon).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_refuses_a_ninth_terminal_and_exited_ones_count_toward_the_cap() {
+    let d = TempDir::new();
+    let data = d.path().join("d");
+    let daemon = own_daemon(&data).await;
+    let c = client_of(&data);
+    let id = session(&c, &d, &d.path().join("w")).await;
+    let target = || GitTarget::session(id.clone());
+
+    let first = open(&c, target()).await.pty;
+    for _ in 1..marsad_proto::pty::MAX_SESSION_TERMINALS {
+        assert!(c.pty_start(None, req_new(target())).await.unwrap().created);
+    }
+    assert_eq!(
+        c.pty_list(None).await.unwrap().len(),
+        marsad_proto::pty::MAX_SESSION_TERMINALS
+    );
+    let refused = marsad(c.pty_start(None, req_new(target())).await.unwrap_err());
+    assert!(
+        matches!(refused, MarsadError::LimitReached { .. }),
+        "{refused:?}"
+    );
+
+    // The oldest exits: it still holds its slot in the cap.
+    let mut out = c.pty_output(None, &first.id, None);
+    c.pty_input(None, &first.id, "exit 0\n").await.unwrap();
+    assert_eq!(exits(&mut out).await.1, Some(0));
+    assert!(matches!(
+        marsad(c.pty_start(None, req_new(target())).await.unwrap_err()),
+        MarsadError::LimitReached { .. }
+    ));
+
+    // Closing it makes room for one more.
+    c.pty_close(None, &first.id).await.unwrap();
+    assert!(c.pty_start(None, req_new(target())).await.unwrap().created);
+    assert!(matches!(
+        marsad(c.pty_start(None, req_new(target())).await.unwrap_err()),
+        MarsadError::LimitReached { .. }
+    ));
+    end_own_daemon(daemon).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_session_closes_all_its_terminals() {
+    let d = TempDir::new();
+    let data = d.path().join("d");
+    let daemon = own_daemon(&data).await;
+    let c = client_of(&data);
+    let id = session(&c, &d, &d.path().join("w")).await;
+    let rt = c.runtime(None);
+    let one = open(&c, GitTarget::session(id.clone())).await.pty;
+    let two = c
+        .pty_start(None, req_new(GitTarget::session(id.clone())))
+        .await
+        .unwrap()
+        .pty;
+    let pids = [shell_pid(&c, &one).await, shell_pid(&c, &two).await];
+    assert!(pids.iter().all(|p| alive(*p)));
+    let mut out_one = attached(&c, &one).await;
+    let mut out_two = attached(&c, &two).await;
+
+    rt.delete(&id).await.unwrap();
+    assert!(exits(&mut out_one).await.1.is_some());
+    assert!(exits(&mut out_two).await.1.is_some());
+    for pid in pids {
+        assert!(!alive(pid), "shell {pid} outlived its session");
+    }
+    assert!(c.pty_list(None).await.unwrap().is_empty());
+    end_own_daemon(daemon).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_terminal_has_its_term_colorterm_and_a_utf8_locale() {
+    let d = TempDir::new();
+    let data = d.path().join("d");
+    let daemon = own_daemon(&data).await;
+    let c = client_of(&data);
+    let info = c
+        .pty_start(None, req(GitTarget::cwd(d.path().to_string_lossy())))
+        .await
+        .unwrap()
+        .pty;
+    let mut out = c.pty_output(None, &info.id, None);
+    c.pty_input(
+        None,
+        &info.id,
+        "printf 'env=%s/%s/%s\\n' \"$TERM\" \"$COLORTERM\" \"${LC_ALL:-${LC_CTYPE:-$LANG}}\"\n",
+    )
+    .await
+    .unwrap();
+    let (text, _) = read_until(&mut out, |t| printed(t, "env=").is_some()).await;
+    let line = printed(&text, "env=").unwrap();
+    let fields: Vec<&str> = line.split('/').collect();
+    assert_eq!(fields[0], "xterm-256color", "{line}");
+    assert_eq!(fields[1], "truecolor", "{line}");
+    let locale = fields[2].to_ascii_uppercase();
+    assert!(
+        locale.contains("UTF-8") || locale.contains("UTF8"),
+        "the terminal's locale is UTF-8: {line}"
+    );
+    end_own_daemon(daemon).await;
+}
+
+/// The value the shell printed after `tag`, from a complete line. The typed command holds the
+/// same tag but a `%` or `$` where the value would be, so it never matches; output that follows
+/// terminal escapes on its line still does.
+fn printed(text: &str, tag: &str) -> Option<String> {
+    text.match_indices(tag).find_map(|(i, _)| {
+        let rest = &text[i + tag.len()..];
+        let end = rest.find('\n')?;
+        let value = rest[..end].trim_end_matches('\r');
+        (!value.is_empty() && !value.contains(['%', '$', '\'', '"'])).then(|| value.to_string())
+    })
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

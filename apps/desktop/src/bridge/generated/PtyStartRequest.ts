@@ -3,13 +3,20 @@ import type { GitTarget } from "./GitTarget";
 
 /**
  * `pty.start`. `target` names the working directory like a git request. For a session target
- * this is "open the session's terminal": a live one is returned as it is (`cols`, `rows` and
- * `shell` then change nothing; send `pty.resize`), an exited one is replaced by a new shell,
- * and a missing one is started. A directory target always starts a new terminal (the host
- * allows a bounded number of them; the refusal is the `limit_reached` error).
+ * without `new`, this is "open the session's terminal": its oldest live terminal is returned as
+ * it is (`cols`, `rows` and `shell` then change nothing; send `pty.resize`), and one is started
+ * only when it has none. With `new`, another terminal is always started (`limit_reached` beyond
+ * `MAX_SESSION_TERMINALS`, 8). A directory target always starts a new terminal (the host allows a
+ * bounded number of them; the refusal is the `limit_reached` error); `new` changes nothing there.
  */
 export type PtyStartRequest = { target: GitTarget, cols: number, rows: number, 
 /**
- * Shell to run (`None` = the user's shell: `$SHELL`, else `/bin/sh`; `cmd.exe` on Windows).
+ * Shell to run (`None` = the user's shell: the `SHELL` of the host, else `/bin/sh`;
+ * `COMSPEC`, else `cmd.exe`, on Windows).
  */
-shell?: string | null, };
+shell?: string | null, 
+/**
+ * Start another terminal for the session even when it has one (a new tab), instead of
+ * returning its oldest live terminal.
+ */
+new: boolean, };

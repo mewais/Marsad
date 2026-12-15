@@ -13,10 +13,15 @@ session?: string | null, cols: number, rows: number,
  */
 offset: number, 
 /**
- * The shell has exited. The entry stays readable until it is closed or replaced.
+ * The shell has exited. The entry stays readable until it is closed.
  */
 exited: boolean, 
 /**
  * The shell's exit status once it has exited, when the host could read it.
  */
-exit_code?: number | null, };
+exit_code?: number | null, 
+/**
+ * When the terminal was started, in milliseconds since the Unix epoch. A session's terminals
+ * are listed oldest first by this (the tabs' order).
+ */
+created_at_ms: number, };

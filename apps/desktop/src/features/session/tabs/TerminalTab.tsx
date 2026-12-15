@@ -80,7 +80,7 @@ export function TerminalTab({ sessionKey }: { sessionKey: string }) {
         if (!info) {
           setState({ kind: "starting" });
           // Not closed when this tab is left meanwhile: it is the session's terminal, and the next visit attaches to it.
-          info = (await api.pty.start(host, { target: { session: id }, cols: START_COLS, rows: START_ROWS })).pty;
+          info = (await api.pty.start(host, { target: { session: id }, cols: START_COLS, rows: START_ROWS, new: false })).pty;
           if (disposed) return;
         }
         const t = info;

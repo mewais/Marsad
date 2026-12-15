@@ -3,29 +3,40 @@
 //!
 //! # Who owns a terminal, and when it ends
 //!
-//! A terminal belongs to the daemon of its host, and a session has at most ONE: it is identified
-//! by the session. `start` for a session that already has a live terminal returns that terminal
-//! (`created: false`); clients attach to it with `pty.output:<id>` and detach by unsubscribing,
-//! which touches nothing here. The shell is the user's, not the agent's: it keeps running while
-//! the session is ended (agent process gone, session kept). A terminal ends when
+//! A terminal belongs to the daemon of its host. A session may have several (tabs), each
+//! identified by its id and listed in the order it was started. `start` without `new` returns the
+//! session's oldest live terminal (`created: false`) and starts one only when it has none;
+//! `start` with `new` always starts another, refused beyond [`MAX_SESSION_TERMINALS`] per session
+//! with `limit_reached`. Clients attach to a terminal with `pty.output:<id>` and detach by
+//! unsubscribing, which touches nothing here. The shell is the user's, not the agent's: it keeps
+//! running while the session is ended (agent process gone, session kept). A terminal ends when
 //!
 //! 1. its shell exits (the user typed `exit`, it crashed): the entry then stays, readable (the
 //!    scrollback, the exit status, and an `exited` event at the end of its stream, replayed to
-//!    any later subscriber), until it is closed or replaced by a new terminal for that session
-//!    (`start` on an exited slot). So a session holds at most one entry, live or exited;
+//!    any later subscriber), until it is closed. It still counts toward the session's cap, and
+//!    `start` without `new` does not return it;
 //! 2. a client closes it (`close`): the entry leaves the table, the shell is hung up as closing
 //!    a terminal window does (and killed, with what runs in the foreground, if it ignores that),
 //!    and the call returns once the shell has been reaped. What a shell ran in the background
 //!    and set to ignore hang-ups is not tracked, as with any terminal;
 //! 3. its session is deleted: [`Ptys::follow_sessions`] reads the runtime's session feed (the
-//!    `Removed` event, and a reconciliation against the manager after a `Reset`) and closes it;
+//!    `Removed` event, and a reconciliation against the manager after a `Reset`) and closes all
+//!    of the session's terminals;
 //! 4. the daemon shuts down ([`Ptys::shutdown`]): every shell is ended and reaped before the
 //!    daemon exits.
 //!
 //! Terminals started for a directory instead of a session have no owner but their creator:
-//! there is no slot, each `start` makes a new one (live or exited, until closed), and the host
-//! refuses the start beyond [`MAX_DIRECTORY_TERMINALS`] with `limit_reached`. Only tests and
-//! other clients use them; the desktop app opens session terminals.
+//! each `start` makes a new one (live or exited, until closed), and the host refuses the start
+//! beyond [`MAX_DIRECTORY_TERMINALS`] with `limit_reached`. Only tests and other clients use
+//! them; the desktop app opens session terminals.
+//!
+//! # Environment and shell
+//!
+//! A shell starts from the host's base environment (the user's login environment, see
+//! `wasit_process::base_env`), not the daemon's own. The terminal adds what makes it one:
+//! `TERM=xterm-256color`, `COLORTERM=truecolor`, and `LANG=C.UTF-8` when no locale is set at all
+//! (a shell without one prints non-ASCII text as escapes). The shell is started as given, or as the
+//! user's `SHELL` (see [`default_shell`]).
 //!
 //! # Mechanics
 //!
@@ -37,14 +48,15 @@
 //! output drained, under that same lock, as the final event of every stream.
 
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use futures::stream::StreamExt;
-use marsad_proto::pty::{PtyEvent, PtyInfo, PtyStarted};
+use marsad_proto::pty::{PtyEvent, PtyInfo, PtyStarted, MAX_SESSION_TERMINALS};
 use marsad_proto::MarsadError;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tokio::sync::{broadcast, mpsc, watch};
@@ -94,6 +106,10 @@ struct Pty {
     id: String,
     cwd: String,
     session: Option<String>,
+    /// Wall-clock start time, ms since the Unix epoch (what the wire reports).
+    created_at_ms: u64,
+    /// Start order within this daemon: breaks ties of `created_at_ms`.
+    seq: u64,
     size: Mutex<(u16, u16)>,
     scroll: Mutex<Scroll>,
     live: broadcast::Sender<Live>,
@@ -122,7 +138,13 @@ impl Pty {
             offset: s.end(),
             exited: s.exited.is_some(),
             exit_code: s.exited.flatten(),
+            created_at_ms: self.created_at_ms,
         }
+    }
+
+    /// The order terminals are listed in: when they were started.
+    fn order(&self) -> (u64, u64) {
+        (self.created_at_ms, self.seq)
     }
 
     fn is_live(&self) -> bool {
@@ -190,24 +212,43 @@ struct Table {
 }
 
 impl Table {
-    fn of_session(&self, session: &str) -> Option<Arc<Pty>> {
-        self.by_id
+    /// The terminals of `session`, oldest first.
+    fn of_session(&self, session: &str) -> Vec<Arc<Pty>> {
+        let mut v: Vec<Arc<Pty>> = self
+            .by_id
             .values()
-            .find(|p| p.session.as_deref() == Some(session))
+            .filter(|p| p.session.as_deref() == Some(session))
             .cloned()
+            .collect();
+        v.sort_by_key(|p| p.order());
+        v
+    }
+
+    /// The session's oldest live terminal, if it has one.
+    fn oldest_live(&self, session: &str) -> Option<Arc<Pty>> {
+        self.of_session(session).into_iter().find(|p| p.is_live())
     }
 
     fn directory_terminals(&self) -> usize {
         self.by_id.values().filter(|p| p.session.is_none()).count()
+    }
+
+    /// Every terminal, in the order they were started.
+    fn in_order(&self) -> Vec<Arc<Pty>> {
+        let mut v: Vec<Arc<Pty>> = self.by_id.values().cloned().collect();
+        v.sort_by_key(|p| p.order());
+        v
     }
 }
 
 #[derive(Default)]
 struct Inner {
     table: Mutex<Table>,
-    /// Held across a whole `start`: the slot and cap decisions and the insertion are one step,
-    /// so two opens of a session's terminal never start two shells.
+    /// Held across a whole `start`: the cap decisions and the insertion are one step, so two
+    /// opens of a session's terminal never start two shells.
     starting: tokio::sync::Mutex<()>,
+    /// The next start order (see [`Pty::seq`]).
+    next_seq: std::sync::atomic::AtomicU64,
 }
 
 /// All terminals of this daemon. Cheap to clone.
@@ -234,6 +275,22 @@ fn default_shell() -> String {
     }
 }
 
+/// The variables a terminal adds to its shell's environment. `lookup` reads the variables the
+/// shell will inherit (the base environment).
+///
+/// `LANG` is set only when no locale is configured at all: a user's `LC_*` or `LANG` is theirs
+/// to choose, and a shell with no UTF-8 locale mangles non-ASCII output.
+fn terminal_env(cmd: &mut CommandBuilder, lookup: impl Fn(&str) -> Option<OsString>) {
+    cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    let locale_set = ["LANG", "LC_ALL", "LC_CTYPE"]
+        .iter()
+        .any(|k| lookup(k).is_some());
+    if !locale_set {
+        cmd.env("LANG", "C.UTF-8");
+    }
+}
+
 fn new_id() -> String {
     const A: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
     (0..10).map(|_| A[fastrand::usize(..32)] as char).collect()
@@ -254,18 +311,22 @@ impl Ptys {
             .ok_or_else(|| not_found(id))
     }
 
+    /// Every terminal of this host, in the order they were started (a session's terminals are
+    /// its tabs, in that order).
     pub fn list(&self) -> Vec<PtyInfo> {
-        let mut v: Vec<PtyInfo> = lock(&self.inner.table)
-            .by_id
-            .values()
+        lock(&self.inner.table)
+            .in_order()
+            .iter()
             .map(|p| p.info())
-            .collect();
-        v.sort_by(|a, b| a.id.cmp(&b.id));
-        v
+            .collect()
     }
 
-    /// The terminal of `session`, or a new shell in `cwd` when it has none live (an exited one
-    /// is replaced). Without a session, always a new shell, within the cap.
+    /// The terminal of `session` (or, without one, a new shell in `cwd`).
+    ///
+    /// With a session and not `new`: its oldest live terminal, or a new shell when it has none.
+    /// With `new`: a new shell, refused with `limit_reached` beyond [`MAX_SESSION_TERMINALS`]
+    /// terminals (exited ones included) for the session. Without a session: a new shell, within
+    /// [`MAX_DIRECTORY_TERMINALS`].
     pub async fn start(
         &self,
         cwd: &Path,
@@ -273,6 +334,7 @@ impl Ptys {
         cols: u16,
         rows: u16,
         shell: Option<String>,
+        new: bool,
     ) -> Result<PtyStarted, MarsadError> {
         if cols == 0 || rows == 0 {
             return Err(MarsadError::invalid("cols and rows must be positive"));
@@ -284,14 +346,23 @@ impl Ptys {
                 return Err(MarsadError::io("the daemon is shutting down"));
             }
             match &session {
-                Some(s) => {
-                    if let Some(p) = t.of_session(s).filter(|p| p.is_live()) {
+                Some(s) if !new => {
+                    if let Some(p) = t.oldest_live(s) {
                         return Ok(PtyStarted {
                             pty: p.info(),
                             created: false,
                         });
                     }
                 }
+                Some(s) if t.of_session(s).len() >= MAX_SESSION_TERMINALS => {
+                    return Err(MarsadError::LimitReached {
+                        message: format!(
+                            "this session already has {MAX_SESSION_TERMINALS} terminals; \
+                             close one first"
+                        ),
+                    });
+                }
+                Some(_) => {}
                 None if t.directory_terminals() >= MAX_DIRECTORY_TERMINALS => {
                     return Err(MarsadError::LimitReached {
                         message: format!(
@@ -320,11 +391,6 @@ impl Ptys {
             // Hung up like any other; reaped by its wait thread.
             pty.hang_up();
             return Err(MarsadError::io("the daemon is shutting down"));
-        }
-        // The slot's previous terminal, which is exited (a live one returned above), is
-        // replaced; nothing else of this session can be in the table (one start at a time).
-        if let Some(old) = pty.session.as_deref().and_then(|s| t.of_session(s)) {
-            t.by_id.remove(&old.id);
         }
         t.by_id.insert(pty.id.clone(), pty);
         Ok(PtyStarted {
@@ -367,7 +433,7 @@ impl Ptys {
                 }
             }
             cmd.cwd(&cwd2);
-            cmd.env("TERM", "xterm-256color");
+            terminal_env(&mut cmd, wasit_process::child_var);
             let child = pair
                 .slave
                 .spawn_command(cmd)
@@ -408,10 +474,21 @@ impl Ptys {
         let (master, mut child, reader, writer) = spawned;
         let id = new_id();
         let (input, input_rx) = mpsc::channel(INPUT_QUEUE);
+        let created_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u64::try_from(d.as_millis()).ok())
+            .unwrap_or(0);
+        let seq = self
+            .inner
+            .next_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let pty = Arc::new(Pty {
             id: id.clone(),
             cwd: cwd_s,
             session,
+            created_at_ms,
+            seq,
             size: Mutex::new((cols, rows)),
             scroll: Mutex::new(Scroll {
                 start: 0,
@@ -454,7 +531,7 @@ impl Ptys {
                 return Err(fail(
                     child,
                     MarsadError::io(format!("pty reader thread: {e}")),
-                ))
+                ));
             }
         };
         // The exit is the shell's, not the reader's EOF: a ConPTY keeps its output pipe open
@@ -542,22 +619,24 @@ impl Ptys {
         }
     }
 
-    /// Forget the terminal of `session`, if it has one, and end its shell in the background.
-    /// Needs the runtime.
+    /// Forget all terminals of `session` and end their shells in the background. Needs the
+    /// runtime.
     pub fn close_session(&self, session: &str) {
-        let p = {
+        let ps: Vec<Arc<Pty>> = {
             let mut t = lock(&self.inner.table);
-            let Some(p) = t.of_session(session) else {
-                return;
-            };
-            t.by_id.remove(&p.id);
-            p
-        };
-        tokio::spawn(async move {
-            if !p.end().await {
-                hub_events::pty_not_ended(&p.id);
+            let ps = t.of_session(session);
+            for p in &ps {
+                t.by_id.remove(&p.id);
             }
-        });
+            ps
+        };
+        for p in ps {
+            tokio::spawn(async move {
+                if !p.end().await {
+                    hub_events::pty_not_ended(&p.id);
+                }
+            });
+        }
     }
 
     /// Close the terminals of the sessions `alive` says no longer exist.
@@ -751,5 +830,47 @@ fn pump(p: &Pty, mut reader: Box<dyn Read + Send>) {
                 data: b64(&buf[..n]),
             },
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_of<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |k| {
+            vars.iter()
+                .find(|(name, _)| *name == k)
+                .map(|(_, v)| OsString::from(v))
+        }
+    }
+
+    fn lang_after(vars: &[(&str, &str)]) -> Option<String> {
+        // `CommandBuilder::new` copies the test process's environment; clear it so the result
+        // depends only on `vars`, not on the locale of the machine running the tests.
+        let mut cmd = CommandBuilder::new("true");
+        cmd.env_clear();
+        terminal_env(&mut cmd, env_of(vars));
+        cmd.get_env("LANG")
+            .map(|v| v.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn lang_is_utf8_only_when_no_locale_is_set() {
+        assert_eq!(lang_after(&[]).as_deref(), Some("C.UTF-8"));
+        assert_eq!(lang_after(&[("LANG", "de_DE.ISO-8859-1")]), None);
+        assert_eq!(lang_after(&[("LC_ALL", "fr_FR.UTF-8")]), None);
+        assert_eq!(lang_after(&[("LC_CTYPE", "POSIX")]), None);
+    }
+
+    #[test]
+    fn term_and_colorterm_are_always_set() {
+        let mut cmd = CommandBuilder::new("true");
+        terminal_env(
+            &mut cmd,
+            env_of(&[("TERM", "dumb"), ("COLORTERM", "24bit")]),
+        );
+        assert_eq!(cmd.get_env("TERM").unwrap(), "xterm-256color");
+        assert_eq!(cmd.get_env("COLORTERM").unwrap(), "truecolor");
     }
 }

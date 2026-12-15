@@ -161,7 +161,7 @@ impl Service for HostServices {
                     let (dir, session) = self.resolve(&r.target)?;
                     let started = self
                         .ptys
-                        .start(&dir, session.clone(), r.cols, r.rows, r.shell)
+                        .start(&dir, session.clone(), r.cols, r.rows, r.shell, r.new)
                         .await?;
                     // The session may have been deleted between resolving it and the terminal
                     // entering the table, after which no `Removed` event is coming for it: this

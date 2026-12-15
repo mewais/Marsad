@@ -192,6 +192,7 @@ async fn pty_echo_and_scrollback_replay() {
                 cols: 80,
                 rows: 24,
                 shell: Some(SHELL.into()),
+                new: false,
             },
         )
         .await

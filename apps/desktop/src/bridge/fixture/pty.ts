@@ -42,6 +42,8 @@ interface Term {
   start: number;
   data: Uint8Array;
   exit: { code: number | null } | null;
+  /** Start time, epoch milliseconds. */
+  created_at_ms: number;
   /** The line being typed. */
   line: string;
   subs: Set<Sub>;
@@ -73,7 +75,7 @@ export class FixturePtys {
   }
 
   private info(t: Term): PtyInfo {
-    return { id: t.id, cwd: t.cwd, session: t.session, cols: t.cols, rows: t.rows, offset: t.start + t.data.length, exited: t.exit != null, ...(t.exit?.code != null ? { exit_code: t.exit.code } : {}) };
+    return { id: t.id, cwd: t.cwd, session: t.session, cols: t.cols, rows: t.rows, offset: t.start + t.data.length, exited: t.exit != null, created_at_ms: t.created_at_ms, ...(t.exit?.code != null ? { exit_code: t.exit.code } : {}) };
   }
 
   list(host: HostId): PtyInfo[] {
@@ -92,7 +94,7 @@ export class FixturePtys {
       const message = `this host keeps at most ${MAX_DIRECTORY_TERMINALS} terminals that are not tied to a session; close one first`;
       throw err("limit_reached", `limit reached: ${message}`, { marsad_error: "limit_reached", message });
     }
-    const t: Term = { id: `pty${String(++this.n).padStart(6, "0")}`, host, cwd: target.cwd, session: target.session, cols: r.cols, rows: r.rows, start: 0, data: new Uint8Array(0), exit: null, line: "", subs: new Set(), input: [] };
+    const t: Term = { id: `pty${String(++this.n).padStart(6, "0")}`, host, cwd: target.cwd, session: target.session, cols: r.cols, rows: r.rows, start: 0, data: new Uint8Array(0), exit: null, created_at_ms: Date.now(), line: "", subs: new Set(), input: [] };
     this.terms.set(t.id, t);
     this.print(t, this.prompt(t));
     return { pty: this.info(t), created: true };

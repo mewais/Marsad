@@ -118,6 +118,7 @@ async fn terminal(
                 cols: 120,
                 rows: 24,
                 shell: Some("/bin/sh".into()),
+                new: false,
             },
         )
         .await

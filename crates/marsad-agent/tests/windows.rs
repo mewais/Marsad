@@ -148,6 +148,7 @@ async fn nothing_opens_a_console_window_from_a_consoleless_hub() {
                 cols: 80,
                 rows: 24,
                 shell: Some(fake().to_string_lossy().into_owned()),
+                new: false,
             },
         )
         .await
@@ -588,6 +589,7 @@ async fn terminal_prints(c: &MarsadClient, host: &HostId, cwd: &Path, cmd: &str,
                 cols: 120,
                 rows: 30,
                 shell: None,
+                new: false,
             },
         )
         .await
