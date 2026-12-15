@@ -2,6 +2,7 @@ import { render, waitFor } from "@testing-library/react";
 import { App } from "../src/App";
 import { FixtureBackend } from "../src/bridge/fixture/FixtureBackend";
 import { clearAllDrafts } from "../src/features/session/draft";
+import { clearAllTabMemory } from "../src/features/session/tabMemory";
 import { memoryHistory } from "../src/router";
 
 /** Fixture backend with no timers and no latency: deterministic. */
@@ -13,6 +14,8 @@ export function mountApp(path = "/inbox", backend = quietBackend()) {
   localStorage.clear();
   // Drafts are module state: a fresh app must not show a previous test's text in a composer.
   clearAllDrafts();
+  // Likewise the section each session was last on: a session opened with no section must start on Activity.
+  clearAllTabMemory();
   const history = memoryHistory(path);
   const utils = render(<App backend={backend} history={history} />);
   return { ...utils, backend, history };

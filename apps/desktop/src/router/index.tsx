@@ -31,7 +31,8 @@ export function memoryHistory(initial = "/inbox"): History {
 export type Route =
   | { name: "inbox" }
   /** `sub`: the call id of a subagent whose transcript is open (Activity only). */
-  | { name: "session"; host: string; id: string; tab: string; sub?: string }
+  /** `tab`: the section named in the address; absent when the address names none (the page then restores the session's last one). */
+  | { name: "session"; host: string; id: string; tab?: string; sub?: string }
   | { name: "workstreams"; q: Record<string, string> }
   | { name: "workstream"; id: string; q: Record<string, string> }
   | { name: "hosts"; q: Record<string, string> }
@@ -49,7 +50,7 @@ export function parseRoute(path: string): Route {
     case "session":
       if (seg[1] && seg[2]) {
         const q = new URLSearchParams(qs);
-        return { name: "session", host: decodeURIComponent(seg[1]), id: decodeURIComponent(seg[2]), tab: q.get("tab") ?? "activity", ...(q.get("sub") ? { sub: q.get("sub")! } : {}) };
+        return { name: "session", host: decodeURIComponent(seg[1]), id: decodeURIComponent(seg[2]), ...(q.get("tab") ? { tab: q.get("tab")! } : {}), ...(q.get("sub") ? { sub: q.get("sub")! } : {}) };
       }
       return { name: "notfound", path };
     case "workstreams":
@@ -69,10 +70,13 @@ export const workstreamPath = (id: string, q?: Record<string, string>) => `/work
 /** A host's page on the Hosts screen. */
 export const hostPath = (host: string) => `/hosts?h=${encodeURIComponent(host)}`;
 
-/** A session's address: a section of it (Activity when none), or a subagent's transcript (`sub`: its call id). */
+/**
+ * A session's address: a section of it, or a subagent's transcript (`sub`: its call id). No section names none, so the page
+ * opens the section the session was last on. Activity is named explicitly (`?tab=activity`) so that it is remembered too.
+ */
 export const sessionPath = (host: string, id: string, tab?: string, sub?: string) => {
   const q = new URLSearchParams();
-  if (tab && tab !== "activity") q.set("tab", tab);
+  if (tab) q.set("tab", tab);
   else if (sub) q.set("sub", sub);
   const qs = q.toString();
   return `/session/${encodeURIComponent(host)}/${encodeURIComponent(id)}${qs ? `?${qs}` : ""}`;

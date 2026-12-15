@@ -73,8 +73,9 @@ describe("the words in the transcript", () => {
 describe("a subagent's address", () => {
   it("names the session and the subagent, and reads back", () => {
     expect(sessionPath("x1", "abc", undefined, "toolu_1")).toBe("/session/x1/abc?sub=toolu_1");
-    expect(parseRoute("/session/x1/abc?sub=toolu_1")).toEqual({ name: "session", host: "x1", id: "abc", tab: "activity", sub: "toolu_1" });
-    expect(parseRoute("/session/x1/abc")).toEqual({ name: "session", host: "x1", id: "abc", tab: "activity" });
+    expect(parseRoute("/session/x1/abc?sub=toolu_1")).toEqual({ name: "session", host: "x1", id: "abc", sub: "toolu_1" });
+    // No section in the address: the page restores the session's last one (none is named here).
+    expect(parseRoute("/session/x1/abc")).toEqual({ name: "session", host: "x1", id: "abc" });
     expect(sessionPath("x1", "abc", "changes")).toBe("/session/x1/abc?tab=changes");
     expect(sessionPath("x1", "abc")).toBe("/session/x1/abc");
     // A subagent has no place in another section.

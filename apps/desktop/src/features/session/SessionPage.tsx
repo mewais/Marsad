@@ -26,6 +26,7 @@ import { ChangesTab } from "./tabs/ChangesTab";
 import { ConfigTab } from "./tabs/ConfigTab";
 import { SessionDiagnostics } from "../diagnostics/SessionDiagnostics";
 import { TerminalTab } from "./tabs/TerminalTab";
+import { rememberedTab, rememberTab } from "./tabMemory";
 import "./session.css";
 import "./tabs/tabs.css";
 
@@ -46,13 +47,24 @@ function gateSummary(kinds: string[]): string {
 /** Why a starting session is marked "Still starting…": the agent may just be slow, so the user is told what to do about it. */
 const STILL_STARTING_HINT = "No response from the agent yet — it may be loading a long conversation. Stop the session if it's stuck.";
 
-/** `sub`: the call id of the subagent whose transcript is open in Activity (instead of the session's own). */
-export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id: string; tab: string; sub?: string }) {
+/**
+ * `tab`: the section named in the address, if any. `sub`: the call id of the subagent whose transcript is open in Activity (instead
+ * of the session's own; a subagent has no sections, so it never reads or sets the session's section).
+ */
+export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id: string; tab?: string; sub?: string }) {
   // An address that names a section this version does not have (an old `?tab=usage` link, or Diagnostics with Developer mode off) opens the first one.
   const developer = useDeveloperMode();
   const tabs = developer ? [...TABS, DIAGNOSTICS_TAB] : TABS;
-  const tab = tabs.some((t) => t.id === tabParam) ? tabParam : "activity";
   const key = `${host}/${id}`;
+  const applies = (t: string | undefined): t is string => !!t && tabs.some((x) => x.id === t);
+  const remembered = rememberedTab(key);
+  // The address wins; without one the session's last section applies (a remembered one that no longer applies is Activity).
+  const tab = sub ? "activity" : tabParam !== undefined ? (applies(tabParam) ? tabParam : "activity") : applies(remembered) ? remembered : "activity";
+  // An explicit section in the address (a tab click, a deep link, a notification) becomes the one the session is remembered on.
+  const explicit = !sub && applies(tabParam) ? tabParam : undefined;
+  useEffect(() => {
+    if (explicit) rememberTab(key, explicit);
+  }, [key, explicit]);
   const v = useSessionView(key);
   const snap = useAppState((s) => s.sessions[key]);
   const hostLink = useHost(host);
@@ -106,7 +118,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
     when: () => !!snap && escapeInterrupts(snap, !!sub), run: () => { if (!interruptPending) void actions.interrupt(key); } });
   useShortcut({ id: "session-blur", keys: ["escape"], title: "Leave the text field you are typing in", group: "Session", allowInInput: true, priority: 1,
     when: () => isTyping(document.activeElement), run: () => (document.activeElement as HTMLElement | null)?.blur() });
-  useShortcut({ id: "session-back", keys: ["escape"], title: "Back to the Inbox, or from a subagent's transcript to the session (when no turn is running)", group: "Session", run: () => nav(sub && tab === "activity" ? sessionPath(host, id) : "/inbox") });
+  useShortcut({ id: "session-back", keys: ["escape"], title: "Back to the Inbox, or from a subagent's transcript to the session (when no turn is running)", group: "Session", run: () => nav(sub && tab === "activity" ? sessionPath(host, id, "activity") : "/inbox") });
   const endPending = usePending(endPendingKey(key)) === "pending";
 
   if (!snap || !v) {
@@ -230,7 +242,7 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
                 <h4>Waiting for you</h4>
                 <div className="jump">
                   {gates.map((pg) => (
-                    <a key={pg.gate.request_id} href={`#gate-${pg.gate.request_id}`} onClick={(e) => { e.preventDefault(); if (sub) nav(sessionPath(host, id)); else document.getElementById(`gate-${pg.gate.request_id}`)?.scrollIntoView({ block: "center" }); }}>
+                    <a key={pg.gate.request_id} href={`#gate-${pg.gate.request_id}`} onClick={(e) => { e.preventDefault(); if (sub) nav(sessionPath(host, id, "activity")); else document.getElementById(`gate-${pg.gate.request_id}`)?.scrollIntoView({ block: "center" }); }}>
                       <Icon name={pg.gate.gate_type === "permission" ? "shield" : pg.gate.gate_type === "handoff" ? "handoff" : pg.gate.gate_type === "spawn" ? "sparkle" : "needs"} size="sm" className="c-needs" />
                       {pg.gate.gate_type === "permission" ? permissionShort(pg.gate) : pg.gate.gate_type === "question" ? pg.gate.questions[0]?.header || "Question" : pg.gate.gate_type === "handoff" ? "Handoff" : pg.gate.gate_type === "spawn" ? `Start ${pg.gate.name}` : "Plan"}
                     </a>

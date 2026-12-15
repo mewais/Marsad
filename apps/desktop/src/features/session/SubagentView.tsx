@@ -24,7 +24,7 @@ export function SubagentView({ sessionKey, host, id, callId, snap, driver }: { s
   return (
     <>
       <div className="subbar" data-testid="subagent-bar">
-        <Link className="btn sm ghost" to={sessionPath(host, id)} data-testid="subagent-back"><Icon name="chev" size="xs" className="back" />Back to the session</Link>
+        <Link className="btn sm ghost" to={sessionPath(host, id, "activity")} data-testid="subagent-back"><Icon name="chev" size="xs" className="back" />Back to the session</Link>
         <Icon name="sub" size="sm" />
         <b>Subagent · {name}</b>
         {info?.description ? <span className="muted ell">“{info.description}”</span> : null}

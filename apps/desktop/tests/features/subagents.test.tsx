@@ -126,7 +126,7 @@ describe("Activity lists the subagents in the strip above the composer; selectin
     // The row it was opened from is marked.
     expect(within(screen.getByTestId("subagent-strip-list")).getAllByRole("link")[0]).toHaveAttribute("aria-current", "page");
     await user.click(screen.getByTestId("subagent-back"));
-    expect(history.store.get()).toBe(`/session/${s.host}/${s.id}`);
+    expect(history.store.get()).toBe(`/session/${s.host}/${s.id}?tab=activity`);
     expect(await screen.findByText(/All three are running/)).toBeInTheDocument();
     expect(screen.queryByText(/The billing module has webhook handlers/)).toBeNull();
     expect(screen.getByRole("textbox", { name: "Message" })).toBeInTheDocument();
@@ -148,7 +148,7 @@ describe("Activity lists the subagents in the strip above the composer; selectin
     const { s, history } = await open(backend, NAME, (x) => `/session/${x.host}/${x.id}?sub=c-bill`);
     expect(await screen.findByText(/The billing module has webhook handlers/)).toBeInTheDocument();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(history.store.get()).toBe(`/session/${s.host}/${s.id}`));
+    await waitFor(() => expect(history.store.get()).toBe(`/session/${s.host}/${s.id}?tab=activity`));
     await user.keyboard("{Escape}");
     await waitFor(() => expect(history.store.get()).toBe("/inbox"));
     expect(commands(backend)).toEqual([]);
