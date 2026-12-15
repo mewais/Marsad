@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button, ConfirmDialog, Icon, Kbd } from "../../ui";
 import { sessionKey } from "../../bridge/wire";
 import { Link, sessionPath, useNavigate } from "../../router";
-import { continuePendingKey, notContinuableWords, pinPendingKey, placementNodeLabel, reconnectPendingKey, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
+import { continuePendingKey, isElsewhere, notContinuableWords, pinPendingKey, placementNodeLabel, reconnectPendingKey, useActions, useHost, usePending, useReach, useSessionReach, useSessionView, type SessionView } from "../../state";
 
 /** Whether the session may be running on another machine that this one cannot see stopping (its owner's copy). */
 export const mayRunElsewhere = (v: Pick<SessionView, "placement">): boolean => v.placement === "elsewhere" || v.placement === "unknown_elsewhere";
@@ -80,16 +80,21 @@ export function ContinueButton({ view, why = false }: { view: SessionView; why?:
   );
 }
 
-/** Actions for a failed session: continue it, open its log, ask the agent to fix. */
+/**
+ * Actions for a failed session: continue it, open its log, ask the agent to fix. Only a session this node runs and owns can be
+ * prompted: one of another node (or one continued elsewhere) gets no Ask. Its placement actions (Continue here, Switch node)
+ * are the row's placement note, so they are not repeated here.
+ */
 export function FailedActions({ view }: { view: SessionView }) {
   const actions = useActions();
   const nav = useNavigate();
   const blocked = useSessionReach(view);
+  const controllable = !isElsewhere(view) && !view.moved;
   return (
     <>
-      <ContinueButton view={view} why />
+      {controllable ? <ContinueButton view={view} why /> : null}
       <Button size="sm" variant="ghost" icon="term" onClick={() => nav(sessionPath(view.host, view.id))}>Open log</Button>
-      <Button size="sm" variant="ghost" blocked={blocked} onClick={() => void actions.askToFix(view.key, view.line)}>Ask agent to fix</Button>
+      {controllable ? <Button size="sm" variant="ghost" blocked={blocked} onClick={() => void actions.askToFix(view.key, view.line)}>Ask agent to fix</Button> : null}
     </>
   );
 }

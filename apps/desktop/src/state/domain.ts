@@ -1,5 +1,5 @@
 import { permissionKind } from "../lib/gatewords";
-import type { DriverInventory, GitSummary, HostId, ModelInfo, MovedTo, NotContinuable, PendingGate, Placement, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
+import type { DriverInventory, ExitSummary, GitSummary, HostId, ModelInfo, MovedTo, NotContinuable, PendingGate, Placement, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
 import { sessionKey } from "../bridge/wire";
 import { basename } from "../lib/format";
 import { shownUsage } from "../lib/shownUsage";
@@ -143,9 +143,39 @@ export const phaseWord = (v: Pick<SessionView, "phase">, slowStart = false): str
 
 export const keyOf = (host: HostId, s: SessionSnapshot): SessionKey => sessionKey(host, s.id);
 
+/** The signals that end a CLI from outside (a daemon stop, a node shutdown, a logout), not by a fault in it, by number. */
+const TERMINATING_SIGNALS: Record<number, string> = { 1: "SIGHUP", 2: "SIGINT", 9: "SIGKILL", 15: "SIGTERM" };
+
+/**
+ * The terminating signal that ended a process, by its exit's name (`SIGTERM`): the explicit `signal`, else the 128+N code a
+ * shell or wrapper reports for a process killed by signal N. `undefined` for any other exit.
+ */
+export function terminatingSignal(exit: Pick<ExitSummary, "code" | "signal"> | null | undefined): string | undefined {
+  if (!exit) return undefined;
+  const n = exit.signal ?? (exit.code != null && exit.code > 128 ? exit.code - 128 : undefined);
+  return n != null ? TERMINATING_SIGNALS[n] : undefined;
+}
+
+/**
+ * A failed session whose CLI was only terminated by a signal: the runtime's reason names the exit it reports. Snapshots sealed
+ * before the runtime classified such exits still say "failed"; this reads them as the exit they are.
+ */
+function failedBySignal(s: SessionSnapshot): string | undefined {
+  if (s.phase.state !== "failed" || !s.exit) return undefined;
+  const reason = s.phase.reason;
+  const named = reason === `the CLI exited with code ${s.exit.code}` || reason === `the CLI was killed by signal ${s.exit.signal}`;
+  return named ? terminatingSignal(s.exit) : undefined;
+}
+
+/** The phase state a session shows: a termination by signal is an exit, not a failure. */
+export function shownPhaseState(s: SessionSnapshot): SessionSnapshot["phase"]["state"] {
+  return failedBySignal(s) ? "exited" : s.phase.state;
+}
+
 export function finishedAt(s: SessionSnapshot): number | undefined {
-  if (s.phase.state !== "idle" && s.phase.state !== "exited") return undefined;
-  return s.last_turn?.ended_at_ms ?? (s.phase.state === "exited" ? s.exit?.at_ms : undefined);
+  const state = shownPhaseState(s);
+  if (state !== "idle" && state !== "exited") return undefined;
+  return s.last_turn?.ended_at_ms ?? (state === "exited" ? s.exit?.at_ms : undefined);
 }
 
 /** A finished turn the human has not looked at yet (per `store.seen` markers). */
@@ -157,6 +187,8 @@ export function isUnseenFinish(s: SessionSnapshot, mark: SeenMark | undefined): 
 }
 
 export function sessionLine(s: SessionSnapshot): string {
+  const signal = failedBySignal(s) ?? (s.phase.state === "exited" ? terminatingSignal(s.exit) : undefined);
+  if (signal && shownPhaseState(s) === "exited") return `Terminated (${signal})`;
   switch (s.phase.state) {
     case "needs_you": {
       const g = s.pending_gates[0]?.gate;
@@ -208,7 +240,7 @@ const NO_GATES: PendingGate[] = [];
 function statusOf(s: SessionSnapshot, unseen: boolean, elsewhere: boolean): StatusKey {
   // Its phase is a placeholder: nothing is known of it, so it never groups with working or failing sessions.
   if (s.placement === "unknown_elsewhere") return "ended";
-  const status = phaseToStatus(s.phase.state, unseen);
+  const status = phaseToStatus(shownPhaseState(s), unseen);
   return elsewhere && status === "needs" ? "working" : status;
 }
 
@@ -224,7 +256,7 @@ export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | und
     id: s.id,
     name: sessionName(s),
     status: catchingUp && status === "needs" ? "working" : status,
-    phase: s.phase.state,
+    phase: shownPhaseState(s),
     driver: s.driver,
     project: basename(s.cwd ?? undefined),
     branch: git?.branch ?? "",
