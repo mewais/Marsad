@@ -1,6 +1,7 @@
 import { render, waitFor } from "@testing-library/react";
 import { App } from "../src/App";
 import { FixtureBackend } from "../src/bridge/fixture/FixtureBackend";
+import { clearAllDrafts } from "../src/features/session/draft";
 import { memoryHistory } from "../src/router";
 
 /** Fixture backend with no timers and no latency: deterministic. */
@@ -10,6 +11,8 @@ export const quietBackend = (o: ConstructorParameters<typeof FixtureBackend>[0] 
 /** Mount the app without waiting for anything to load (tests of what shows before it has). */
 export function mountApp(path = "/inbox", backend = quietBackend()) {
   localStorage.clear();
+  // Drafts are module state: a fresh app must not show a previous test's text in a composer.
+  clearAllDrafts();
   const history = memoryHistory(path);
   const utils = render(<App backend={backend} history={history} />);
   return { ...utils, backend, history };

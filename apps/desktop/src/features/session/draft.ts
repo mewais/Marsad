@@ -1,6 +1,10 @@
 import type { PendingFile } from "./attachments";
 
-/** A message and attachments that did not get sent (a launch that created the session first). */
+/**
+ * A session's unsent message and attachments. The composer keeps its text here as it is typed, so it survives the composer unmounting;
+ * a successful send clears it, a failed one does not. A launch that created the session but could not send its first message also
+ * leaves its draft here.
+ */
 export interface Draft {
   text: string;
   files: PendingFile[];
@@ -8,7 +12,7 @@ export interface Draft {
 
 const drafts = new Map<string, Draft>();
 
-/** Keep a draft for a session's composer to pick up when it opens. */
+/** Keep a session's draft for its composer to pick up when it mounts. */
 export function setDraft(sessionKey: string, d: Draft) {
   drafts.set(sessionKey, d);
 }
@@ -18,9 +22,14 @@ export function peekDraft(sessionKey: string): Draft | undefined {
   return drafts.get(sessionKey);
 }
 
-/** Forget a draft once the composer has taken it over. */
+/** Forget a session's draft (after a successful send, or when its text is empty). */
 export function clearDraft(sessionKey: string) {
   drafts.delete(sessionKey);
+}
+
+/** Forget every draft: a fresh app starts with no session's text in any composer. */
+export function clearAllDrafts() {
+  drafts.clear();
 }
 
 /** The composers that are open, by session: each takes a quote into its own text while it is open. */

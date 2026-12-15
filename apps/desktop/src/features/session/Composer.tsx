@@ -8,7 +8,7 @@ import { Button, Icon, IconButton, Kbd, Select, useEscape } from "../../ui";
 import { ContinuedLink, SwitchNodeButton } from "../common/SessionBits";
 import { formatBytes } from "../media/fetch";
 import { batchProblem, fromFile, fromPicked, handling, promptFiles, type PendingFile } from "./attachments";
-import { appendQuote, clearDraft, onQuote, peekDraft } from "./draft";
+import { appendQuote, clearDraft, onQuote, peekDraft, setDraft } from "./draft";
 import { usePromptRecall } from "./usePromptRecall";
 import { inShell } from "../../lib/shell";
 
@@ -61,8 +61,15 @@ export function PendingList({ files, input, onRemove }: { files: PendingFile[]; 
   );
 }
 
-/** Message box: slash menu, mode and model pickers all come from the session snapshot. */
+/**
+ * Message box for one session. Its text is that session's draft (see draft.ts): it survives the box unmounting (another tab, another
+ * session) and is restored when the box mounts again. The box is keyed by session, so a session never shows another's draft.
+ */
 export function Composer({ sessionKey, snap }: { sessionKey: string; snap: SessionSnapshot }) {
+  return <MessageBox key={sessionKey} sessionKey={sessionKey} snap={snap} />;
+}
+
+function MessageBox({ sessionKey, snap }: { sessionKey: string; snap: SessionSnapshot }) {
   const actions = useActions();
   const api = useApi();
   const view = useSessionView(sessionKey);
@@ -73,15 +80,19 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
   const blocked = useSessionReach(view) ?? remoteNotice;
   const modesState = sessionModesState(snap);
   const modelsState = sessionModelsState(snap);
-  // A launch that created this session but could not send the first message leaves it as a draft.
-  const draft = useRef(peekDraft(sessionKey));
-  useEffect(() => clearDraft(sessionKey), [sessionKey]);
-  const [text, setText] = useState(draft.current?.text ?? "");
+  // The draft is what the session's box holds, including a launch that created the session but could not send its first message.
+  const [text, setText] = useState(() => peekDraft(sessionKey)?.text ?? "");
+  // Kept as it is typed. Attachments stay with the mounted box (their previews are released when it unmounts), so the draft
+  // keeps only the text once the box has taken its files over.
+  useEffect(() => {
+    if (text) setDraft(sessionKey, { text, files: [] });
+    else clearDraft(sessionKey);
+  }, [sessionKey, text]);
   // A line starting with "!" is a shell command, not a prompt: the composer says so and runs it on the session's side.
   const shell = text.startsWith("!");
   const shellLine = shellLineOf(text);
   const [refused, setRefused] = useState<string | null>(null);
-  const [files, setFiles] = useState<PendingFile[]>(draft.current?.files ?? []);
+  const [files, setFiles] = useState<PendingFile[]>(() => peekDraft(sessionKey)?.files ?? []);
   const [drag, setDrag] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const input = snap.prompt_input;
@@ -154,6 +165,7 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
     if (!ok) return;
     recall.reset();
     setText("");
+    clearDraft(sessionKey);
   };
 
   // What is typed stays until the daemon has taken it: nothing is shown as sent that was not.
@@ -174,6 +186,8 @@ export function Composer({ sessionKey, snap }: { sessionKey: string; snap: Sessi
       ok = cmd ? await actions.command(sessionKey, { command: "run_slash", name: cmd.name, args: cmd.args }, { failTitle: "Could not run the command", onError }) : await actions.sendPrompt(sessionKey, t, undefined, { onError });
     }
     if (!ok) return;
+    // Cleared here too: the send may finish after this box has unmounted, when the text effect no longer runs.
+    clearDraft(sessionKey);
     if (files.length) setFiles([]);
     recall.reset();
     setText("");

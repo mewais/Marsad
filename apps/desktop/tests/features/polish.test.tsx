@@ -345,7 +345,8 @@ describe("first prompt with attachments: the dialog", () => {
     const comp = await screen.findByLabelText("Message");
     await waitFor(() => expect(comp).toHaveValue("keep me"));
     expect(await screen.findAllByTestId("pending-attachment")).toHaveLength(1);
-    expect(peekDraft(history.store.get().replace("/session/", ""))).toBeUndefined();
+    // The text stays the session's draft until a send succeeds; the files are now the mounted composer's, not the draft's.
+    expect(peekDraft(history.store.get().replace("/session/", ""))).toEqual({ text: "keep me", files: [] });
   });
 
   it("re-validates against another agent's limits: what it cannot take is dropped and explained", () => {
