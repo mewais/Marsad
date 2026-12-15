@@ -2,6 +2,7 @@ import type { Attachment, Command, CommandStatus, CompactionInfo, ContentPart, G
 import { endedSentence } from "../../lib/endWords";
 import { clockTime, compactNumber } from "../../lib/format";
 import { gateWhat } from "../../lib/gatewords";
+import { terminatedBy } from "../../state/domain";
 import { admits, MAIN, type TranscriptScope } from "../../state/scope";
 import { originWords, taskEndedWords, taskStartedWords } from "./tasks";
 
@@ -236,9 +237,14 @@ function apply(st: State, e: SessionEvent) {
       notice(st, key, `Session lost: ${e.reason}`, "err");
       st.lost = st.items.length - 1;
       return;
-    case "phase":
-      if (e.phase.state === "failed") notice(st, key, `Failed: ${e.phase.reason}`, "err");
+    case "phase": {
+      if (e.phase.state !== "failed") return;
+      // A CLI ended by a terminating signal is stopped, not failed: the same rule as the session's status (`terminatedBy`).
+      // Older journals may carry no cause: then nothing says it was a signal, and it reads as a failure.
+      const signal = terminatedBy(e.phase, e.cause?.kind === "exited" ? e.cause : null);
+      notice(st, key, signal ? `Terminated (${signal})` : `Failed: ${e.phase.reason}`, signal ? "info" : "err");
       return;
+    }
     case "agent":
       break;
     default:

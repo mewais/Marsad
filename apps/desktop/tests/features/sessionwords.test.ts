@@ -22,11 +22,11 @@ describe("the daemon's verdict on continuing, in words", () => {
   });
 
   it("is read from the snapshot only: running offers nothing, continuable is ready, any other reason is blocked with it", () => {
-    expect(continueState({ continuable: false, not_continuable: "not_ended" })).toEqual({ kind: "running" });
-    expect(continueState({ continuable: true, not_continuable: null })).toEqual({ kind: "ready" });
-    for (const why of WHY.filter((w) => w !== "not_ended")) expect(continueState({ continuable: false, not_continuable: why })).toEqual({ kind: "blocked", why });
+    expect(continueState({ phase: { state: "exited", code: 0 }, continuable: false, not_continuable: "not_ended" })).toEqual({ kind: "running" });
+    expect(continueState({ phase: { state: "exited", code: 0 }, continuable: true, not_continuable: null })).toEqual({ kind: "ready" });
+    for (const why of WHY.filter((w) => w !== "not_ended")) expect(continueState({ phase: { state: "exited", code: 0 }, continuable: false, not_continuable: why })).toEqual({ kind: "blocked", why });
     // The same objects every time: views that carry them compare shallowly.
-    expect(continueState({ continuable: false, not_continuable: "nothing_saved" })).toBe(continueState({ continuable: false, not_continuable: "nothing_saved" }));
+    expect(continueState({ phase: { state: "exited", code: 0 }, continuable: false, not_continuable: "nothing_saved" })).toBe(continueState({ phase: { state: "exited", code: 0 }, continuable: false, not_continuable: "nothing_saved" }));
   });
 });
 

@@ -1,5 +1,5 @@
 import { permissionKind } from "../lib/gatewords";
-import type { DriverInventory, ExitSummary, GitSummary, HostId, ModelInfo, MovedTo, NotContinuable, PendingGate, Placement, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
+import type { DriverInventory, ExitSummary, GitSummary, HostId, ModelInfo, MovedTo, NotContinuable, PendingGate, Phase, Placement, SeenMark, SessionKey, SessionSnapshot } from "../bridge/wire";
 import { sessionKey } from "../bridge/wire";
 import { basename } from "../lib/format";
 import { shownUsage } from "../lib/shownUsage";
@@ -68,6 +68,8 @@ export interface SessionView {
 export type ContinueState = { kind: "running" } | { kind: "ready" } | { kind: "blocked"; why: Exclude<NotContinuable, "not_ended"> };
 
 const RUNNING: ContinueState = { kind: "running" };
+/** The phases of a process that is running (or starting) here. */
+const LIVE_STATES = new Set<string>(["starting", "idle", "working", "needs_you"]);
 const READY: ContinueState = { kind: "ready" };
 const BLOCKED: Record<Exclude<NotContinuable, "not_ended">, ContinueState> = {
   loading: { kind: "blocked", why: "loading" },
@@ -78,10 +80,14 @@ const BLOCKED: Record<Exclude<NotContinuable, "not_ended">, ContinueState> = {
 };
 
 /** The daemon's verdict on `snap` (stable objects, so views compare shallowly). */
-export function continueState(snap: Pick<SessionSnapshot, "continuable" | "not_continuable">): ContinueState {
+export function continueState(snap: Pick<SessionSnapshot, "continuable" | "not_continuable" | "phase">): ContinueState {
   if (snap.continuable) return READY;
   const why = snap.not_continuable;
-  return why && why !== "not_ended" ? BLOCKED[why] ?? RUNNING : RUNNING;
+  if (why === "not_ended") return RUNNING;
+  if (why) return BLOCKED[why] ?? RUNNING;
+  // No verdict at all (a session of another node carries none of its own, see the runtime's foreign sessions): a live process
+  // is running, nothing to continue; an ended one is continued, and the daemon answers the Continue.
+  return LIVE_STATES.has(snap.phase.state) ? RUNNING : READY;
 }
 
 /** Why a session that has ended cannot be continued, as one sentence. */
@@ -157,19 +163,20 @@ export function terminatingSignal(exit: Pick<ExitSummary, "code" | "signal"> | n
 }
 
 /**
- * A failed session whose CLI was only terminated by a signal: the runtime's reason names the exit it reports. Snapshots sealed
- * before the runtime classified such exits still say "failed"; this reads them as the exit they are.
+ * The terminating signal that ended a CLI, by the phase and the exit it came with (`undefined`: not a termination). An exited
+ * phase is one; so is a failed one whose reason names the exit it reports (`the CLI exited with code N` / `the CLI was killed by
+ * signal N`), which snapshots sealed before the runtime classified such exits still say. Other failures (a missed handshake) stay.
  */
-function failedBySignal(s: SessionSnapshot): string | undefined {
-  if (s.phase.state !== "failed" || !s.exit) return undefined;
-  const reason = s.phase.reason;
-  const named = reason === `the CLI exited with code ${s.exit.code}` || reason === `the CLI was killed by signal ${s.exit.signal}`;
-  return named ? terminatingSignal(s.exit) : undefined;
+export function terminatedBy(phase: Phase, exit: Pick<ExitSummary, "code" | "signal"> | null | undefined): string | undefined {
+  if (phase.state === "exited") return terminatingSignal(exit);
+  if (phase.state !== "failed" || !exit) return undefined;
+  const named = phase.reason === `the CLI exited with code ${exit.code}` || phase.reason === `the CLI was killed by signal ${exit.signal}`;
+  return named ? terminatingSignal(exit) : undefined;
 }
 
 /** The phase state a session shows: a termination by signal is an exit, not a failure. */
-export function shownPhaseState(s: SessionSnapshot): SessionSnapshot["phase"]["state"] {
-  return failedBySignal(s) ? "exited" : s.phase.state;
+export function shownPhaseState(s: Pick<SessionSnapshot, "phase" | "exit">): SessionSnapshot["phase"]["state"] {
+  return s.phase.state === "failed" && terminatedBy(s.phase, s.exit) ? "exited" : s.phase.state;
 }
 
 export function finishedAt(s: SessionSnapshot): number | undefined {
@@ -187,8 +194,8 @@ export function isUnseenFinish(s: SessionSnapshot, mark: SeenMark | undefined): 
 }
 
 export function sessionLine(s: SessionSnapshot): string {
-  const signal = failedBySignal(s) ?? (s.phase.state === "exited" ? terminatingSignal(s.exit) : undefined);
-  if (signal && shownPhaseState(s) === "exited") return `Terminated (${signal})`;
+  const signal = terminatedBy(s.phase, s.exit);
+  if (signal) return `Terminated (${signal})`;
   switch (s.phase.state) {
     case "needs_you": {
       const g = s.pending_gates[0]?.gate;

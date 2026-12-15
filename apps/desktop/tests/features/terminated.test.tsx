@@ -1,7 +1,9 @@
-import { act, cleanup, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import type { SessionEvent } from "../../src/bridge/wire";
 import { PLACED_SPECS } from "../../src/bridge/fixture/placed";
 import { SPECS } from "../../src/bridge/fixture/sessions";
+import { buildItems } from "../../src/features/session/transcript";
 import { quietBackend, renderApp, sessionByName } from "../helpers";
 
 const row = (key: string) => document.querySelector(`[data-session="${key}"]`) as HTMLElement;
@@ -48,5 +50,42 @@ describe("failed session actions", () => {
     expect(within(r).queryByRole("button", { name: "Ask agent to fix" })).toBeNull();
     expect(within(r).getByRole("button", { name: "Continue here" })).toBeInTheDocument();
     expect(within(r).getByRole("button", { name: "Open log" })).toBeInTheDocument();
+  });
+});
+
+describe("session page: the controls match where the process runs", () => {
+  it("stopped_elsewhere_ended_session_offers_continue_here_and_no_stop", async () => {
+    // A session of another node with no verdict of its own (the runtime seals none for it): not running here, so no End session.
+    const backend = quietBackend({ specs: [...SPECS, ...PLACED_SPECS] });
+    const s = sessionByName(backend, "narval-bench-notes");
+    act(() => backend.patchSession(s.host, s.id, { phase: { state: "exited", code: null }, continuable: false, not_continuable: null }));
+    await renderApp(`/session/${s.host}/${s.id}`, backend);
+    await screen.findByRole("heading", { name: "narval-bench-notes" });
+    expect(screen.getByTestId("placement-note")).toHaveTextContent("Stopped on narval");
+    expect(screen.queryByRole("button", { name: "End session" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Interrupt" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue here" })).toBeEnabled();
+  });
+
+  it("local_running_session_offers_stop_session", async () => {
+    const backend = quietBackend({ specs: SPECS });
+    const s = sessionByName(backend, "csv-schema-worker");
+    await renderApp(`/session/${s.host}/${s.id}`, backend);
+    await screen.findByRole("heading", { name: "csv-schema-worker" });
+    expect(screen.getByRole("button", { name: "End session" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Continue here" })).toBeNull();
+  });
+});
+
+describe("transcript: a termination by signal is not a failure", () => {
+  it("exit_143_folds_to_terminated_and_exit_1_still_fails", () => {
+    const events: SessionEvent[] = [
+      { cursor: 1, t: 1, kind: "phase", phase: { state: "failed", reason: "the CLI exited with code 143" }, cause: { kind: "exited", code: 143, signal: null, requested: false, handshake_timeout: false } } as SessionEvent,
+      { cursor: 2, t: 2, kind: "phase", phase: { state: "failed", reason: "the CLI exited with code 1" }, cause: { kind: "exited", code: 1, signal: null, requested: false, handshake_timeout: false } } as SessionEvent,
+    ];
+    const texts = buildItems(events).filter((i) => i.kind === "notice").map((i) => i.text);
+    expect(texts).toContain("Terminated (SIGTERM)");
+    expect(texts).toContain("Failed: the CLI exited with code 1");
+    expect(texts.some((t) => t.startsWith("Failed: the CLI exited with code 143"))).toBe(false);
   });
 });

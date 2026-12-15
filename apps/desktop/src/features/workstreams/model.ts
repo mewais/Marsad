@@ -1,5 +1,5 @@
 import type { EdgePolicy, EdgeView, HostId, NodeView, SessionSnapshot, TaskView, WorkstreamNode, WorkstreamView } from "../../bridge/wire";
-import { backgroundOnly } from "../../state/domain";
+import { backgroundOnly, shownPhaseState, terminatedBy } from "../../state/domain";
 import { phaseToStatus, type StatusKey } from "../../ui/status";
 import type { IconName } from "../../ui";
 
@@ -22,8 +22,10 @@ export type NodeStatus = StatusKey | "planned" | "launching";
 export function nodeStatus(nv: NodeView | undefined, s: SessionSnapshot | null | undefined, stale = false): { status: NodeStatus; word: string; stale: boolean } {
   if (nv?.launching) return { status: "launching", word: "Launching", stale: false };
   if (!s) return { status: "planned", word: "Not launched", stale: false };
-  const st = phaseToStatus(s.phase.state, false);
+  const st = phaseToStatus(shownPhaseState(s), false);
   const say = (word: string) => ({ status: st, word: stale ? `${word} · last known` : word, stale });
+  const signal = terminatedBy(s.phase, s.exit);
+  if (signal && st === "ended") return say(`Terminated (${signal})`);
   if (st === "needs" && s.pending_gates.some((g) => g.gate.gate_type === "handoff")) return say("Handoff waiting");
   if (st === "needs" && s.pending_gates.some((g) => g.gate.gate_type === "spawn")) return say("Spawn waiting");
   // Working stays what the daemon says; with no turn open it says why.

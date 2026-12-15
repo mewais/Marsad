@@ -150,12 +150,17 @@ export function SessionPage({ host, id, tab: tabParam, sub }: { host: string; id
           <StatusPill status={v.status} label={pillLabel} title={pillTitle} stale={v.stale} />{v.stale ? <span className="lk">last known</span> : null}
           <div className="sd-acts">
             {/* Nothing is known of a session from another machine sharing the home: read-only, no controls. */}
+            {/* A process running on another node is read-only here: Interrupt stays disabled and End/Compact/Fork are not offered (the composer switches node). */}
             {v.placement === "unknown_elsewhere" ? null : cont.kind === "running" ? (
               <>
                 <Button size="sm" icon="pause" pending={interruptPending} blocked={reach} disabled={!canInterrupt(snap)} title={interruptWords(snap)} onClick={() => void actions.interrupt(key)}>Interrupt</Button>
-                <Button size="sm" icon="stop" pending={endPending} blocked={reach} title="Shut the agent down. The session is kept and can be continued." onClick={() => (snap.capabilities.subagents.background && runningSubagents(snap) > 0 ? setConfirmEnd(runningSubagents(snap)) : endAgent())}>End session</Button>
-                <CompactButton sessionKey={key} snap={snap} blocked={reach} />
-                <ForkButton host={host} sessionKey={key} snap={snap} blocked={reach} />
+                {v.placement === "local" ? (
+                  <>
+                    <Button size="sm" icon="stop" pending={endPending} blocked={reach} title="Shut the agent down. The session is kept and can be continued." onClick={() => (snap.capabilities.subagents.background && runningSubagents(snap) > 0 ? setConfirmEnd(runningSubagents(snap)) : endAgent())}>End session</Button>
+                    <CompactButton sessionKey={key} snap={snap} blocked={reach} />
+                    <ForkButton host={host} sessionKey={key} snap={snap} blocked={reach} />
+                  </>
+                ) : null}
               </>
             ) : (
               <>

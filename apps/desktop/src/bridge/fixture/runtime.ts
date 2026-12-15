@@ -467,7 +467,9 @@ export class SessionSim {
 
   patch(e: Entry, p: Partial<SessionSnapshot>) {
     const next = { ...e.snap, ...p, cursor: e.events[e.events.length - 1]?.cursor ?? e.snap.cursor };
-    e.snap = { ...next, ...conversationFacts(next) };
+    // A test may give the verdict itself: a session of another node carries one the local facts do not compute (see the runtime's foreign sessions).
+    const verdict = p.continuable !== undefined ? { continuable: p.continuable, not_continuable: p.not_continuable ?? null } : {};
+    e.snap = { ...next, ...conversationFacts(next), ...verdict };
     this.h.publish(e);
   }
 
