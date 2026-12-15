@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionSnapshot } from "../../bridge/wire";
 import { splitKey } from "../../bridge/wire";
 import { errorMessage } from "../../bridge/api";
@@ -39,6 +39,35 @@ const shellLineOf = (text: string) => text.slice(1).trim();
 function reportedCommandOf(text: string, commands: readonly { name: string }[]): { name: string; args: string } | null {
   const m = /^\/(\S+)\s*(.*)$/s.exec(text);
   return m && commands.some((c) => c.name === m[1]) ? { name: m[1], args: m[2] } : null;
+}
+
+/** Lines the prompt box grows to before it stops growing and scrolls inside itself. */
+export const PROMPT_MAX_LINES = 8;
+
+/**
+ * The height a prompt box takes for its content, and whether it scrolls. It grows with the content up to `maxLines` lines
+ * (plus its vertical padding), then holds at that height and scrolls. Pure, so the rule is checked without layout.
+ */
+export function promptHeight(scrollHeight: number, lineHeight: number, paddingY: number, maxLines = PROMPT_MAX_LINES): { height: number; scrolls: boolean } {
+  const cap = maxLines * lineHeight + paddingY;
+  return { height: Math.min(scrollHeight, cap), scrolls: scrollHeight > cap };
+}
+
+/**
+ * Sizes the prompt box to its content. The height is reset to auto first so scrollHeight is the content's own height, and that
+ * is the only way a shrink is seen after text is removed. The line height comes from the computed style; "normal" (not a
+ * length) falls back to 1.2 times the font size, which is how browsers size a normal line.
+ */
+function fitPrompt(ta: HTMLTextAreaElement) {
+  const cs = getComputedStyle(ta);
+  const fontSize = parseFloat(cs.fontSize) || 13;
+  const parsedLine = parseFloat(cs.lineHeight);
+  const lineHeight = Number.isFinite(parsedLine) ? parsedLine : fontSize * 1.2;
+  const paddingY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  ta.style.height = "auto";
+  const { height, scrolls } = promptHeight(ta.scrollHeight, lineHeight, paddingY);
+  ta.style.height = `${height}px`;
+  ta.style.overflowY = scrolls ? "auto" : "hidden";
 }
 
 /** Pending attachments: thumbnails or chips, each with its tooltip and a remove button. */
@@ -129,6 +158,24 @@ function MessageBox({ sessionKey, snap }: { sessionKey: string; snap: SessionSna
         : "Attach images or files — or paste / drop them here";
   const [active, setActive] = useState(0);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // Every change of the text re-sizes the box: typing, a quote, a recalled prompt, a clear after send, and a restored draft on mount.
+  useLayoutEffect(() => {
+    if (ta.current) fitPrompt(ta.current);
+  }, [text]);
+  // Wrapping depends on the width, so a width change re-sizes the box. Height changes of the box itself are not re-measured.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !ta.current) return;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (!ta.current || el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitPrompt(ta.current);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   // A quote from a row's ⋯ menu goes into this composer's text while it is open, and the box takes the focus.
   useEffect(() => onQuote(sessionKey, (q) => {
     setText((t) => appendQuote(t, q));
@@ -202,6 +249,7 @@ function MessageBox({ sessionKey, snap }: { sessionKey: string; snap: SessionSna
   return (
     <div className="composer-wrap">
       <div
+        ref={box}
         className={`composer${drag ? " drop" : ""}`}
         onDragOver={(e) => {
           if (!canAttach || shell || !e.dataTransfer?.types.includes("Files")) return;
@@ -255,6 +303,7 @@ function MessageBox({ sessionKey, snap }: { sessionKey: string; snap: SessionSna
             if (shell) return refuseFiles();
             add(pasted.map(fromFile));
           }}
+          rows={1}
           aria-label="Message"
           placeholder={remoteNotice ?? (cont.kind === "running" ? "Message the agent" : noSend ?? "This session has ended; sending a message continues it")}
           value={text}

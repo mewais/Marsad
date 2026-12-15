@@ -89,7 +89,7 @@
 .subag ul{margin:0;padding-left:18px;font-size:12px;color:var(--fg-2)}
 .composer-wrap{box-sizing:border-box;width:100%;max-width:var(--transcript-max, 888px);margin:0 auto;padding:8px 34px 14px;position:relative;min-width:0}
 .composer{width:100%;min-width:0;margin:0 auto;border:1px solid var(--line-2);border-radius:var(--r3);background:var(--card);box-shadow:var(--shadow-sm);position:relative}
-.composer textarea{display:block;width:100%;min-width:0;border:0;background:transparent;resize:none;outline:0;padding:10px 12px 4px;font-size:13px;color:var(--fg);height:44px}
+.composer textarea{display:block;width:100%;min-width:0;border:0;background:transparent;resize:none;outline:0;padding:10px 12px 4px;font-size:13px;color:var(--fg);min-height:44px;box-sizing:border-box}
 .composer textarea::placeholder{color:var(--fg-3)}
 /* The bar is one row at every width: the tools shrink (the model chip truncates) and the key hint goes first. */
 .comp-bar{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:4px 6px 6px;min-width:0;container-type:inline-size}
