@@ -316,7 +316,10 @@ async fn same_machine_id_and_different_hostnames_are_distinct_nodes() {
     let hosts = tokio::time::timeout(T, async {
         loop {
             let hs = c.hosts().await.unwrap();
-            if hs.iter().filter(|h| h.machine.is_some()).count() >= 2 {
+            // Count the test hosts by id: the hub's own local host also carries a machine key,
+            // so a count of recorded keys can be met before both "a" and "b" have reported theirs.
+            let recorded = |id: &HostId| hs.iter().any(|h| &h.id == id && h.machine.is_some());
+            if recorded(&ha) && recorded(&hb) {
                 break hs;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
