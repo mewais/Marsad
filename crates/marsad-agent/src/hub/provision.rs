@@ -817,7 +817,9 @@ impl BootstrapConnector {
         let stderr = child.stderr_tail();
         let code = exit.and_then(|e| e.code);
         let kind = failure_kind(child.transport(), code, signin, &stderr, past_report(stage));
-        let detail = if kind == CommandFailureKind::ConnectionLost {
+        let detail = if let Some(cause) = unreachable_cause(signin.host(), stage, code, &stderr) {
+            cause
+        } else if kind == CommandFailureKind::ConnectionLost {
             let words = if stderr.is_empty() { what } else { &stderr };
             connection_lost_detail(signin.host(), stage, words)
         } else if stderr.is_empty() {
@@ -1010,6 +1012,35 @@ pub fn connection_lost_detail(host: &HostId, stage: BootStage, words: &str) -> S
         "The connection to {host} was lost while {}; connect again{said}",
         stage_words(stage)
     )
+}
+
+/// The plain cause of a transport that exited before the host sent any report with ssh's
+/// "could not connect" status (255) and something on stderr: "can't reach <target>: <what ssh
+/// said>", its first line without the `ssh:` / `connect to host … port …:` lead-in. WHY: the
+/// link state's `last_error` should say why the host is unreachable, not which step was
+/// running. Decided from the structured stage and exit status only; `None` otherwise.
+pub fn unreachable_cause(
+    target: &impl std::fmt::Display,
+    stage: BootStage,
+    exit: Option<i32>,
+    stderr: &str,
+) -> Option<String> {
+    if past_report(stage) || exit != Some(255) {
+        return None;
+    }
+    let first = stderr.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let mut said = first.strip_prefix("ssh:").unwrap_or(first).trim_start();
+    if let Some(rest) = said.strip_prefix("connect to host ") {
+        if let Some((_, after)) = rest.split_once(": ") {
+            said = after.trim_start();
+        }
+    }
+    let mut chars = said.chars();
+    let said = match chars.next() {
+        Some(c) => c.to_lowercase().chain(chars).collect::<String>(),
+        None => return None,
+    };
+    Some(format!("can't reach {target}: {said}"))
 }
 
 /// What the attempt was doing at `stage`, in words that follow "while".
@@ -2737,6 +2768,40 @@ mod tests {
         assert_eq!(
             failure_kind_of(TransportKind::Ssh, Some(127), completed, reset),
             CommandFailureKind::CommandNotFound
+        );
+    }
+
+    /// ssh giving up before any report (exit 255) is worded as the cause: the host can't be
+    /// reached, and why, without ssh's lead-in. Other exits and later stages are left alone.
+    #[test]
+    fn an_ssh_exit_before_the_report_says_the_host_cannot_be_reached() {
+        let host = HostId::new("narval");
+        let stderr = "ssh: connect to host 192.0.2.7 port 22: Connection timed out\nmore\n";
+        assert_eq!(
+            unreachable_cause(&host, BootStage::Report, Some(255), stderr).as_deref(),
+            Some("can't reach narval: connection timed out")
+        );
+        assert_eq!(
+            unreachable_cause(
+                &host,
+                BootStage::Report,
+                Some(255),
+                "ssh: Could not resolve hostname x: Name or service not known"
+            )
+            .as_deref(),
+            Some("can't reach narval: could not resolve hostname x: Name or service not known")
+        );
+        assert_eq!(
+            unreachable_cause(&host, BootStage::Report, Some(1), stderr),
+            None
+        );
+        assert_eq!(
+            unreachable_cause(&host, BootStage::Upload, Some(255), stderr),
+            None
+        );
+        assert_eq!(
+            unreachable_cause(&host, BootStage::Report, Some(255), "  \n"),
+            None
         );
     }
 
