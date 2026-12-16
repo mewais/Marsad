@@ -172,7 +172,7 @@ impl ClientConfig {
     pub fn layout(&self) -> std::io::Result<marsad_proto::layout::Layout> {
         let machine = self
             .machine
-            .get_or_resolve(marsad_proto::layout::machine_key)?;
+            .get_or_resolve(|| marsad_proto::layout::machine_key(&self.data_dir))?;
         marsad_proto::layout::Layout::resolve_with_machine(
             self.data_dir.clone(),
             self.run_dir.clone(),

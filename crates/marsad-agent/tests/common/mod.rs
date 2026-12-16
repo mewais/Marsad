@@ -905,6 +905,48 @@ mod sshd {
             s
         }
 
+        /// A "machine" without an explicit machine key: arbitrary environment overrides are
+        /// placed on the authorized key instead of `MARSAD_MACHINE_KEY`. HOME/PATH/SHELL and
+        /// `MARSAD_RUNTIME_DIR` are always set; `extra_env` must use product-supported knobs
+        /// (e.g. `MARSAD_NODE_HOSTNAME`).
+        pub fn start_machine_env(
+            dir: &Path,
+            name: &str,
+            home: &Path,
+            extra_env: &[(&str, &str)],
+        ) -> Sshd {
+            let mut s = Self::start_custom(dir, name, "", true);
+            let run = s.runtime_dir();
+            let pubkey = std::fs::read_to_string(s.key.with_extension("pub")).unwrap();
+            let path = format!(
+                "{}:/usr/local/bin:/usr/bin:/bin",
+                s.dir.join("bin").display()
+            );
+            let mut envs = vec![
+                ("HOME".to_string(), home.display().to_string()),
+                ("PATH".to_string(), path),
+                (
+                    "SHELL".to_string(),
+                    format!("{}/bin/loginsh", s.dir.display()),
+                ),
+                ("MARSAD_RUNTIME_DIR".to_string(), run.display().to_string()),
+            ];
+            envs.extend(
+                extra_env
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string())),
+            );
+            let prefix = envs
+                .iter()
+                .map(|(k, v)| format!("environment=\"{k}={v}\""))
+                .collect::<Vec<_>>()
+                .join(",");
+            std::fs::write(s.dir.join("authorized_keys"), format!("{prefix} {pubkey}")).unwrap();
+            s.remote_home = home.to_path_buf();
+            s.authorized_prefix = format!("{prefix} ");
+            s
+        }
+
         /// The host kind for this sshd, logging in with `key`.
         pub fn kind(&self, key: &Path) -> marsad_proto::hosts::HostKind {
             marsad_proto::hosts::HostKind::Ssh {

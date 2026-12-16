@@ -23,7 +23,7 @@
 //!                                          connection (it outlives the daemon) and its log
 //! ```
 //!
-//! `<key>` is [`wasit_runtime::machine::machine_key`]; `<run>` is
+//! `<key>` is [`machine_key`] (see `wasit_runtime::machine::resolve_key`); `<run>` is
 //! `<runtime base>/<8 hex of the root path>` with the base from
 //! [`wasit_runtime::machine::runtime_dir`] (so two data roots on one machine — tests — never
 //! share sockets). Overrides: `MARSAD_MACHINE_KEY`, `MARSAD_RUNTIME_DIR` (the base).
@@ -63,11 +63,18 @@ pub struct Layout {
     pub run: PathBuf,
 }
 
-/// This machine's key: the environment override, else the machine's own identity (see
-/// `wasit_runtime::machine::machine_key`).
-pub fn machine_key() -> io::Result<String> {
+/// This node's key under the data root `root`: the environment override, else derived from the
+/// machine id and [`node_hostname`] (`wasit_runtime::machine::resolve_key`; an existing install
+/// whose `machines/<legacy>/node.json` names this host keeps its legacy key). The host name is
+/// the one the node records, so key and record agree.
+pub fn machine_key(root: &Path) -> io::Result<String> {
     let key_env = std::env::var(MACHINE_KEY_ENV).ok();
-    machine::machine_key(key_env.as_deref())
+    let explicit = machine::check_explicit_key(key_env.as_deref())?;
+    Ok(machine::resolve_key(
+        &root.join("machines"),
+        explicit,
+        &node_hostname(),
+    ))
 }
 
 /// This node's host name: the [`NODE_HOSTNAME_ENV`] override, else the kernel's
@@ -88,7 +95,9 @@ impl Layout {
     /// Resolve (and create the runtime directory of) the layout for `root`. `run` overrides the
     /// runtime directory itself.
     pub fn resolve(root: impl Into<PathBuf>, run: Option<PathBuf>) -> io::Result<Layout> {
-        Self::resolve_with_machine(root, run, machine_key()?)
+        let root = root.into();
+        let machine = machine_key(&root)?;
+        Self::resolve_with_machine(root, run, machine)
     }
 
     /// [`Layout::resolve`] for a machine key already known (see [`machine_key`]). Asking the

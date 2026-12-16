@@ -136,19 +136,29 @@ impl HostEntry {
         self.machine.as_deref() == Some(key) || self.nodes.iter().any(|n| n.key == key)
     }
 
-    /// Records `node` (replacing what was known of its key). Returns whether anything changed.
+    /// Records `node` (replacing what was known of its key). A known node with the same host
+    /// name under another key is that node before its key changed (the host name split of a
+    /// shared machine id), so it is dropped rather than listed twice. Returns whether anything
+    /// changed.
     pub fn record_node(&mut self, node: NodeInfo) -> bool {
-        match self.nodes.iter_mut().find(|n| n.key == node.key) {
+        let before = self.nodes.len();
+        if !node.hostname.is_empty() {
+            self.nodes
+                .retain(|n| n.key == node.key || !n.hostname.eq_ignore_ascii_case(&node.hostname));
+        }
+        let dropped = self.nodes.len() != before;
+        let updated = match self.nodes.iter_mut().find(|n| n.key == node.key) {
             Some(n) if *n == node => false,
             Some(n) => {
-                *n = node.clone();
+                *n = node;
                 true
             }
             None => {
-                self.nodes.push(node.clone());
+                self.nodes.push(node);
                 true
             }
-        }
+        };
+        dropped || updated
     }
 
     /// Whether a hub running on Windows (`hub_windows`) or elsewhere keeps a shared ssh
@@ -610,6 +620,51 @@ Host=eqhost
         let e: HostEntry = serde_json::from_str(json).unwrap();
         assert_eq!(e.nodes.len(), 1);
         assert_eq!(e.nodes[0].key, "k2");
+    }
+
+    #[test]
+    fn record_node_replaces_same_hostname_and_adds_different() {
+        let mut entry = HostEntry {
+            id: "h".into(),
+            name: "h".into(),
+            kind: HostKind::Local,
+            platform: None,
+            created_at_ms: 0,
+            interactive_auth: false,
+            local_files: false,
+            shared_connection: false,
+            signed_out: false,
+            disconnected: false,
+            ask_before_connecting: false,
+            machine: None,
+            nodes: vec![NodeInfo {
+                key: "k1".into(),
+                hostname: "Box".into(),
+                address: None,
+            }],
+        };
+
+        // Same hostname (case-insensitive) under a new key replaces the old entry.
+        assert!(entry.record_node(NodeInfo {
+            key: "k2".into(),
+            hostname: "box".into(),
+            address: Some("10.0.0.2".into()),
+        }));
+        assert_eq!(entry.nodes.len(), 1);
+        assert_eq!(entry.nodes[0].key, "k2");
+        assert_eq!(entry.nodes[0].hostname, "box");
+
+        // Different hostname adds alongside.
+        assert!(entry.record_node(NodeInfo {
+            key: "k3".into(),
+            hostname: "other".into(),
+            address: None,
+        }));
+        assert_eq!(entry.nodes.len(), 2);
+        assert!(entry
+            .nodes
+            .iter()
+            .any(|n| n.key == "k3" && n.hostname == "other"));
     }
 }
 

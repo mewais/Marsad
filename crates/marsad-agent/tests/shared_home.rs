@@ -2,10 +2,13 @@
 //! earlier builds. The "machines" are localhost sshds whose logins share `HOME` but carry
 //! their own machine key, host name and runtime directory (`MARSAD_MACHINE_KEY`,
 //! `MARSAD_NODE_HOSTNAME`, `MARSAD_RUNTIME_DIR`).
+//! Required seams: shim foreign-append diagnostic (`shim.journal_foreign_write`) when the journal
+//! length does not match the shim's expected offset.
 #![cfg(unix)]
 
 mod common;
 
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -17,6 +20,7 @@ use marsad_proto::hosts::HostDraft;
 use marsad_proto::HostId;
 use wasit_control::LinkState;
 use wasit_fake_cli::scenario::{Scenario, Turn};
+use wasit_shim::LOG_FILE;
 
 fn hub_client(dir: &Path) -> MarsadClient {
     let mut cfg = client_config(dir, wasit_control::Hello::new("test", "gui", "gui"));
@@ -274,6 +278,104 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
     }
 }
 
+/// Same machine-id, different host names: the derived machine keys must differ so the daemons
+/// keep separate `machines/<key>` directories and list each other's sessions as foreign without
+/// spawning a second shim. Uses the test seam for the machine id (no `MARSAD_MACHINE_KEY`).
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn same_machine_id_and_different_hostnames_are_distinct_nodes() {
+    let d = TempDir::new();
+    let home = d.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let a = Sshd::start_machine_env(d.path(), "a", &home, &[("MARSAD_NODE_HOSTNAME", "node-a")]);
+    let b = Sshd::start_machine_env(d.path(), "b", &home, &[("MARSAD_NODE_HOSTNAME", "node-b")]);
+    let c = hub_client(&d.path().join("l"));
+    let mut fleet = c.fleet(None);
+    let (ha, hb) = (HostId::new("a"), HostId::new("b"));
+    for (id, s) in [(&ha, &a), (&hb, &b)] {
+        c.add_host(HostDraft {
+            name: id.to_string(),
+            kind: s.kind(&s.key),
+            id: Some(id.clone()),
+        })
+        .await
+        .unwrap();
+    }
+    let seen = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    until(&mut fleet, "a and b connected", |e| {
+        for id in ["a", "b"] {
+            if host_connected(e, id) {
+                seen.lock().unwrap().insert(id);
+            }
+        }
+        seen.lock().unwrap().len() == 2
+    })
+    .await;
+
+    // Machine keys as recorded by the hub.
+    let hosts = tokio::time::timeout(T, async {
+        loop {
+            let hs = c.hosts().await.unwrap();
+            if hs.iter().filter(|h| h.machine.is_some()).count() >= 2 {
+                break hs;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("machine keys recorded");
+    let key = |id: &HostId| hosts.iter().find(|h| &h.id == id).unwrap().machine.clone();
+    let ka = key(&ha).expect("host a key");
+    let kb = key(&hb).expect("host b key");
+
+    let work = home.join("w");
+    std::fs::create_dir_all(&work).unwrap();
+    let env = scenario_env(d.path(), &idle_scenario());
+    let sa = launch(&c, &ha, &work, env.clone()).await;
+    let sb = launch(&c, &hb, &work, env).await;
+    let machines = home.join(".marsad/machines");
+    assert!(machines
+        .join(&ka)
+        .join("sessions")
+        .join(&sa)
+        .join("session.json")
+        .is_file());
+    assert!(machines
+        .join(&kb)
+        .join("sessions")
+        .join(&sb)
+        .join("session.json")
+        .is_file());
+
+    assert_listing(&c, &ha, &sa, &sb, &kb).await;
+    assert_listing(&c, &hb, &sb, &sa, &ka).await;
+
+    // Only one shim per session: the sibling's runtime base holds no shim.lock for it.
+    let ra = std::fs::read_dir(a.runtime_dir())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let rb = std::fs::read_dir(b.runtime_dir())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert!(ra.join("sessions").join(&sa).join("shim.lock").is_file());
+    assert!(rb.join("sessions").join(&sb).join("shim.lock").is_file());
+    assert!(!rb.join("sessions").join(&sa).exists());
+    assert!(!ra.join("sessions").join(&sb).exists());
+
+    for (h, s) in [(&ha, &sa), (&hb, &sb)] {
+        c.runtime(Some(h.clone()))
+            .delete(&wasit_runtime::wire::SessionId::parse(s).unwrap())
+            .await
+            .unwrap();
+    }
+}
+
 /// The real-life rule the distinct host names above opt out of: two machine keys under one host
 /// name are one machine whose key changed, so the second daemon to start adopts (rehomes) the
 /// first one's session into its own directory.
@@ -326,6 +428,110 @@ async fn machines_with_the_same_host_name_are_one_machine_and_rehome() {
         "a's session rehomed into mach-b"
     );
     assert!(!machines.join("mach-a/sessions").join(&sa).exists());
+}
+
+/// An external append to the journal is fatal: the shim logs `shim.journal_foreign_write` and
+/// the session fails without writing further records.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn external_append_is_fatal_and_logged() {
+    use wasit_core::Command;
+    use wasit_runtime::wire::SessionId;
+
+    let d = TempDir::new();
+    let home = d.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let host = Sshd::start_machine(d.path(), "fa", &home, "mach-append", "node-append");
+    let c = hub_client(&d.path().join("l"));
+    let mut fleet = c.fleet(None);
+    let hid = HostId::new("fa");
+    c.add_host(HostDraft {
+        name: hid.to_string(),
+        kind: host.kind(&host.key),
+        id: Some(hid.clone()),
+    })
+    .await
+    .unwrap();
+    until(&mut fleet, "host connected", |e| host_connected(e, "fa")).await;
+
+    let work = home.join("w");
+    std::fs::create_dir_all(&work).unwrap();
+    let env = scenario_env(d.path(), &idle_scenario());
+    let sid_str = launch(&c, &hid, &work, env).await;
+
+    let key = tokio::time::timeout(T, async {
+        loop {
+            let hosts = c.hosts().await.unwrap();
+            if let Some(k) = hosts
+                .iter()
+                .find(|h| h.id == hid)
+                .and_then(|h| h.machine.clone())
+            {
+                break k;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("machine key recorded before timeout");
+    let session_dir = home
+        .join(".marsad/machines")
+        .join(&key)
+        .join("sessions")
+        .join(&sid_str);
+
+    // Append behind the shim's back.
+    let journal = session_dir.join(wasit_shim::JOURNAL_FILE);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&journal)
+        .unwrap()
+        .write_all(b"{\"kind\":\"note\",\"data\":{\"external\":true}}\n")
+        .unwrap();
+
+    // Trigger another write from the shim.
+    let sid = SessionId::parse(&sid_str).unwrap();
+    let _ = c
+        .runtime(Some(hid.clone()))
+        .command(&sid, Command::prompt("keep writing"))
+        .await;
+
+    // Wait for the shim to notice: the stop ladder (stdin close → TERM → KILL) can take a few
+    // seconds. Poll snapshots until the phase is failed or lost.
+    let rt = c.runtime(Some(hid.clone()));
+    let mut last_phase = String::new();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        if let Ok(snap) = rt.snapshot(&sid).await {
+            last_phase = snap.phase.name().to_string();
+            if last_phase.contains("failed") || last_phase.contains("lost") {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(
+        last_phase.contains("failed") || last_phase.contains("lost"),
+        "session did not fail after foreign append; last phase: {last_phase}"
+    );
+
+    // After failure, the shim should have logged the foreign append.
+    let log_path = session_dir.join(LOG_FILE);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut saw_event = false;
+    while std::time::Instant::now() < deadline {
+        if let Ok(text) = std::fs::read_to_string(&log_path) {
+            saw_event = text
+                .lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .any(|v| v["ev"] == "shim.journal_foreign_write");
+            if saw_event {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(saw_event, "foreign append not logged as fatal");
 }
 
 /// A session started by an earlier build (flat layout: `<root>/sessions/<id>` with its lock
