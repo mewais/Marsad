@@ -1,0 +1,4 @@
+/* The "Cost by model" list. Its name column gives way (ellipsis) so a long model id cannot squeeze the price; the price column never shrinks. */
+.kvl.model-costs{grid-template-columns:minmax(0,1fr) auto}
+.model-costs-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.model-costs-price{white-space:nowrap;flex-shrink:0}

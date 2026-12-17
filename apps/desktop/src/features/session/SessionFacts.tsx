@@ -4,6 +4,15 @@ import { clockTime, compactNumber, money } from "../../lib/format";
 import { useDriver } from "../../state";
 import { CopyButton } from "../../ui";
 import { usageSummary } from "./usage";
+import "./SessionFacts.css";
+
+/**
+ * The short name of a model id: the part after its last "/" (`amd-openai/gpt-5.1-codex-max` → `gpt-5.1-codex-max`). An id
+ * with no "/" is its own short name. The full id stays in the row's tooltip.
+ */
+export function shortModelId(id: string): string {
+  return id.slice(id.lastIndexOf("/") + 1) || id;
+}
 
 /**
  * How to open this conversation in the user's own program: the command the daemon gave (its `argv`, quoted for reading and
@@ -65,11 +74,11 @@ export function SessionFacts({ snap }: { snap: SessionSnapshot }) {
       {u.perModel.length ? (
         <div>
           <h4>Cost by model</h4>
-          <dl className="kvl" data-testid="side-per-model">
+          <dl className="kvl model-costs" data-testid="side-per-model">
             {u.perModel.map(([m, x]) => (
               <div key={m} className="contents">
-                <dt className="mono" title={`${compactNumber(x.input_tokens)} in / ${compactNumber(x.output_tokens)} out`}>{m}</dt>
-                <dd>{money(x.cost_usd)}{x.estimated ? <span className="faint"> (est.)</span> : null}</dd>
+                <dt className="mono model-costs-name" data-testid="side-model-name" title={`${m} · ${compactNumber(x.input_tokens)} in / ${compactNumber(x.output_tokens)} out`}>{shortModelId(m)}</dt>
+                <dd className="model-costs-price">{money(x.cost_usd)}{x.estimated ? <span className="faint"> (est.)</span> : null}</dd>
               </div>
             ))}
           </dl>
