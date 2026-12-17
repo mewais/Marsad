@@ -25,8 +25,30 @@ export interface UsageSummary {
   cachePct: number;
   /** `null`: the agent does not report it. */
   contextPct: number | null;
-  /** Cost and tokens per model, as the snapshot carries them (empty when the agent reports no split). */
+  /** The whole conversation's cost and tokens per model (every generation, subagents included). */
   perModel: [string, ModelUsage][];
+  /**
+   * This run (the current process generation, since the last continue or resume), or `null` while it is the whole
+   * conversation: a run that is the total adds nothing to show.
+   */
+  run: RunSummary | null;
+}
+
+export interface RunSummary {
+  cost: number;
+  inputTokens: number;
+  outputTokens: number;
+  perModel: [string, ModelUsage][];
+}
+
+/** This run's figures, unless they are the conversation's (nothing carried from earlier generations). */
+function runSummary(snap: SessionSnapshot): RunSummary | null {
+  const run = snap.run_usage;
+  const total = snap.usage;
+  if (!run) return null;
+  const same = run.cost_usd === total.cost_usd && run.input_tokens === total.input_tokens && run.output_tokens === total.output_tokens;
+  if (same) return null;
+  return { cost: run.cost_usd, inputTokens: run.input_tokens, outputTokens: run.output_tokens, perModel: Object.entries(snap.run_usage_by_model ?? {}) };
 }
 
 /** Every usage figure of a session in one place: the session sidebar and the header both read it. */
@@ -43,5 +65,6 @@ export function usageSummary(snap: SessionSnapshot): UsageSummary {
     cachePct: cachePercent(u),
     contextPct: snap.context_pct ?? null,
     perModel: Object.entries(snap.usage_by_model ?? {}),
+    run: runSummary(snap),
   };
 }

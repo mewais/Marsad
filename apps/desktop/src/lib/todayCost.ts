@@ -7,6 +7,10 @@
  *
  * A figure can fall below its baseline (after a reload, before the agent reports again). The baseline is not moved
  * down then: the last non-negative figure is kept instead.
+ *
+ * The figure is the session's whole-conversation cost, which only grows across process generations. Defensively, a
+ * figure that falls below the last one seen but not below the baseline is read as a counter that restarted: what
+ * today had counted is kept (`carried`) and the new figure counts from zero.
  */
 
 export interface TodayLedger {
@@ -16,6 +20,8 @@ export interface TodayLedger {
   baseline: Record<string, number>;
   /** Per session key: its cost today, as of the last observation (never negative). */
   today: Record<string, number>;
+  /** Per session key: what today had counted before its counter restarted (absent: nothing). */
+  carried?: Record<string, number>;
 }
 
 /** The app's clock. Tests replace `now` to move the date. */
@@ -42,21 +48,32 @@ export function observeToday(ledger: TodayLedger, date: string, costs: Record<st
   let changed = base !== ledger;
   const baseline = { ...base.baseline };
   const today = { ...base.today };
+  const carried = { ...(base.carried ?? {}) };
   for (const [key, cost] of Object.entries(costs)) {
     if (!(key in baseline)) {
       baseline[key] = cost;
       today[key] = 0;
       changed = true;
-    } else if (cost >= baseline[key]) {
-      const d = cost - baseline[key];
+      continue;
+    }
+    const kept = carried[key] ?? 0;
+    const last = baseline[key] + (today[key] ?? 0) - kept;
+    if (cost >= last) {
+      const d = kept + cost - baseline[key];
       if (today[key] !== d) {
         today[key] = d;
         changed = true;
       }
+    } else if (cost >= baseline[key]) {
+      // The counter restarted: keep what today had counted, and count the new figure from zero.
+      carried[key] = today[key] ?? 0;
+      baseline[key] = 0;
+      today[key] = carried[key] + cost;
+      changed = true;
     }
     // Below the baseline: keep the last non-negative figure, and do not rebase.
   }
-  return changed ? { date, baseline, today } : ledger;
+  return changed ? { date, baseline, today, carried } : ledger;
 }
 
 /** The session's cost today, or 0 when the ledger is not for `date` or has not seen the session. */
@@ -71,7 +88,10 @@ export function loadTodayLedger(now: Date, storage: Storage | undefined = safeSt
     const raw = storage?.getItem(TODAY_KEY);
     if (raw) {
       const v = JSON.parse(raw) as Partial<TodayLedger>;
-      if (v && v.date === date && isNumberMap(v.baseline) && isNumberMap(v.today)) return { date, baseline: v.baseline, today: v.today };
+      if (v && v.date === date && isNumberMap(v.baseline) && isNumberMap(v.today)) {
+        const carried = isNumberMap(v.carried) ? v.carried : {};
+        return { date, baseline: v.baseline, today: v.today, carried };
+      }
     }
   } catch {
     /* a damaged record is ignored: the day starts from its first sightings again */

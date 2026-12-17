@@ -82,13 +82,24 @@ display_name?: string | null, cli_version?: string | null, model?: string | null
  */
 can_interrupt: boolean, turns_completed: number, 
 /**
- * Cumulative usage as of the last completed turn.
+ * The whole conversation's usage: every process generation, subagents included. Never
+ * lowered by a live report. Equals the sum of `usage_by_model` (cost).
  */
 usage: Usage, 
 /**
- * Per-model breakdown of `usage`, when the CLI reports one (claude `modelUsage`).
+ * Per-model breakdown of `usage`. A driver that reports no breakdown has its whole usage
+ * under the session's model (an empty key while the model is unknown).
  */
 usage_by_model?: { [key in string]: ModelUsage }, 
+/**
+ * This run's usage: the current process generation's, since it started (the last
+ * continue or resume). Equals the sum of `run_usage_by_model` (cost).
+ */
+run_usage: Usage, 
+/**
+ * Per-model breakdown of `run_usage`: only the models this run used.
+ */
+run_usage_by_model?: { [key in string]: ModelUsage }, 
 /**
  * The latest live usage report (meaning per driver: see `AgentEvent::UsageUpdate`).
  */

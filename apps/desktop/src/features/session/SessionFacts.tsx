@@ -1,4 +1,4 @@
-import type { ResumeCommand, SessionSnapshot } from "../../bridge/wire";
+import type { ModelUsage, ResumeCommand, SessionSnapshot } from "../../bridge/wire";
 import { commandLine } from "../../lib/commandLine";
 import { clockTime, compactNumber, money } from "../../lib/format";
 import { useDriver } from "../../state";
@@ -12,6 +12,35 @@ import "./SessionFacts.css";
  */
 export function shortModelId(id: string): string {
   return id.slice(id.lastIndexOf("/") + 1) || id;
+}
+
+function tokensText(input: number, output: number): string {
+  return `${compactNumber(input)} in / ${compactNumber(output)} out`;
+}
+
+/**
+ * Per-model rows of a usage figure: the short model name (full id and tokens on hover) and its cost, or its tokens for
+ * an agent that reports no cost. A row that is the whole figure (one model did it all) shows only the name: its value
+ * is the figure right above it.
+ */
+function ModelRows({ rows, whole, money: withCost, testId }: { rows: [string, ModelUsage][]; whole: { cost: number; input: number; output: number }; money: boolean; testId: string }) {
+  if (!rows.length) return null;
+  const isWhole = (x: ModelUsage) => rows.length === 1 && x.cost_usd === whole.cost && x.input_tokens === whole.input && x.output_tokens === whole.output;
+  return (
+    <>
+      <div className="faint small">{withCost ? "Cost by model" : "Tokens by model"}</div>
+      <dl className="kvl model-costs" data-testid={testId}>
+        {rows.map(([m, x]) => (
+          <div key={m} className="contents">
+            <dt className="mono model-costs-name" data-testid="side-model-name" title={`${m} · ${tokensText(x.input_tokens, x.output_tokens)}`}>{shortModelId(m) || "unknown model"}</dt>
+            <dd className="model-costs-price">
+              {isWhole(x) ? null : withCost ? <>{money(x.cost_usd)}{x.estimated ? <span className="faint"> (est.)</span> : null}</> : tokensText(x.input_tokens, x.output_tokens)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  );
 }
 
 /**
@@ -49,8 +78,6 @@ export function SessionFacts({ snap }: { snap: SessionSnapshot }) {
         <dl className="kvl">
           <dt>Model</dt><dd className="mono">{snap.model ?? "n/a"}</dd>
           <dt>Mode</dt><dd>{snap.available_modes.find((m) => m.id === snap.mode)?.label ?? snap.mode ?? "n/a"}</dd>
-          <dt>Cost so far</dt>
-          <dd data-testid="side-cost">{u.reportsCost ? <>{money(u.cost)} <span className="faint">· {u.turns} turn{u.turns === 1 ? "" : "s"}</span></> : <span className="faint">{name} does not report cost</span>}</dd>
           <dt>Context window</dt>
           <dd data-testid="side-context">
             {ctx == null ? <span className="faint">not reported</span> : (
@@ -71,18 +98,27 @@ export function SessionFacts({ snap }: { snap: SessionSnapshot }) {
           <dt>Started</dt><dd>{clockTime(snap.created_at_ms)}</dd>
         </dl>
       </div>
-      {u.perModel.length ? (
-        <div>
-          <h4>Cost by model</h4>
-          <dl className="kvl model-costs" data-testid="side-per-model">
-            {u.perModel.map(([m, x]) => (
-              <div key={m} className="contents">
-                <dt className="mono model-costs-name" data-testid="side-model-name" title={`${m} · ${compactNumber(x.input_tokens)} in / ${compactNumber(x.output_tokens)} out`}>{shortModelId(m)}</dt>
-                <dd className="model-costs-price">{money(x.cost_usd)}{x.estimated ? <span className="faint"> (est.)</span> : null}</dd>
-              </div>
-            ))}
+      <section aria-labelledby="side-total-title" className="usage-block">
+        <h4 id="side-total-title">Total</h4>
+        <dl className="kvl">
+          <dt>{u.reportsCost ? "Cost so far" : "Tokens in / out"}</dt>
+          <dd data-testid="side-cost">
+            {u.reportsCost ? <><span>{money(u.cost)}</span> <span className="faint">· {u.turns} turn{u.turns === 1 ? "" : "s"}</span></>
+              : u.reportsUsage ? tokensText(u.promptTokens, u.outputTokens)
+              : <span className="faint">{name} does not report cost</span>}
+          </dd>
+        </dl>
+        <ModelRows rows={u.perModel} whole={{ cost: snap.usage.cost_usd, input: snap.usage.input_tokens, output: snap.usage.output_tokens }} money={u.reportsCost} testId="side-per-model" />
+      </section>
+      {u.run ? (
+        <section aria-labelledby="side-run-title" className="usage-block">
+          <h4 id="side-run-title">This run</h4>
+          <dl className="kvl">
+            <dt>{u.reportsCost ? "Cost" : "Tokens in / out"}</dt>
+            <dd data-testid="side-run-cost">{u.reportsCost ? money(u.run.cost) : tokensText(u.run.inputTokens, u.run.outputTokens)}</dd>
           </dl>
-        </div>
+          <ModelRows rows={u.run.perModel} whole={{ cost: u.run.cost, input: u.run.inputTokens, output: u.run.outputTokens }} money={u.reportsCost} testId="side-run-per-model" />
+        </section>
       ) : null}
       {snap.resume_command ? <OwnTerminal cmd={snap.resume_command} /> : null}
     </>

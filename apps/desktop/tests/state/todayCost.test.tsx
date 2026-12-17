@@ -1,3 +1,4 @@
+// Today ledger must rebase when a generation resets its cumulative counters.
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { App } from "../../src/App";
@@ -81,6 +82,21 @@ describe("cost today: current minus the first sighting today", () => {
     await waitFor(() => expect(statusBar().getByText(/^Today \$2\.00/)).toBeInTheDocument());
     expect(statusBar().getByText(/^Today/).textContent).not.toMatch(/-/);
     expect(JSON.parse(localStorage.getItem(TODAY_KEY)!).baseline[`${s.host}/${s.id}`]).toBeCloseTo(c0, 6);
+  });
+
+  it("today_across_generation_reset_accumulates_continue", async () => {
+    at(day(5));
+    const backend = quietBackend();
+    const s = sessionByName(backend, "migrate-auth-middleware");
+
+    act(() => backend.patchSession(s.host, s.id, { usage: { ...backend.snapshot(s.host, s.id).usage, cost_usd: 1 } }));
+    await renderApp("/inbox", backend);
+
+    act(() => backend.patchSession(s.host, s.id, { usage: { ...backend.snapshot(s.host, s.id).usage, cost_usd: 2 } }));
+    await waitFor(() => expect(statusBar().getByText(/^Today \$1\.00/)).toBeInTheDocument());
+
+    act(() => backend.patchSession(s.host, s.id, { usage: { ...backend.snapshot(s.host, s.id).usage, cost_usd: 1.5 } }));
+    await waitFor(() => expect(statusBar().getByText(/^Today \$2\.50/)).toBeInTheDocument());
   });
 
   it("a damaged or other-day saved ledger is not used", () => {

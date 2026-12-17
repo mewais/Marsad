@@ -215,6 +215,9 @@ export function buildSession(spec: Spec, now: number): Built {
     turns_completed: spec.kind === "working" ? 1 : 3,
     usage: usage(spec.cost),
     usage_by_model: modelSplit(spec.driver, usage(spec.cost), spec.cost),
+    // One process generation so far: this run is the whole conversation.
+    run_usage: usage(spec.cost),
+    run_usage_by_model: modelSplit(spec.driver, usage(spec.cost), spec.cost),
     context_pct: Math.min(90, 12 + spec.n * 3),
     ...work,
     plan: spec.kind === "working" && !spec.backgroundOnly ? [...planEntries.slice(0, 1), { content: spec.line, priority: "medium", status: "in_progress" }] : planEntries,

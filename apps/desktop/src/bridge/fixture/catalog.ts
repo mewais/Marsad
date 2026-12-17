@@ -72,7 +72,7 @@ export const DRIVERS: DriverDef[] = [
     resumeArgv: (id) => ["claude", "--resume", id],
   },
   {
-    id: "codex", display_name: "Codex", binary: "codex", capabilities: caps({ prompt_while_busy: "steered", streaming_output: true, run_shell_mode: "native", fork: true, compact: true }), prompt_input: promptInput("path_reference", false, 20 * 1024 * 1024), version: "0.58.0",
+    id: "codex", display_name: "Codex", binary: "codex", capabilities: caps({ cost: false, prompt_while_busy: "steered", streaming_output: true, run_shell_mode: "native", fork: true, compact: true }), prompt_input: promptInput("path_reference", false, 20 * 1024 * 1024), version: "0.58.0",
     models: [m("gpt-5-codex", true), m("gpt-5-codex-mini"), m("gpt-5"), m("o4-mini")],
     modes: [
       { id: "read-only", label: "Read only", description: "" },

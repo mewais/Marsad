@@ -1125,7 +1125,7 @@ impl Actor {
 
     fn view(&self, ws: &Workstream) -> WorkstreamView {
         let mut nodes = Vec::new();
-        let mut cost = WorkstreamCost::default();
+        let mut cost = session_costs(ws, &self.sessions);
         let mut agents: HashMap<String, (AgentId, NodeSession)> = HashMap::new();
         for n in &ws.nodes {
             let host = n
@@ -1139,10 +1139,6 @@ impl Actor {
                 .as_ref()
                 .and_then(|s| self.sessions.get(s))
                 .cloned();
-            if let Some(s) = &snap {
-                cost.sessions_usd += s.usage.cost_usd;
-                cost.by_node.insert(n.id.clone(), s.usage.cost_usd);
-            }
             if let Some(s) = &n.session {
                 agents.insert(
                     n.id.clone(),
@@ -1328,8 +1324,29 @@ where
     }
 }
 
+/// What the nodes' sessions cost: each session's whole conversation (`SessionSnapshot::usage`:
+/// every process generation, subagents included), not only its current run, so a continued
+/// session's earlier spend still counts.
+fn session_costs(
+    ws: &Workstream,
+    sessions: &HashMap<NodeSession, SessionSnapshot>,
+) -> WorkstreamCost {
+    let mut cost = WorkstreamCost::default();
+    for n in &ws.nodes {
+        if let Some(s) = n.session.as_ref().and_then(|s| sessions.get(s)) {
+            cost.sessions_usd += s.usage.cost_usd;
+            cost.by_node.insert(n.id.clone(), s.usage.cost_usd);
+        }
+    }
+    cost
+}
+
 #[cfg(test)]
 mod tests {
+    // API required: WorkstreamView.cost must be derived from the conversation-wide session usage
+    // (SessionSnapshot.usage / usage_by_model), not the per-generation run usage. run_usage and
+    // run_usage_by_model (current process generation only) are referenced here even if the
+    // implementation has not added them yet.
     use super::*;
     use marsad_proto::workstream::{WorkstreamEdge, WorkstreamNode};
     use std::sync::{Arc, Mutex};
@@ -1489,5 +1506,55 @@ mod tests {
             .unwrap();
         assert_eq!(r, Ok(()));
         assert_eq!(*sends.lock().unwrap(), 2);
+    }
+
+    #[test]
+    fn workstream_cost_uses_lifetime_usage_not_run_usage() {
+        let mut ws = Workstream::new("ws", "WS");
+        ws.state = WorkstreamState::Running;
+        ws.nodes = vec![node("owner", Some(("hub", "aaaaaaaaaaaa")))];
+
+        let row = |cost: f64| wasit_core::ModelUsage {
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_usd: cost,
+            estimated: false,
+        };
+        let snapshot: SessionSnapshot = serde_json::from_value(serde_json::json!({
+            "id": "aaaaaaaaaaaa",
+            "driver": "kilo",
+            "created_at_ms": 0,
+            "capabilities": {
+                "interrupt": false, "set_model": false, "set_mode": false,
+                "slash_commands": false, "permission_gates": false, "questions": false,
+                "plan_gate": false, "usage": true, "cost": true, "resume": true,
+                "continue_latest": false, "streaming_output": true,
+                "prompt_while_busy": "steered", "run_shell_mode": "runtime"
+            },
+            "phase": {"state": "idle"},
+            "generation": 2,
+            "turns_completed": 1,
+            "usage": {"cost_usd": 1.6},
+            "usage_by_model": {"kilo-owner": row(1.6)},
+            "run_usage": {"cost_usd": 0.6},
+            "run_usage_by_model": {"kilo-owner": row(0.6)},
+            "last_activity_ms": 0,
+            "cursor": 0,
+            "loaded": true
+        }))
+        .unwrap();
+        let mut sessions = HashMap::new();
+        sessions.insert(
+            NodeSession {
+                host: HostId::new("hub"),
+                session: marsad_proto::SessionId::parse("aaaaaaaaaaaa").unwrap(),
+            },
+            snapshot,
+        );
+
+        // Cost must take the conversation totals (1.6), not this run's (0.6).
+        let cost = session_costs(&ws, &sessions);
+        assert_eq!(cost.sessions_usd, 1.6);
+        assert_eq!(cost.by_node.get("owner"), Some(&1.6));
     }
 }
