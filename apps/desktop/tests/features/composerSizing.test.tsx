@@ -47,6 +47,9 @@ function mockLayout() {
   Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", {
     configurable: true,
     get(this: HTMLTextAreaElement) {
+      // The hidden mirror is off-screen and has no clientWidth unless the test gives it one; default to the live textarea's
+      // width so the mirror measures the same wrapping.
+      if (this.clientWidth === 0) this.style.width = "400px";
       return linesHeight(rowsOf(this.value));
     },
   });
@@ -99,6 +102,50 @@ describe("composer grows with its text", () => {
     // One logical line of 100 characters wraps to three rows at 40 columns.
     fireEvent.change(ta, { target: { value: "x".repeat(100) } });
     expect(heightOf(ta)).toBe(`${linesHeight(3)}px`);
+  });
+
+  it("typing that changes nothing in the composer height does not change the transcript scroll position", async () => {
+    await openA();
+    const ta = await box();
+    const list = document.querySelector(".transcript") as HTMLElement;
+    const before = list.scrollTop;
+
+    fireEvent.change(ta, { target: { value: "ab" } });
+    expect(heightOf(ta)).toBe(`${linesHeight(1)}px`);
+    expect(list.scrollTop).toBe(before);
+
+    fireEvent.change(ta, { target: { value: "abc" } });
+    expect(heightOf(ta)).toBe(`${linesHeight(1)}px`);
+    expect(list.scrollTop).toBe(before);
+  });
+
+  it("when the composer grows by a line while following, the transcript stays pinned to the bottom", async () => {
+    await openA();
+    const ta = await box();
+    const list = document.querySelector(".transcript") as HTMLElement;
+    await waitFor(() => expect(list.scrollTop).toBe(list.scrollHeight - list.clientHeight));
+
+    fireEvent.change(ta, { target: { value: lines(3) } });
+    expect(heightOf(ta)).toBe(`${linesHeight(3)}px`);
+    await waitFor(() => expect(list.scrollTop).toBe(list.scrollHeight - list.clientHeight));
+  });
+
+  it("when not following (user scrolled up), a composer resize does not move the user's position", async () => {
+    await openA();
+    const ta = await box();
+    const list = document.querySelector(".transcript") as HTMLElement;
+    await waitFor(() => expect(list.scrollTop).toBe(list.scrollHeight - list.clientHeight));
+
+    // Scroll up to leave the bottom.
+    act(() => {
+      list.scrollTop = Math.max(0, list.scrollTop - 200);
+      fireEvent.scroll(list);
+    });
+    const held = list.scrollTop;
+
+    fireEvent.change(ta, { target: { value: lines(5) } });
+    expect(heightOf(ta)).toBe(`${linesHeight(5)}px`);
+    expect(list.scrollTop).toBe(held);
   });
 });
 

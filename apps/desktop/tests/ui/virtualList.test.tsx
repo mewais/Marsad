@@ -237,6 +237,66 @@ describe("VirtualList stick to end regressions", () => {
   });
 });
 
+describe("VirtualList viewport resize while following", () => {
+  it("keeps the bottom pinned when the viewport shrinks", async () => {
+    const { rerender } = render(list(rows(0, 100), { stickToEnd: true, anchor: "end" }));
+    const base = box().scrollTop;
+    const end = 100 * ROW - VIEW;
+    expect(base).toBe(end);
+    // Shrink the viewport by 60px (as if the composer grew).
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("vlist")) return VIEW - 60;
+        return 0;
+      },
+    });
+    const ro = FakeRO.list[0];
+    act(() => ro.cb([{ target: box(), borderBoxSize: [{ blockSize: VIEW - 60 }] } as unknown as ResizeObserverEntry], ro as unknown as ResizeObserver));
+    // A viewport-only resize does not change the layout; the next render (here triggered by an append) applies the follow.
+    rerender(list(rows(0, 101), { stickToEnd: true, anchor: "end" }));
+    await flushRaf();
+    expect(box().scrollTop).toBe(101 * ROW - (VIEW - 60));
+  });
+
+  it("keeps the bottom pinned when the viewport grows", async () => {
+    const { rerender } = render(list(rows(0, 100), { stickToEnd: true, anchor: "end" }));
+    const base = box().scrollTop;
+    const end = 100 * ROW - VIEW;
+    expect(base).toBe(end);
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("vlist")) return VIEW + 40;
+        return 0;
+      },
+    });
+    const ro = FakeRO.list[0];
+    act(() => ro.cb([{ target: box(), borderBoxSize: [{ blockSize: VIEW + 40 }] } as unknown as ResizeObserverEntry], ro as unknown as ResizeObserver));
+    rerender(list(rows(0, 101), { stickToEnd: true, anchor: "end" }));
+    await flushRaf();
+    expect(box().scrollTop).toBe(101 * ROW - (VIEW + 40));
+  });
+
+  it("does not move the reader when not following", async () => {
+    const { rerender } = render(list(rows(0, 100), { stickToEnd: true, anchor: "end" }));
+    userScroll(500); // reader leaves the end
+    const held = box().scrollTop;
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.classList.contains("vlist")) return VIEW - 60;
+        return 0;
+      },
+    });
+    const ro = FakeRO.list[0];
+    act(() => ro.cb([{ target: box(), borderBoxSize: [{ blockSize: VIEW - 60 }] } as unknown as ResizeObserverEntry], ro as unknown as ResizeObserver));
+    rerender(list(rows(0, 101), { stickToEnd: true, anchor: "end" }));
+    await flushRaf();
+    expect(box().scrollTop).toBe(held);
+  });
+});
+
 describe("VirtualList stick to end (variable heights)", () => {
   // jsdom has no layout, so model the real rendered extent: `.vlist` scrollHeight is the sum of its spacer heights and its
   // mounted rows' real heights (from HEIGHTS), and scrollTop clamps to scrollHeight - clientHeight — exactly what a browser does,

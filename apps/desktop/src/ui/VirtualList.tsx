@@ -277,6 +277,10 @@ function VirtualListInner<T>(
     }
   };
 
+  // Track the viewport's previous height so a commit can keep the bottom pinned when the viewport shrinks or
+  // grows while following (e.g. the composer auto-grows above the transcript), without toggling follow state.
+  const lastViewport = useRef(0);
+
   // Every commit: first keep the reader where they were (following the end, or holding the first visible row on screen), then
   // record the new position. The layout is the one just committed; the reader's position is the one before it.
   useLayoutEffect(() => {
@@ -286,9 +290,24 @@ function VirtualListInner<T>(
     if (!el) return;
     const f = follow.current;
     const lay = layout.current;
-    if (stickToEnd && f.following) followEnd(el);
-    else if (anchor === "end" && needAnchorEnd.current) followEnd(el);
-    else if (keepAnchor) holdAnchor(el, lay);
+    const vh = el.clientHeight;
+    const viewportDelta = vh - lastViewport.current;
+    lastViewport.current = vh;
+
+    if (stickToEnd && f.following) {
+      // When the viewport itself resized, shift scrollTop by the same delta so the bottom stays pinned.
+      // followEnd then clamps to the new extent. This must happen before the render that uses the new viewport.
+      if (viewportDelta !== 0) {
+        const next = el.scrollTop + viewportDelta;
+        const max = Math.max(0, lay.offsets[lay.keys.length] - vh);
+        el.scrollTop = Math.min(Math.max(0, next), max);
+      }
+      followEnd(el);
+    } else if (anchor === "end" && needAnchorEnd.current) {
+      followEnd(el);
+    } else if (keepAnchor) {
+      holdAnchor(el, lay);
+    }
 
     if (anchor === "end" && needAnchorEnd.current) needAnchorEnd.current = false;
     if (!ready && (anchor !== "end" || !needAnchorEnd.current)) setReady(true);

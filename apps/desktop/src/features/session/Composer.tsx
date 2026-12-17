@@ -54,9 +54,10 @@ export function promptHeight(scrollHeight: number, lineHeight: number, paddingY:
 }
 
 /**
- * Sizes the prompt box to its content. The height is reset to auto first so scrollHeight is the content's own height, and that
- * is the only way a shrink is seen after text is removed. The line height comes from the computed style; "normal" (not a
- * length) falls back to 1.2 times the font size, which is how browsers size a normal line.
+ * Sizes the prompt box to its content without collapsing the live element. A hidden mirror is given the same width and
+ * text so its `scrollHeight` is the content's true height; the live textarea keeps its height until the new value is known,
+ * so the composer never momentarily shrinks and the transcript viewport never flickers. The line height comes from the
+ * computed style; "normal" (not a length) falls back to 1.2 times the font size, which is how browsers size a normal line.
  */
 function fitPrompt(ta: HTMLTextAreaElement) {
   const cs = getComputedStyle(ta);
@@ -64,10 +65,55 @@ function fitPrompt(ta: HTMLTextAreaElement) {
   const parsedLine = parseFloat(cs.lineHeight);
   const lineHeight = Number.isFinite(parsedLine) ? parsedLine : fontSize * 1.2;
   const paddingY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-  ta.style.height = "auto";
-  const { height, scrolls } = promptHeight(ta.scrollHeight, lineHeight, paddingY);
-  ta.style.height = `${height}px`;
-  ta.style.overflowY = scrolls ? "auto" : "hidden";
+
+  // Measure with a mirror so the live element's height (and therefore the transcript viewport) stays stable.
+  const mirror = getMirror();
+  mirror.value = ta.value;
+  const { height, scrolls } = promptHeight(mirror.scrollHeight, lineHeight, paddingY);
+
+  // Only touch the live element when the height actually changes; overflowY is cheap but also skipped when unchanged.
+  const nextHeight = `${height}px`;
+  const nextOverflow = scrolls ? "auto" : "hidden";
+  if (ta.style.height !== nextHeight) ta.style.height = nextHeight;
+  if (ta.style.overflowY !== nextOverflow) ta.style.overflowY = nextOverflow;
+}
+
+/** A hidden textarea that mirrors the live prompt box's width and metrics so it can be measured without reflowing the page. */
+let mirror: HTMLTextAreaElement | null = null;
+function getMirror(): HTMLTextAreaElement {
+  if (mirror) return mirror;
+  mirror = document.createElement("textarea");
+  mirror.setAttribute("aria-hidden", "true");
+  mirror.style.cssText =
+    "position:absolute;top:-9999px;left:-9999px;visibility:hidden;pointer-events:none;overflow:hidden;resize:none;box-sizing:border-box;";
+  document.body.appendChild(mirror);
+  return mirror;
+}
+
+/** Keep the mirror in sync with the live textarea's width and padding, which affect wrapping and therefore scrollHeight. */
+function syncMirror(ta: HTMLTextAreaElement) {
+  const m = getMirror();
+  const cs = getComputedStyle(ta);
+  m.style.width = `${ta.clientWidth}px`;
+  m.style.font = cs.font;
+  m.style.lineHeight = cs.lineHeight;
+  m.style.fontSize = cs.fontSize;
+  m.style.paddingTop = cs.paddingTop;
+  m.style.paddingBottom = cs.paddingBottom;
+  m.style.paddingLeft = cs.paddingLeft;
+  m.style.paddingRight = cs.paddingRight;
+  m.style.border = cs.border;
+  m.style.letterSpacing = cs.letterSpacing;
+  m.style.wordSpacing = cs.wordSpacing;
+  m.style.textTransform = cs.textTransform;
+}
+
+/** Remove the hidden mirror when the composer unmounts. */
+export function removePromptMirror() {
+  if (mirror) {
+    mirror.remove();
+    mirror = null;
+  }
 }
 
 /** Pending attachments: thumbnails or chips, each with its tooltip and a remove button. */
@@ -161,7 +207,10 @@ function MessageBox({ sessionKey, snap }: { sessionKey: string; snap: SessionSna
   const box = useRef<HTMLDivElement>(null);
   // Every change of the text re-sizes the box: typing, a quote, a recalled prompt, a clear after send, and a restored draft on mount.
   useLayoutEffect(() => {
-    if (ta.current) fitPrompt(ta.current);
+    if (ta.current) {
+      syncMirror(ta.current);
+      fitPrompt(ta.current);
+    }
   }, [text]);
   // Wrapping depends on the width, so a width change re-sizes the box. Height changes of the box itself are not re-measured.
   useLayoutEffect(() => {
@@ -171,10 +220,14 @@ function MessageBox({ sessionKey, snap }: { sessionKey: string; snap: SessionSna
     const ro = new ResizeObserver(() => {
       if (!ta.current || el.clientWidth === width) return;
       width = el.clientWidth;
+      syncMirror(ta.current);
       fitPrompt(ta.current);
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      removePromptMirror();
+    };
   }, []);
   // A quote from a row's ⋯ menu goes into this composer's text while it is open, and the box takes the focus.
   useEffect(() => onQuote(sessionKey, (q) => {
