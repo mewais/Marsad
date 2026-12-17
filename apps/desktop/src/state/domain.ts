@@ -46,6 +46,11 @@ export interface SessionView {
    */
   moved: MovedTo | null;
   /**
+   * Stopped on another node that left no verdict on continuing it (`continuable` false, no `not_continuable`): nothing here
+   * can confirm the conversation was saved, so it is offered only as a forced "Continue anyway" (see `unconfirmedStop`).
+   */
+  unconfirmed: boolean;
+  /**
    * What this view shows is the last the app knew, not live: the app lost its link to the local
    * daemon, or the session's host is not connected / has not delivered its list over the current
    * link. Its status then says where the session was, not what it is doing.
@@ -280,10 +285,15 @@ export function buildView(host: HostId, s: SessionSnapshot, mark: SeenMark | und
     onNode: s.node?.hostname ?? "",
     onNodeKey: s.node?.key ?? "",
     moved: s.moved_to ?? null,
+    unconfirmed: unconfirmedStop(s),
     stale,
     catchingUp,
   };
 }
+
+/** A session stopped on another node whose owner sealed no verdict: continuing it is the user's risk (a takeover). */
+export const unconfirmedStop = (s: Pick<SessionSnapshot, "placement" | "continuable" | "not_continuable">): boolean =>
+  s.placement === "stopped_elsewhere" && !s.continuable && !s.not_continuable;
 
 /** Whether the session belongs to another node than the one this host serves. */
 export const isElsewhere = (v: Pick<SessionView, "placement">): boolean => v.placement !== "local";

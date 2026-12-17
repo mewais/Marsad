@@ -64,7 +64,9 @@ describe("session page: the controls match where the process runs", () => {
     expect(screen.getByTestId("placement-note")).toHaveTextContent("Stopped on narval");
     expect(screen.queryByRole("button", { name: "End session" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Interrupt" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Continue here" })).toBeEnabled();
+    // No verdict: only the forced, confirmed continue is offered (see continueAnyway.test.tsx).
+    expect(screen.queryByRole("button", { name: "Continue here" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue anyway…" })).toBeEnabled();
   });
 
   it("local_running_session_offers_stop_session", async () => {

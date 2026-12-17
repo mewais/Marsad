@@ -9,7 +9,8 @@ export const mayRunElsewhere = (v: Pick<SessionView, "placement">): boolean => v
 
 /**
  * "Continue here anyway": hands over a session that may still run on another machine. Confirmed, it continues the session
- * here with `takeover` and follows `moved_to` like Continue does. The runtime decides whether the takeover is allowed.
+ * here with `takeover` and follows `moved_to` like Continue does. A session stopped elsewhere with no verdict on continuing it
+ * (`view.unconfirmed`) gets the same forced continue, warned that its conversation may not have been saved. The runtime decides whether the takeover is allowed.
  */
 export function ContinueAnywayButton({ view }: { view: SessionView }) {
   const actions = useActions();
@@ -18,7 +19,8 @@ export function ContinueAnywayButton({ view }: { view: SessionView }) {
   const pending = usePending(continuePendingKey(view.key)) === "pending";
   // Not the session's placement block: that is what this action is for. Only the link to its host can stop it.
   const reach = useReach(view.host);
-  if (!mayRunElsewhere(view)) return null;
+  const unconfirmed = view.unconfirmed;
+  if (!mayRunElsewhere(view) && !unconfirmed) return null;
   const go = async () => {
     setAsking(false);
     const made = await actions.continueSession(view.key, true);
@@ -27,9 +29,11 @@ export function ContinueAnywayButton({ view }: { view: SessionView }) {
   const where = view.onNode ? placementNodeLabel(view.onNode) : "another machine";
   return (
     <>
-      <Button size="sm" variant="ghost" icon="refresh" pending={pending} blocked={reach} onClick={() => setAsking(true)}>Continue here anyway…</Button>
+      <Button size="sm" variant={unconfirmed ? "warn" : "ghost"} icon="refresh" pending={pending} blocked={reach} onClick={() => setAsking(true)}>{unconfirmed ? "Continue anyway…" : "Continue here anyway…"}</Button>
       <ConfirmDialog open={asking} title={`Continue ${view.name} here?`} confirmLabel="Continue here" danger pending={pending} onConfirm={() => void go()} onClose={() => setAsking(false)}>
-        This session may still be running on {where}. Continuing here takes it over: until that machine notices, two agents may work on the same conversation and files. Continue?
+        {unconfirmed
+          ? "This node can't confirm the conversation was saved. Continuing resumes it here; if it wasn't saved, the agent will report an error."
+          : `This session may still be running on ${where}. Continuing here takes it over: until that machine notices, two agents may work on the same conversation and files. Continue?`}
       </ConfirmDialog>
     </>
   );
@@ -65,7 +69,8 @@ export function ContinueButton({ view, why = false }: { view: SessionView; why?:
   const blocked = useSessionReach(view);
   const pending = usePending(continuePendingKey(view.key)) === "pending";
   const c = view.cont;
-  if (c.kind === "running") return null;
+  // Without the owner's verdict only the forced "Continue anyway" (`ContinueAnywayButton`) is offered.
+  if (c.kind === "running" || view.unconfirmed) return null;
   const reason = c.kind === "blocked" ? notContinuableWords(c.why) : null;
   // A session stopped on another node continues here as a new session: the reply says which, and that is where to go.
   const continueIt = async () => {

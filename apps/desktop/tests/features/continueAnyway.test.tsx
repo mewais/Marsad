@@ -1,3 +1,5 @@
+// APIs exercised: FixtureBackend sessions.continue (with and without takeover) and the Inbox/Session
+// actions that surface continue and takeover affordances for foreign sessions.
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
@@ -5,13 +7,16 @@ import type { FixtureBackend } from "../../src/bridge/fixture/FixtureBackend";
 import { FIXTURE_HOSTS } from "../../src/bridge/fixture/catalog";
 import { MOVED_SPECS, PLACED_SPECS, UNKNOWN_SPECS } from "../../src/bridge/fixture/placed";
 import { SPECS, type Spec } from "../../src/bridge/fixture/sessions";
-import type { HostEntry } from "../../src/bridge/wire";
+import type { HostEntry, SessionSnapshot } from "../../src/bridge/wire";
 import { quietBackend, renderApp, sessionByName } from "../helpers";
 
 const requests = (b: FixtureBackend, method: string) => b.requests.filter((r) => r.method === method);
 const row = (key: string) => document.querySelector(`[data-session="${key}"]`) as HTMLElement;
 const takeoverText = (where: string) =>
   `This session may still be running on ${where}. Continuing here takes it over: until that machine notices, two agents may work on the same conversation and files. Continue?`;
+
+const entryOf = (backend: FixtureBackend, host: string, id: string) =>
+  (backend as unknown as { hosts: Map<string, { sessions: Map<string, { snap: SessionSnapshot }> }> }).hosts.get(host)!.sessions.get(id)!;
 
 /** The fixture with the sessions of the host's other nodes and the ones from machines sharing its home. */
 const placedBackend = () => quietBackend({ specs: [...SPECS, ...PLACED_SPECS, ...UNKNOWN_SPECS] });
@@ -61,6 +66,50 @@ describe("continue anyway, exit reason and short placement status", () => {
     expect(within(row(s.key)).queryByRole("button", { name: "Continue here anyway…" })).toBeNull();
     await user.click(within(row(s.key)).getByRole("button", { name: "Continue here" }));
     await waitFor(() => expect(requests(backend, "sessions.continue").map((q) => q.params)).toEqual([{ id: s.id, takeover: false }]));
+  });
+
+  it("stopped_elsewhere_with_no_verdict_offers_dangerous_continue_anyway", async () => {
+    const user = userEvent.setup();
+    const backend = placedBackend();
+    const s = sessionByName(backend, "narval-bench-notes");
+    const entry = entryOf(backend, s.host, s.id);
+    entry.snap = {
+      ...entry.snap,
+      placement: "stopped_elsewhere",
+      node: { key: "narval", hostname: "narval" },
+      continuable: false,
+      not_continuable: null,
+    };
+
+    await renderApp("/inbox", backend);
+    const r = row(s.key);
+    const takeover = within(r).getByRole("button", { name: "Continue anyway…" });
+    expect(takeover).toHaveClass("warn");
+    expect(within(r).queryByRole("button", { name: "Continue here" })).toBeNull();
+
+    await user.click(takeover);
+    const dlg = await screen.findByRole("dialog");
+    expect(within(dlg).getByText(/can't confirm the conversation was saved/i)).toBeInTheDocument();
+    expect(within(dlg).getByText(/resumes it here/i)).toBeInTheDocument();
+    expect(within(dlg).getByText(/agent will report an error/i)).toBeInTheDocument();
+    await user.click(within(dlg).getByRole("button", { name: "Continue here" }));
+    await waitFor(() =>
+      expect(requests(backend, "sessions.continue").map((q) => q.params)).toEqual([{ id: s.id, takeover: true }]),
+    );
+  });
+
+  it("positively_continuable_foreign_session_keeps_plain_continue", async () => {
+    const user = userEvent.setup();
+    const backend = placedBackend();
+    const s = sessionByName(backend, "narval-bench-notes");
+    await renderApp("/inbox", backend);
+    const r = row(s.key);
+    expect(within(r).getByRole("button", { name: "Continue here" })).toBeInTheDocument();
+    expect(within(r).queryByRole("button", { name: "Continue anyway…" })).toBeNull();
+    await user.click(within(r).getByRole("button", { name: "Continue here" }));
+    await waitFor(() =>
+      expect(requests(backend, "sessions.continue").map((q) => q.params)).toEqual([{ id: s.id, takeover: false }]),
+    );
   });
 
   it("exit_reason_shown", async () => {
