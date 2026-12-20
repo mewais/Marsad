@@ -1336,6 +1336,14 @@ fn twin_of<'a>(
         .map(|e| (e.id.clone(), e.name.clone()))
 }
 
+/// Whether a connect rides the host's shared connection. A switched connect never does: the
+/// shared connection is the alias's own, and a mux client ignores `HostName`, so it would reach
+/// the node the alias's master is on, not the one the user picked. The switch is a connection of
+/// its own, one attempt, with no master to leave behind.
+fn shares_connection(entry: &HostEntry, switch: Option<&NodeInfo>) -> bool {
+    switch.is_none() && Masters::applies(entry)
+}
+
 /// A failure of a connect switched to `node` (`hosts.pin`) names the node it could not reach;
 /// the switch is already dropped, so the next connect goes through the route as configured.
 fn switch_failure(node: Option<&NodeInfo>, error: ConnectError) -> ConnectError {
@@ -1582,7 +1590,7 @@ impl BootstrapConnector {
         // An ssh host on a Linux or macOS hub has one shared connection: opened here, once,
         // with every prompt of the attempt (the sign-in step); every command after it rides it
         // and can never ask. Anywhere else the one command below does it all.
-        let control = if Masters::applies(&entry) {
+        let control = if shares_connection(&entry, switch) {
             Some(
                 self.shared_connection(spec, &entry, switch, &exe, trail, &signin)
                     .await?,
@@ -2239,6 +2247,9 @@ mod tests {
             switched.iter().any(|a| a == "HostName=10.0.0.2"),
             "{switched:?}"
         );
+        // A switched connect never rides the alias's shared connection, whatever the host has.
+        assert!(!shares_connection(&e, Some(&n2)));
+        assert_eq!(shares_connection(&e, None), Masters::applies(&e));
         let next = bootstrap_argv_via(&e, None, target, SshRoute::Plain).unwrap();
         assert!(!next.iter().any(|a| a.starts_with("HostName=")), "{next:?}");
     }

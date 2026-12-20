@@ -129,6 +129,12 @@ fn ssh_host_options(
 /// for the alias (the nodes behind a cluster's alias share its host key). An explicit port is
 /// part of how `known_hosts` names the alias (`[alias]:port`).
 ///
+/// The node's address is often private to the cluster (unreachable from outside), so the switch
+/// also jumps through the alias itself: [`bootstrap_argv_via`] adds `-J <alias>` (see
+/// [`switch_jump`]). A command-line `-o HostName=` applies to the target only: the jump is a
+/// separate ssh that reads the alias's own configuration, and ssh forwards to the node's
+/// address from the jump's side.
+///
 /// Without a switch it is the route as configured: a recorded node address (from
 /// `SSH_CONNECTION`) may be unreachable from here (NAT), so it is never used on its own.
 pub fn route_kind<'a>(entry: &'a HostEntry, switch: Option<&NodeInfo>) -> Cow<'a, HostKind> {
@@ -163,9 +169,47 @@ pub fn route_kind<'a>(entry: &'a HostEntry, switch: Option<&NodeInfo>) -> Cow<'a
     })
 }
 
+/// The `-J` destination of a switch to `kind` (the switched route of [`route_kind`]): the alias
+/// itself, with its port when the entry records one, so the jump is the alias's own connection
+/// (its user, key and configuration). It carries no `HostName`: the target's override is never
+/// the jump's. When the alias records a `ProxyJump` in its options, that chain comes first, as
+/// `<chain>,<alias>`: `-J` replaces a `ProxyJump` option, so the chain must be named here or it
+/// would be lost. `None` for anything but an ssh host.
+fn switch_jump(kind: &HostKind) -> Option<String> {
+    let HostKind::Ssh {
+        target,
+        port,
+        options,
+        ..
+    } = kind
+    else {
+        return None;
+    };
+    let alias = match port {
+        Some(p) => format!("{target}:{p}"),
+        None => target.clone(),
+    };
+    // ssh takes the first value of an option; `none` (or nothing) is no chain.
+    let first = options.iter().find_map(|o| {
+        let (k, v) = o.split_once('=')?;
+        k.trim().eq_ignore_ascii_case("ProxyJump").then(|| v.trim())
+    });
+    Some(match first {
+        Some(chain) if !chain.is_empty() && !chain.eq_ignore_ascii_case("none") => {
+            format!("{chain},{alias}")
+        }
+        _ => alias,
+    })
+}
+
 /// The argv prefix of the ssh command of `route` for `kind` (for a WSL host, whatever the
-/// route: it has no ssh). `None` for the local host.
-pub fn transport_prefix_via(kind: &HostKind, route: SshRoute<'_>) -> Option<Vec<String>> {
+/// route: it has no ssh). `jump` is the `-J` destination of a switch, see [`switch_jump`]; it
+/// comes before the host's own options. `None` for the local host.
+pub fn transport_prefix_via(
+    kind: &HostKind,
+    route: SshRoute<'_>,
+    jump: Option<&str>,
+) -> Option<Vec<String>> {
     match kind {
         HostKind::Local => None,
         HostKind::Ssh {
@@ -199,6 +243,11 @@ pub fn transport_prefix_via(kind: &HostKind, route: SshRoute<'_>) -> Option<Vec<
                     argv.extend(o("ControlPersist=yes".into()));
                     argv.extend(["-E".to_string(), master_log(control).display().to_string()]);
                 }
+            }
+            // `-J` before the host's options: ssh refuses a `-J` that follows a `-o ProxyJump=`
+            // ("Only a single -J option is permitted"), and it replaces a `-o ProxyCommand=`.
+            if let Some(j) = jump {
+                argv.extend(["-J".to_string(), j.to_string()]);
             }
             argv.extend(ssh_host_options(port, identity_file, options));
             argv.push("--".to_string());
@@ -501,7 +550,14 @@ pub fn bootstrap_argv_via(
     t: BootTarget<'_>,
     route: SshRoute<'_>,
 ) -> Option<Vec<String>> {
-    let mut argv = transport_prefix_via(&route_kind(entry, switch), route)?;
+    let kind = route_kind(entry, switch);
+    // Only a switch that really applies (a node with an address) jumps: `route_kind` hands the
+    // route as configured back otherwise, borrowed.
+    let jump = match &kind {
+        Cow::Owned(k) => switch_jump(k),
+        Cow::Borrowed(_) => None,
+    };
+    let mut argv = transport_prefix_via(&kind, route, jump.as_deref())?;
     if !safe_host_id(entry.id.as_str()) || !safe_host_id(t.host_id) || !safe_host_id(t.hub_id) {
         return None;
     }
@@ -666,6 +722,62 @@ mod tests {
         });
         w.nodes = e.nodes.clone();
         assert_eq!(route_kind(&w, Some(&e.nodes[0])).as_ref(), &w.kind);
+    }
+
+    /// A switch jumps through the alias itself: `-J <alias>` before the target, in every route,
+    /// so the node's address is reached from the cluster's front door. The jump carries no
+    /// `HostName`: the override is the target's only.
+    #[test]
+    fn switch_jumps_through_the_alias_before_the_target() {
+        let ctl = Path::new("/run/m/ssh/0123456789abcdef");
+        let e = cluster(None);
+        for route in [
+            SshRoute::Plain,
+            SshRoute::Link { control: ctl },
+            SshRoute::SignIn { control: ctl },
+        ] {
+            let a = bootstrap_argv_via(&e, Some(&e.nodes[0]), T, route).unwrap();
+            let j = a.iter().position(|x| x == "-J");
+            let j = j.unwrap_or_else(|| panic!("a switch jumps through the alias: {a:?}"));
+            // The cluster records `ProxyJump=bastion`: the chain comes first, then the alias.
+            assert_eq!(a[j + 1], "bastion,me@narval", "{a:?}");
+            let at = a.iter().position(|x| x == "--").unwrap();
+            assert!(j < at, "the jump is an option, before the target: {a:?}");
+            assert_eq!(a[at + 1], "me@narval", "{a:?}");
+            assert!(a.iter().any(|x| x == "HostName=10.0.0.2"), "{a:?}");
+            assert!(a.iter().any(|x| x == "HostKeyAlias=narval"), "{a:?}");
+            assert!(!a[j + 1].contains("HostName"), "{a:?}");
+            // ssh refuses a `-o ProxyJump=` that comes before `-J`: the jump is first.
+            let pj = a.iter().position(|x| x.starts_with("ProxyJump=")).unwrap();
+            assert!(j < pj, "{a:?}");
+        }
+        // Without a recorded ProxyJump the jump is the alias alone; with a port, the alias's port.
+        let bare = entry(HostKind::Ssh {
+            target: "me@narval".into(),
+            port: None,
+            identity_file: None,
+            options: Vec::new(),
+        });
+        let mut bare = bare;
+        bare.nodes = cluster(None).nodes;
+        let a = bootstrap_argv_via(&bare, Some(&bare.nodes[0]), T, SshRoute::Plain).unwrap();
+        let j = a.iter().position(|x| x == "-J").unwrap();
+        assert_eq!(a[j + 1], "me@narval", "{a:?}");
+        let p = cluster(Some(2222));
+        let a = bootstrap_argv_via(&p, Some(&p.nodes[0]), T, SshRoute::Plain).unwrap();
+        let j = a.iter().position(|x| x == "-J").unwrap();
+        assert_eq!(a[j + 1], "bastion,me@narval:2222", "{a:?}");
+    }
+
+    /// A plain connect, and a switch to a node without an address (the route as configured),
+    /// have no jump at all.
+    #[test]
+    fn a_connect_without_a_switch_has_no_jump() {
+        let e = cluster(None);
+        let a = bootstrap_argv_via(&e, None, T, SshRoute::Plain).unwrap();
+        assert!(!a.iter().any(|x| x == "-J"), "{a:?}");
+        let a = bootstrap_argv_via(&e, Some(&e.nodes[1]), T, SshRoute::Plain).unwrap();
+        assert!(!a.iter().any(|x| x == "-J"), "{a:?}");
     }
 
     /// A host behind NAT (an alias whose recorded node address is private): without a switch,
