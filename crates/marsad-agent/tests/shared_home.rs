@@ -1,7 +1,7 @@
 //! Several machines sharing one home directory (NFS-style), and adopting the flat layout of
 //! earlier builds. The "machines" are localhost sshds whose logins share `HOME` but carry
-//! their own machine key, host name and runtime directory (`MARSAD_MACHINE_KEY`,
-//! `MARSAD_NODE_HOSTNAME`, `MARSAD_RUNTIME_DIR`).
+//! their own machine key, host name and runtime directory (`WASL_MACHINE_KEY`,
+//! `WASL_NODE_HOSTNAME`, `WASL_RUNTIME_DIR`).
 //! Required seams: shim foreign-append diagnostic (`shim.journal_foreign_write`) when the journal
 //! length does not match the shim's expected offset.
 #![cfg(unix)]
@@ -182,7 +182,7 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
     assert!(ib.socket.starts_with(&*b.dir.join("run").to_string_lossy()));
     assert_eq!(
         ia.data_dir,
-        home.join(".marsad/machines/mach-a").display().to_string()
+        home.join(".wasl/machines/mach-a").display().to_string()
     );
 
     // A session on each; neither sees the other's.
@@ -191,7 +191,7 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
     let env = scenario_env(d.path(), &idle_scenario());
     let sa = launch(&c, &ha, &work, env.clone()).await;
     let sb = launch(&c, &hb, &work, env).await;
-    let machines = home.join(".marsad/machines");
+    let machines = home.join(".wasl/machines");
     assert!(machines
         .join("mach-a/sessions")
         .join(&sa)
@@ -280,15 +280,15 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
 
 /// Same machine-id, different host names: the derived machine keys must differ so the daemons
 /// keep separate `machines/<key>` directories and list each other's sessions as foreign without
-/// spawning a second shim. Uses the test seam for the machine id (no `MARSAD_MACHINE_KEY`).
+/// spawning a second shim. Uses the test seam for the machine id (no `WASL_MACHINE_KEY`).
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn same_machine_id_and_different_hostnames_are_distinct_nodes() {
     let d = TempDir::new();
     let home = d.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let a = Sshd::start_machine_env(d.path(), "a", &home, &[("MARSAD_NODE_HOSTNAME", "node-a")]);
-    let b = Sshd::start_machine_env(d.path(), "b", &home, &[("MARSAD_NODE_HOSTNAME", "node-b")]);
+    let a = Sshd::start_machine_env(d.path(), "a", &home, &[("WASL_NODE_HOSTNAME", "node-a")]);
+    let b = Sshd::start_machine_env(d.path(), "b", &home, &[("WASL_NODE_HOSTNAME", "node-b")]);
     let c = hub_client(&d.path().join("l"));
     let mut fleet = c.fleet(None);
     let (ha, hb) = (HostId::new("a"), HostId::new("b"));
@@ -336,7 +336,7 @@ async fn same_machine_id_and_different_hostnames_are_distinct_nodes() {
     let env = scenario_env(d.path(), &idle_scenario());
     let sa = launch(&c, &ha, &work, env.clone()).await;
     let sb = launch(&c, &hb, &work, env).await;
-    let machines = home.join(".marsad/machines");
+    let machines = home.join(".wasl/machines");
     assert!(machines
         .join(&ka)
         .join("sessions")
@@ -405,7 +405,7 @@ async fn machines_with_the_same_host_name_are_one_machine_and_rehome() {
     std::fs::create_dir_all(&work).unwrap();
     let env = scenario_env(d.path(), &idle_scenario());
     let sa = launch(&c, &ha, &work, env).await;
-    let machines = home.join(".marsad/machines");
+    let machines = home.join(".wasl/machines");
     assert!(machines.join("mach-a/sessions").join(&sa).is_dir());
     // The machine's key changes: its daemon under the old key is gone (it would hold the
     // session's derived-log lock, which the rename carries along).
@@ -478,7 +478,7 @@ async fn external_append_is_fatal_and_logged() {
     .await
     .expect("machine key recorded before timeout");
     let session_dir = home
-        .join(".marsad/machines")
+        .join(".wasl/machines")
         .join(&key)
         .join("sessions")
         .join(&sid_str);

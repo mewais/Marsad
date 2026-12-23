@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use marsad_proto::daemon::VersionInfo;
+use marsad_proto::agent::VersionInfo;
 use marsad_proto::diag::{BootShell, BootStage, HelperAction, HostsOp, MarsadEvent, MasterExitWhy};
 use marsad_proto::hosts::{HostEntry, HostKind, HostPlatform, NodeInfo};
 use marsad_proto::HostId;
@@ -59,6 +59,7 @@ use wasit_control::{
     CLOSED_EXIT_WAIT,
 };
 use wasit_diag::{Bytes, Code, Ident, Ms};
+use wasl_proto::daemon::{may_replace, ReplacePolicy, Verdict};
 
 use super::auth::{Asking, Prompts, SignInAttempt};
 use super::master::{Check, Masters, SignInCommand, SignInStep};
@@ -134,9 +135,6 @@ pub struct BootstrapConnector {
     pub prompts: Prompts,
     /// The link command of each host's latest attempt (see [`LinkChildren`]).
     pub links: LinkChildren,
-    /// This hub's id: the daemon a bootstrap starts serves it, and a daemon serving another hub
-    /// is not taken over (see [`decide`]).
-    pub hub_id: String,
     /// The shared ssh connections of ssh hosts (a Windows hub has none, see [`Masters`]).
     pub masters: Masters,
     pub own: VersionInfo,
@@ -1379,16 +1377,16 @@ pub enum Choice {
 ///   refusal saying so), and only once per connection;
 /// * a helper that reports another build than the directory it was found in: a refusal (the
 ///   installation's helper is not this hub's build);
-/// * a daemon that serves another hub: a refusal, for as long as it runs (G1: one account's
-///   daemon serves one hub; it is never taken over from a hub that uses it);
-/// * a daemon of another build, or one that knows itself by another host id (unless that id is
-///   a twin of this host, the same machine added twice: a refusal), or something that holds the
-///   daemon's endpoint and does not answer as one: restart it;
-/// * else run.
+/// * a running daemon the helper's may replace (`wasl_proto::daemon::may_replace` under the
+///   provisioning policy: a newer or different build of what the daemon has, never one that would
+///   drop a part the daemon has or go back to an older version), or one that knows itself by
+///   another host id (unless that id is a twin of this host, the same machine added twice: a
+///   refusal), or something that holds the daemon's endpoint and does not answer as one: restart
+///   it;
+/// * else run (a running daemon that is kept serves this hub as it is).
 pub fn decide(
     r: &Report,
     own_build: &str,
-    hub_id: &str,
     host: &HostId,
     twin: Option<&str>,
     uploaded: bool,
@@ -1415,15 +1413,7 @@ pub fn decide(
     }
     match r.daemon {
         DaemonState::Running => {
-            if let Some(theirs) = r.daemon_hub.as_deref().filter(|h| *h != hub_id) {
-                let pid = r
-                    .daemon_pid
-                    .map_or_else(String::new, |p| format!(" (pid {p})"));
-                return Choice::Refuse(format!(
-                    "the Marsad daemon of this account on the host{pid} serves another Marsad hub ({theirs}); an account's daemon serves one hub, and it is not taken over while it runs. Stop it on the host (marsad-agent stop) or remove the host from the other hub, then connect again"
-                ));
-            }
-            if r.daemon_build.as_deref() != Some(own_build) {
+            if helper_replaces(r, own_build) {
                 return Choice::Restart(RestartWhy::Build);
             }
             if r.daemon_host.as_deref() != Some(host.as_str()) {
@@ -1439,6 +1429,19 @@ pub fn decide(
         }
         DaemonState::Unreachable => Choice::Restart(RestartWhy::Unreachable),
         DaemonState::Absent | DaemonState::Unknown => Choice::Run,
+    }
+}
+
+/// Whether the reporting helper's daemon replaces the running one: by their identities, under the
+/// provisioning policy. Both are in every report of a helper of this build about a daemon that
+/// answered; a report without them is judged by the builds alone, as before identities.
+fn helper_replaces(r: &Report, own_build: &str) -> bool {
+    match (&r.helper_identity, &r.daemon_identity) {
+        (Some(new), Some(running)) => matches!(
+            may_replace(new, running, ReplacePolicy::Provisioning),
+            Verdict::Replace(_)
+        ),
+        _ => r.daemon_build.as_deref() != Some(own_build),
     }
 }
 
@@ -1487,7 +1490,6 @@ impl BootstrapConnector {
     fn target<'a>(&'a self, host: &'a HostId) -> BootTarget<'a> {
         BootTarget {
             host_id: host.as_str(),
-            hub_id: &self.hub_id,
             build: &self.own.build,
         }
     }
@@ -1709,7 +1711,6 @@ impl BootstrapConnector {
             let choice = decide(
                 &report,
                 &self.own.build,
-                &self.hub_id,
                 &host,
                 twin.as_ref().map(|t| t.1.as_str()),
                 uploaded,
@@ -2239,7 +2240,6 @@ mod tests {
         assert_eq!(take_switch(&switches, &e.id), None);
         let target = BootTarget {
             host_id: "n",
-            hub_id: "0123456789abcdef",
             build: "b",
         };
         let switched = bootstrap_argv_via(&e, Some(&n2), target, SshRoute::Plain).unwrap();
@@ -2491,18 +2491,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// An identity of build `build` with a host part of `version` (and the hub part with `hub`).
+    fn identity(build: &str, version: &str, hub: bool) -> wasl_proto::daemon::DaemonIdentity {
+        let part = |v: &str| wasl_proto::daemon::PartIdentity {
+            version: v.into(),
+            satisfies: Vec::new(),
+        };
+        let mut parts =
+            std::collections::BTreeMap::from([("marsad.host".to_string(), part(version))]);
+        if hub {
+            parts.insert("marsad.hub".to_string(), part(version));
+        }
+        wasl_proto::daemon::DaemonIdentity {
+            core: "0.2.0".into(),
+            build: build.into(),
+            target: "x86_64-unknown-linux-gnu".into(),
+            parts,
+        }
+    }
+
     fn report(helper: Option<&str>, daemon: DaemonState) -> Report {
         Report {
             os: "Linux".into(),
             arch: "x86_64".into(),
             helper_build: helper.map(Into::into),
             helper_hash: None,
+            helper_identity: helper.map(|b| identity(b, "0.3.0", false)),
             hasher: Some("sha256sum".into()),
             daemon,
             daemon_build: Some("own".into()),
             daemon_host: Some("box".into()),
             daemon_pid: Some(7),
-            daemon_hub: Some("hub1".into()),
+            daemon_identity: Some(identity("own", "0.3.0", false)),
             machine: Some("m".into()),
             hostname: None,
             address: None,
@@ -2514,7 +2534,7 @@ mod tests {
     fn one_decision_per_report() {
         let host = HostId::new("box");
         let d = |r: &Report, twin: Option<&str>, uploaded: bool| {
-            decide(r, "own", "hub1", &host, twin, uploaded)
+            decide(r, "own", &host, twin, uploaded)
         };
         // Nothing installed: upload, once, and only with a checksum tool.
         let none = report(None, DaemonState::Unknown);
@@ -2542,13 +2562,36 @@ mod tests {
             ..report(Some("own"), DaemonState::Absent)
         };
         assert_eq!(d(&installed, None, true), Choice::Run);
-        // A daemon of another build, of another id, or one that does not answer: restart.
+        // A daemon of another build of the same versions, an older one, or one of a build before
+        // identities (which the host part stands in for): restart.
         let mut r = report(Some("own"), DaemonState::Running);
         r.daemon_build = Some("old".into());
+        r.daemon_identity = Some(identity("old", "0.3.0", false));
         assert_eq!(d(&r, None, false), Choice::Restart(RestartWhy::Build));
-        // An earlier build's daemon does not say which hub it serves: it is taken over.
-        r.daemon_hub = None;
+        r.daemon_identity = Some(identity("old", "0.2.0", false));
         assert_eq!(d(&r, None, false), Choice::Restart(RestartWhy::Build));
+        let mut pre = identity("old", "0.3.0", false);
+        pre.parts = std::collections::BTreeMap::from([(
+            "pre-identity".to_string(),
+            wasl_proto::daemon::PartIdentity {
+                version: "old".into(),
+                satisfies: Vec::new(),
+            },
+        )]);
+        r.helper_identity
+            .as_mut()
+            .unwrap()
+            .parts
+            .get_mut("marsad.host")
+            .unwrap()
+            .satisfies = vec!["pre-identity".into()];
+        r.daemon_identity = Some(pre);
+        assert_eq!(d(&r, None, false), Choice::Restart(RestartWhy::Build));
+        // A newer daemon, or one with a part the helper's lacks (a hub), is kept.
+        r.daemon_identity = Some(identity("new", "0.4.0", false));
+        assert_eq!(d(&r, None, false), Choice::Run);
+        r.daemon_identity = Some(identity("old", "0.3.0", true));
+        assert_eq!(d(&r, None, false), Choice::Run);
         let mut r = report(Some("own"), DaemonState::Running);
         r.daemon_host = Some("elsewhere".into());
         assert_eq!(d(&r, None, false), Choice::Restart(RestartWhy::Host));
@@ -2557,17 +2600,6 @@ mod tests {
         assert_eq!(
             d(&report(Some("own"), DaemonState::Unreachable), None, false),
             Choice::Restart(RestartWhy::Unreachable)
-        );
-        // Another hub's daemon is never taken over, whatever its build.
-        let mut r = report(Some("own"), DaemonState::Running);
-        r.daemon_hub = Some("hub2".into());
-        r.daemon_build = Some("old".into());
-        let Choice::Refuse(w) = d(&r, None, false) else {
-            panic!("another hub's daemon: refused")
-        };
-        assert!(
-            w.contains("another Marsad hub (hub2)") && w.contains("pid 7"),
-            "{w}"
         );
     }
 
@@ -2610,7 +2642,6 @@ mod tests {
             learned,
             prompts: prompts.clone(),
             links: LinkChildren::default(),
-            hub_id: "0123456789abcdef".into(),
             masters: masters.clone(),
             own: VersionInfo {
                 build: "test".into(),
@@ -3190,7 +3221,6 @@ mod tests {
             learned,
             prompts: prompts.clone(),
             links: LinkChildren::default(),
-            hub_id: "0123456789abcdef".into(),
             masters: Masters::new(dir.join("ssh")),
             own: VersionInfo {
                 build: "test".into(),

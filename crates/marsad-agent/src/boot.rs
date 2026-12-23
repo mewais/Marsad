@@ -1,27 +1,33 @@
 //! `marsad-agent boot`: the host's end of a hub's bootstrap, once a helper of the hub's build is
 //! installed (see [`crate::bootwire`] for the protocol, `hub::transport` for how it is started).
 //!
-//! It reports what the host has — this helper's build and hash, and the daemon of this account:
-//! whether one answers, its build, host id, pid and the hub it serves — reads the hub's one
+//! It reports what the host has — this helper's build, hash and daemon identity, and the daemon
+//! of this account: whether one answers, its identity, host id and pid — reads the hub's one
 //! decision, carries it out on this connection (a restart stops the running daemon and waits
 //! for its exit, however long that takes), makes sure a daemon runs (a start waits for its
 //! readiness line, however long the host's login environment takes), says `MARSAD-OK` with what
 //! it did, and then is the bridge on the same stdio. Nothing here retries or waits for a time.
 
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use marsad_proto::daemon::DaemonInfo;
-use marsad_proto::methods;
 use tokio::io::AsyncReadExt;
-use wasit_control::{ClientOptions, ControlClient, Hello};
+use wasit_control::Hello;
+use wasit_diag::{Code, ErrorInfo, HomePath, Ident};
+use wasl_daemon::{EnsureSpec, Ensured, Layout};
+use wasl_proto::daemon::{ReplacePolicy, ShutdownReason};
+use wasl_proto::diag::{emit, foreign, WaslEvent};
 
 use crate::bootwire::{self, DaemonState, Decision, Report};
-use crate::cli::Options;
+use crate::cli::Location;
+use crate::diag::{self, Role};
 use crate::launcher::{self, helper_bin};
-use crate::serve::{self, Started};
 use crate::version;
+
+/// `boot`'s own flag: this run follows an install by the bootstrap (reported as `install=ok`).
+const INSTALLED: &str = "--installed";
 
 /// The OS word the scripts report (`uname -s`, or `Windows`).
 fn os_word() -> &'static str {
@@ -70,115 +76,230 @@ async fn read_line() -> Option<String> {
     )
 }
 
-/// The daemon of this account, as its endpoint answers.
-async fn look_at_daemon(o: &Options, report: &mut Report) {
-    let opts = ClientOptions::new(Hello::new(version::build_id(), "marsad-agent-boot", "cli"));
-    match ControlClient::connect_endpoint(&o.endpoint(), opts).await {
-        Ok(client) => {
-            report.daemon = DaemonState::Running;
-            let hello = client.connection().remote_hello().clone();
-            report.daemon_build = Some(hello.build.clone());
-            report.daemon_host = Some(hello.host_id.to_string());
-            if let Ok(info) = client
-                .request::<DaemonInfo>(methods::DAEMON_INFO, (), std::time::Duration::from_secs(30))
-                .await
-            {
-                report.daemon_pid = Some(info.pid);
-                report.daemon_hub = info.hub_id;
-            }
-            client.close();
-        }
-        Err(wasit_control::ConnectError::Io(_)) => report.daemon = DaemonState::Absent,
-        Err(_) => report.daemon = DaemonState::Unreachable,
+/// The endpoints a daemon of this account may serve: this layout's, and (unless an endpoint
+/// was given) the one of a daemon of a build before the Wasl layout.
+fn endpoints(layout: &Layout) -> Vec<PathBuf> {
+    let mut sockets = vec![layout.socket()];
+    if layout.socket_override.is_none() {
+        sockets.extend(layout.legacy.as_ref().map(|l| l.socket.clone()));
     }
+    sockets
 }
 
-pub async fn boot(mut o: Options) -> ExitCode {
-    // What the daemon this starts is given: everything but this run's own flag.
-    o.raw.retain(|a| a != "--installed");
-    let exe = std::env::current_exe().ok();
-    let hash = match exe.clone() {
-        Some(p) => tokio::task::spawn_blocking(move || bootwire::sha256_file(&p).ok())
-            .await
-            .ok()
-            .flatten(),
-        None => None,
+/// The daemon of this account, as its endpoint answers, into `report`; the endpoint it was
+/// found at (`None`: none serves).
+async fn look_at_daemon(layout: &Layout, hello: &Hello, report: &mut Report) -> Option<PathBuf> {
+    for socket in endpoints(layout) {
+        let at = layout.clone().with_socket(Some(socket.clone()));
+        match wasl_daemon::probe(&at, hello.clone()).await {
+            Ok(Some(info)) => {
+                report.daemon = DaemonState::Running;
+                report.daemon_build = Some(info.identity.build.clone());
+                report.daemon_host = Some(info.host_id.clone());
+                report.daemon_pid = Some(info.pid);
+                report.daemon_identity = Some(info.identity);
+                return Some(socket);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                report.daemon = DaemonState::Unreachable;
+                return Some(socket);
+            }
+        }
+    }
+    report.daemon = DaemonState::Absent;
+    None
+}
+
+/// `boot [--installed] <serve flags>`: see the module docs. The flags other than `--installed`
+/// are the location flags of the daemon (see [`crate::cli`]) and are what a daemon this starts
+/// is given.
+pub async fn boot(args: Vec<String>) -> ExitCode {
+    let installed = args.iter().any(|a| a == INSTALLED);
+    let serve_args: Vec<String> = args.into_iter().filter(|a| a != INSTALLED).collect();
+    let loc = match Location::parse(&serve_args) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("marsad-agent boot: {e}");
+            return ExitCode::from(2);
+        }
     };
+    // A short-lived process of the machine: its records go to the shared file.
+    diag::start(Role::Bridge, loc.layout().diag());
+    // This is the hub link's bridge on the host: it keeps the records a `bridge` keeps (Wasl's
+    // `wasl.bridge.*`), so an export reads the host's side of a link the same either way.
+    emit(WaslEvent::BridgeStart {
+        host_id: Ident::new(&loc.host_id()),
+        pid: std::process::id(),
+        data: HomePath::new(&loc.layout().data),
+    });
+    let code = run(loc, serve_args, installed).await;
+    diag::finish();
+    code
+}
+
+async fn run(loc: Location, serve_args: Vec<String>, installed: bool) -> ExitCode {
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => return failed("helper", &format!("cannot locate the helper: {e}")),
+    };
+    let hasher = exe.clone();
+    let hash = tokio::task::spawn_blocking(move || bootwire::sha256_file(&hasher).ok())
+        .await
+        .ok()
+        .flatten();
+    let serve: Vec<OsString> = std::iter::once("serve".to_string())
+        .chain(serve_args.iter().cloned())
+        .map(OsString::from)
+        .collect();
+    // What this helper's daemon is: the hub decides by it against the running one's.
+    let own = match wasl_daemon::identity_of_exe(&exe, &serve[1..]).await {
+        Ok(id) => id,
+        Err(e) => return failed("identity", &e.to_string()),
+    };
+    let hello = version::client_hello("marsad-agent-boot", "cli");
+    let layout = loc.layout().clone();
     let mut report = Report {
         os: os_word().to_owned(),
         arch: std::env::consts::ARCH.to_owned(),
         helper_build: Some(version::build_id()),
         helper_hash: hash,
+        helper_identity: Some(own.clone()),
         hasher: None,
         daemon: DaemonState::Absent,
         daemon_build: None,
         daemon_host: None,
         daemon_pid: None,
-        daemon_hub: None,
-        machine: Some(o.layout().machine.clone()),
-        hostname: Some(marsad_proto::layout::node_hostname()),
+        daemon_identity: None,
+        machine: Some(layout.machine.clone()),
+        hostname: Some(wasl_daemon::layout::node_hostname()),
         address: std::env::var("SSH_CONNECTION")
             .ok()
             .and_then(|c| bootwire::server_address(&c)),
-        installed: o.installed,
+        installed,
     };
-    look_at_daemon(&o, &mut report).await;
+    let found = look_at_daemon(&layout, &hello, &mut report).await;
     say(&report.line());
     let Some(line) = read_line().await else {
         // The hub refused to go on (it said why on its side) or the connection ended.
         return ExitCode::from(1);
     };
     let stop = match Decision::parse(&line) {
-        Some(Decision::Run) => "none".to_owned(),
+        Some(Decision::Run) => "none",
         Some(Decision::Restart(_)) => {
-            let stopped = serve::stop_daemon(&o).await;
-            if !stopped.done() {
-                return failed("stop", &stopped.words.join("; "));
+            // No deadline: a daemon slow to stop is waited for until its lock is free (the
+            // core's `stop`); progress goes to stderr, as `stop`'s does.
+            eprintln!("waiting for the previous daemon to exit");
+            let at = layout.clone().with_socket(found);
+            let reason = ShutdownReason::Replace { by: own.clone() };
+            if let Err(e) = wasl_daemon::stop(&at, hello.clone(), reason).await {
+                return failed("stop", &e.to_string());
             }
-            "stopped".to_owned()
+            "stopped"
         }
         Some(Decision::Upload { .. }) => {
             return failed("decision", "this helper is installed; nothing to upload")
         }
         None => return failed("decision", &format!("unknown decision {line:?}")),
     };
-    // The daemon is ready before the connection becomes the bridge's: a running one answered
-    // above; one started here printed its readiness line. No deadline: a slow login environment
-    // is waited for: the wait ends with the daemon's readiness line or its exit. (Closing the
-    // hub's connection does not end it: nothing reads the connection before the OK line, and
-    // the daemon is detached on purpose.) Progress goes to stderr, as `stop`'s does.
     // The stable pointer names this build's helper before any daemon starts: a daemon reports
     // the pointer only when it resolves to itself, and sessions launched from now on (and the
     // continued ones, whose stored spec names the pointer) run this build's tool servers.
-    if let Some(exe) = exe.as_deref() {
-        if let Err(why) = launcher::publish(exe) {
-            return failed("launcher", &why);
-        }
+    if let Err(why) = launcher::publish(&exe) {
+        return failed("launcher", &why);
     }
-    let running = report.daemon == DaemonState::Running && stop == "none";
-    let daemon = if running {
-        "running"
-    } else {
-        eprintln!("waiting for the daemon to be ready");
-        match serve::start_daemon_process(o.raw.clone(), o.layout()).await {
-            Ok(Started::Ready) => "started",
-            // Another start won the lock meanwhile: it serves (the bridge connects to it).
-            Ok(Started::AnotherWon) => "running",
-            Err(f) => return failed("daemon", &f.cause.to_string()),
+    // The daemon is ready before the connection becomes the bridge's: a running one is kept
+    // (the hub decided so, by the same rule), one started here printed its readiness line. No
+    // deadline: a slow login environment is waited for; the wait ends with the daemon's
+    // readiness line or its exit.
+    let spec = EnsureSpec {
+        layout,
+        exe: exe.clone(),
+        args: serve,
+        env: Vec::new(),
+        own,
+        policy: ReplacePolicy::Provisioning,
+        hello,
+    };
+    eprintln!("waiting for the daemon to be ready");
+    let (daemon, socket) = match wasl_daemon::ensure_daemon(spec.clone()).await {
+        Ok(e) => {
+            let word = match e {
+                Ensured::Running(_) => "running",
+                Ensured::Started(_) | Ensured::Replaced { .. } => "started",
+            };
+            (word, PathBuf::from(&e.info().socket))
+        }
+        Err(e) => {
+            emit(WaslEvent::BridgeDaemon {
+                outcome: Code::st("failed"),
+                error: Some(foreign("failed", &e.to_string())),
+            });
+            return failed("daemon", &e.to_string());
         }
     };
-    if let Some(exe) = exe.as_deref() {
-        cleanup(exe);
-    }
+    emit(WaslEvent::BridgeDaemon {
+        outcome: Code::st(daemon),
+        error: None,
+    });
+    cleanup(&exe);
     say(&bootwire::format(
         bootwire::OK,
         &[
-            ("stop", Some(&stop)),
-            ("install", Some(if o.installed { "ok" } else { "none" })),
+            ("stop", Some(stop)),
+            ("install", Some(if installed { "ok" } else { "none" })),
             ("daemon", Some(daemon)),
         ],
     ));
-    serve::bridge(o).await
+    bridge(&socket, spec).await
+}
+
+/// The bridge of the hub's link on this connection's stdio, to the daemon at `socket`. Should
+/// that daemon be gone before the bridge connects, one is made sure of again, as a `bridge`
+/// does (the automatic policy: only a newer build replaces one running).
+async fn bridge(socket: &Path, spec: EnsureSpec) -> ExitCode {
+    let spec = EnsureSpec {
+        policy: ReplacePolicy::Automatic,
+        ..spec
+    };
+    let start = move || async move {
+        wasl_daemon::ensure_daemon(spec)
+            .await
+            .map(|_| ())
+            .map_err(std::io::Error::other)
+    };
+    match wasit_control::bridge(
+        tokio::io::stdin(),
+        tokio::io::stdout(),
+        &wasit_control::local_endpoint(socket),
+        start,
+        wasit_control::BridgeOptions::default(),
+    )
+    .await
+    {
+        Ok(()) => {
+            emit(WaslEvent::BridgeEnd {
+                reason: Code::st("ended"),
+                error: None,
+            });
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            let (reason, error) = match &e {
+                wasit_control::BridgeError::Io(io) => ("io_error", ErrorInfo::io(io)),
+                // What the OS or a start said: not kept as text.
+                wasit_control::BridgeError::Unavailable(m) => {
+                    ("no_daemon", foreign("unavailable", m))
+                }
+            };
+            emit(WaslEvent::BridgeEnd {
+                reason: Code::st(reason),
+                error: Some(error),
+            });
+            eprintln!("marsad-agent boot: bridge: {e}");
+            ExitCode::from(1)
+        }
+    }
 }
 
 /// Removes what earlier bootstraps left: unfinished uploads next to this helper, the builds'

@@ -8,6 +8,8 @@ use std::process::Stdio;
 
 use common::*;
 use marsad_client::{ClientError, MarsadClient};
+#[cfg(unix)]
+use marsad_proto::agent::HostPartInfo;
 use marsad_proto::agentconfig::{
     ItemOverride, ItemValue, LaunchRequest, LayerScope, OverrideAction, OverrideLayer,
 };
@@ -36,14 +38,14 @@ async fn a_client_given_a_runtime_directory_keeps_its_daemon_there() {
     let mut cfg = client_config(&data, Hello::new("test", "gui-test", "gui"));
     cfg.run_dir = Some(run.clone());
     cfg.serve_args = serve_args();
-    assert_eq!(cfg.socket_path(), run.join("marsad.sock"));
+    assert_eq!(cfg.socket_path(), run.join("daemon.sock"));
     assert_eq!(cfg.layout().unwrap().run, run);
 
     let c = MarsadClient::connect(cfg.clone());
     let info = c.daemon_info(None).await.unwrap();
-    assert_eq!(info.socket, run.join("marsad.sock").display().to_string());
-    assert!(run.join("marsad.sock").exists());
-    assert!(run.join("marsad.sock.lock").exists());
+    assert_eq!(info.socket, run.join("daemon.sock").display().to_string());
+    assert!(run.join("daemon.sock").exists());
+    assert!(run.join("daemon.sock.lock").exists());
     // A session's shim keeps its endpoint there too.
     let mut req = LaunchRequest::new("claude");
     req.cwd = Some(work.to_string_lossy().into_owned());
@@ -117,7 +119,7 @@ async fn daemon_info_follows_the_stable_pointer_as_it_is_repointed() {
     let c = client_of(&data);
     let info = c.daemon_info(None).await.unwrap();
     assert_eq!(
-        info.launcher.as_deref(),
+        HostPartInfo::of(&info).and_then(|h| h.launcher).as_deref(),
         Some(pointer_str.as_str()),
         "the pointer resolves to this daemon"
     );
@@ -125,7 +127,8 @@ async fn daemon_info_follows_the_stable_pointer_as_it_is_repointed() {
     marsad_agent::launcher::publish(&other).unwrap();
     let info = c.daemon_info(None).await.unwrap();
     assert_eq!(
-        info.launcher, None,
+        HostPartInfo::of(&info).and_then(|h| h.launcher),
+        None,
         "the pointer names another build: no launcher"
     );
     assert_eq!(
@@ -137,7 +140,7 @@ async fn daemon_info_follows_the_stable_pointer_as_it_is_repointed() {
     marsad_agent::launcher::publish(&running).unwrap();
     let info = c.daemon_info(None).await.unwrap();
     assert_eq!(
-        info.launcher.as_deref(),
+        HostPartInfo::of(&info).and_then(|h| h.launcher).as_deref(),
         Some(pointer_str.as_str()),
         "repointed back: the launcher is reported again"
     );
@@ -167,7 +170,7 @@ async fn readiness_single_instance_version_mcp_and_stop() {
     .await
     .expect("readiness line")
     .unwrap();
-    let ready: marsad_proto::daemon::Readiness = serde_json::from_str(line.trim()).unwrap();
+    let ready: wasit_control::Readiness = serde_json::from_str(line.trim()).unwrap();
     assert!(ready.ready);
 
     // A second daemon on the same endpoint refuses to start.
@@ -185,9 +188,9 @@ async fn readiness_single_instance_version_mcp_and_stop() {
         .arg("--version")
         .output()
         .unwrap();
-    let info: marsad_proto::daemon::VersionInfo =
+    let info: marsad_proto::agent::VersionInfo =
         serde_json::from_str(String::from_utf8_lossy(&v.stdout).trim()).unwrap();
-    assert_eq!(info.build, ready.build);
+    assert_eq!(Some(info.build.as_str()), ready.extra["build"].as_str());
     assert!(info.target.contains('-'));
 
     // `mcp` is the Wasl MCP server: it speaks MCP on stdio and asks this daemon's node.
@@ -1109,24 +1112,22 @@ async fn daemon_exits_after_shutdown_with_live_sessions() {
     let steps: Vec<String> = aux
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|r| r["ev"] == "stop.step")
+        .filter(|r| r["ev"] == "wasl.stop.step")
         .map(|r| r["step"].as_str().unwrap_or_default().to_owned())
         .collect();
     // The close may come before or after the lock is free; the lock ends the wait.
     assert_eq!(steps.first().map(String::as_str), Some("acked"), "{aux}");
     assert_eq!(steps.last().map(String::as_str), Some("lock_free"), "{aux}");
     let log = std::fs::read_to_string(layout(&data).diag().join("daemon.ndjson")).unwrap();
-    let mut ended: Vec<String> = log
+    let ended: Vec<String> = log
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|r| r["ev"] == "daemon.stop_step")
+        .filter(|r| r["ev"] == "wasl.daemon.stop_step")
         .map(|r| r["step"].as_str().unwrap_or_default().to_owned())
         .collect();
-    // `hub` only when the daemon is a hub.
-    ended.retain(|s| s != "hub");
     assert_eq!(
         ended,
-        ["connections", "terminals", "executions", "exiting"],
+        ["connections", "marsad.hub", "marsad.host", "exiting"],
         "{log}"
     );
 }

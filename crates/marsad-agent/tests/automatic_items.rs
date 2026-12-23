@@ -4,8 +4,8 @@
 //! or flat layout.
 
 use marsad_agent::hub::{AskUserMcp, AutomaticItems, LaunchContext, WaslMcp};
+use marsad_proto::agent::DaemonInfo;
 use marsad_proto::agentconfig::ItemValue;
-use marsad_proto::daemon::{DaemonInfo, VersionInfo};
 use marsad_proto::{DriverId, HostId, SessionId};
 use wasit_core::{DriverCapabilities, McpTransport};
 
@@ -45,18 +45,26 @@ fn launch_with(questions: bool, launcher: Option<&str>) -> LaunchContext {
         session: SessionId::random(),
         workstream: None,
         daemon: DaemonInfo {
-            version: VersionInfo {
+            identity: marsad_proto::agent::DaemonIdentity {
+                core: "0.2.0".into(),
                 build: "0.2.0+abc".into(),
                 target: "x86_64-unknown-linux-musl".into(),
+                parts: Default::default(),
             },
             host_id: "ubuntu".into(),
-            hub: false,
-            hub_id: None,
+            machine: "k".into(),
             data_dir: "/home/u/.marsad/machines/k".into(),
             pid: 1,
             exe: EXE.into(),
-            launcher: launcher.map(str::to_owned),
             socket: "/tmp/marsad/s.sock".into(),
+            parts: [(
+                marsad_proto::agent::HOST_PART.to_string(),
+                serde_json::to_value(marsad_proto::agent::HostPartInfo {
+                    launcher: launcher.map(str::to_owned),
+                })
+                .unwrap(),
+            )]
+            .into(),
         },
         capabilities,
     }

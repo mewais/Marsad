@@ -51,7 +51,7 @@ use source::FileLogs;
 /// What the exporter needs of the hub.
 pub struct ExportEnv {
     pub fleet: Fleet,
-    /// The hub's own routing, so any host can be asked (see `serve::loopback`).
+    /// The hub's own routing, so any host can be asked (see `parts::hub::loopback`).
     pub link: Supervised,
     /// `<data>/diag`.
     pub diag_dir: PathBuf,

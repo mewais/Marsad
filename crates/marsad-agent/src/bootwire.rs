@@ -6,7 +6,7 @@
 //! may add fields without breaking the other. One connection:
 //!
 //! 1. `MARSAD-SH` (a POSIX host's `sh` asks for its script; the hub sends it as one line), then
-//! 2. `MARSAD-BOOT2 os= arch= helper_build= …` ([`Report`]), from the bootstrap script when no
+//! 2. `MARSAD-BOOT2 os= arch= helper_build= …` ([`Report`]; daemon identities as JSON values), from the bootstrap script when no
 //!    helper of the hub's build is installed, else from that helper;
 //! 3. the hub's single answer ([`Decision`]): `RUN`, `RESTART reason=<why>` or
 //!    `UPLOAD <bytes> <sha256>` followed by the bytes. After an upload the freshly installed
@@ -18,6 +18,7 @@ use std::io::Read;
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
+use wasl_proto::daemon::DaemonIdentity;
 
 /// A POSIX host's `sh` is waiting for its script (one line on stdin).
 pub const SH_READY: &str = "MARSAD-SH";
@@ -154,6 +155,8 @@ pub struct Report {
     pub helper_build: Option<String>,
     /// SHA-256 (hex) of the reporting helper's executable.
     pub helper_hash: Option<String>,
+    /// The identity the reporting helper's daemon serves with (`None`: the script reports).
+    pub helper_identity: Option<DaemonIdentity>,
     /// The checksum tool the script would verify an upload with (`None`: there is none, and
     /// nothing can be installed). Only reported by the scripts.
     pub hasher: Option<String>,
@@ -161,8 +164,8 @@ pub struct Report {
     pub daemon_build: Option<String>,
     pub daemon_host: Option<String>,
     pub daemon_pid: Option<u32>,
-    /// The hub the running daemon serves (`None`: it does not say: an earlier build).
-    pub daemon_hub: Option<String>,
+    /// The running daemon's identity (`daemon.info`; inferred for a build before identities).
+    pub daemon_identity: Option<DaemonIdentity>,
     /// The host's machine key.
     pub machine: Option<String>,
     /// The host's kernel host name (the node this connection reached; shown, never a key).
@@ -191,12 +194,13 @@ impl Report {
             arch: s("arch").unwrap_or_default(),
             helper_build: s("helper_build"),
             helper_hash: s("helper_hash"),
+            helper_identity: identity(line.get("helper_identity")),
             hasher: s("hasher"),
             daemon: DaemonState::parse(line.get("daemon")),
             daemon_build: s("daemon_build"),
             daemon_host: s("daemon_host"),
             daemon_pid: line.get("daemon_pid").and_then(|p| p.parse().ok()),
-            daemon_hub: s("daemon_hub"),
+            daemon_identity: identity(line.get("daemon_identity")),
             machine: s("machine"),
             hostname: s("hostname"),
             address: s("address"),
@@ -206,6 +210,10 @@ impl Report {
 
     pub fn line(&self) -> String {
         let pid = self.daemon_pid.map(|p| p.to_string());
+        let json =
+            |id: &Option<DaemonIdentity>| id.as_ref().and_then(|id| serde_json::to_string(id).ok());
+        let (helper_identity, daemon_identity) =
+            (json(&self.helper_identity), json(&self.daemon_identity));
         format(
             REPORT,
             &[
@@ -213,11 +221,12 @@ impl Report {
                 ("arch", Some(&self.arch)),
                 ("helper_build", self.helper_build.as_deref()),
                 ("helper_hash", self.helper_hash.as_deref()),
+                ("helper_identity", helper_identity.as_deref()),
                 ("daemon", Some(self.daemon.word())),
                 ("daemon_build", self.daemon_build.as_deref()),
                 ("daemon_host", self.daemon_host.as_deref()),
                 ("daemon_pid", pid.as_deref()),
-                ("daemon_hub", self.daemon_hub.as_deref()),
+                ("daemon_identity", daemon_identity.as_deref()),
                 ("machine", self.machine.as_deref()),
                 ("hostname", self.hostname.as_deref()),
                 ("address", self.address.as_deref()),
@@ -225,6 +234,11 @@ impl Report {
             ],
         )
     }
+}
+
+/// An identity field's value (JSON, escaped like any value); one that does not decode is none.
+fn identity(value: Option<&str>) -> Option<DaemonIdentity> {
+    value.and_then(|v| serde_json::from_str(v).ok())
 }
 
 /// Why the hub has the running daemon restarted.
@@ -333,12 +347,25 @@ mod tests {
             arch: "x86_64".into(),
             helper_build: Some("0.1 +x".into()),
             helper_hash: Some("ab".into()),
+            helper_identity: Some(DaemonIdentity {
+                core: "0.2.0".into(),
+                build: "0.1 +x".into(),
+                target: "x86_64-unknown-linux-gnu".into(),
+                parts: [(
+                    "marsad.host".to_string(),
+                    wasl_proto::daemon::PartIdentity {
+                        version: "0.3.0".into(),
+                        satisfies: vec!["pre-identity".into()],
+                    },
+                )]
+                .into(),
+            }),
             hasher: None,
             daemon: DaemonState::Running,
             daemon_build: Some("old".into()),
             daemon_host: Some("box".into()),
             daemon_pid: Some(42),
-            daemon_hub: None,
+            daemon_identity: None,
             machine: Some("m1".into()),
             hostname: Some("narval2".into()),
             address: Some("fe80::1".into()),

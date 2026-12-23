@@ -132,8 +132,7 @@ impl Home {
         let data = dir.path().join("data");
         let run = dir.path().join("run");
         // The runtime directory the way a daemon makes it (private, owner-checked).
-        marsad_proto::layout::Layout::resolve(&data, Some(run.clone()))
-            .expect("the runtime directory");
+        wasl_daemon::Layout::resolve(&data, Some(run.clone())).expect("the runtime directory");
         Home {
             _dir: dir,
             data,
@@ -142,13 +141,13 @@ impl Home {
     }
 
     fn socket(&self) -> PathBuf {
-        self.run.join("marsad.sock")
+        self.run.join("daemon.sock")
     }
 
     /// Starts a holder against this layout, its stdout piped.
     fn holder(&self) -> Holder {
         let mut child = Command::new(agent())
-            .args(["hold-sessions", "--data"])
+            .args(["hold-sessions", "--root"])
             .arg(&self.data)
             .arg("--run-dir")
             .arg(&self.run)

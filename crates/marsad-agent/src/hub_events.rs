@@ -1,23 +1,20 @@
 //! The typed, content-free diagnostics of the hub's and the host's background work (`src` `hub`
-//! and `daemon`): what the git watcher, the pty services, the workstream actor, the launch of a
-//! workstream and the adoption of an earlier data layout record about themselves, in place of
-//! free-form log lines.
+//! and `daemon`): what the git watcher, the pty services, the workstream actor and the launch of
+//! a workstream record about themselves, in place of free-form log lines.
 //!
 //! Every field is one of `wasit-diag`'s value types (see [`crate::diag`]): ids are [`Ident`]s,
-//! reasons are fixed [`Code`]s, the data directories are [`HomePath`]s, and an error is either an
+//! reasons are fixed [`Code`]s, and an error is either an
 //! I/O error ([`diag::io`]) or a text from outside this code ([`diag::foreign`]: code, length and
 //! fingerprint, never the text). Names a person typed (workstream, node, session display names,
 //! file names in a project) and project directories are never recorded here.
 
 use std::fmt::Display;
 use std::io;
-use std::path::Path;
 
 use tokio::sync::mpsc::error::TrySendError;
-use wasit_diag::{Code, ErrorInfo, HomePath, Ident};
+use wasit_diag::{Code, ErrorInfo, Ident};
 
 use crate::diag;
-use crate::migrate::Report;
 
 wasit_diag::diag_events! {
     /// Events of the hub's and the host's background services (`src` `hub` or `daemon`).
@@ -119,50 +116,6 @@ wasit_diag::diag_events! {
         FirstPromptFailed {
             workstream: Ident,
             node: Ident,
-            error: ErrorInfo,
-        },
-        /// The earlier flat data layout was adopted (`stopped_daemon`: an earlier build's daemon
-        /// on this machine was asked to exit; `foreign_daemon`: the layout belongs to another
-        /// machine's daemon and was left alone). `claimed` and `left` count the session
-        /// directories that were moved here and that were left where they were.
-        #[diag(ev = "migrate.adopted", lvl = info)]
-        MigrateAdopted {
-            foreign_daemon: bool,
-            stopped_daemon: bool,
-            claimed: u64,
-            left: u64,
-        },
-        /// The earlier data layout belongs to another machine's daemon: it is left alone.
-        #[diag(ev = "migrate.foreign_daemon", lvl = info)]
-        MigrateForeignDaemon { root: HomePath },
-        /// The sessions directory of this machine could not be created; nothing is adopted.
-        #[diag(ev = "migrate.sessions_dir_failed", lvl = warn)]
-        MigrateSessionsDirFailed { path: HomePath, error: ErrorInfo },
-        /// The old path of a live legacy session could not be linked to its moved directory.
-        #[diag(ev = "migrate.session_link_failed", lvl = warn)]
-        MigrateSessionLinkFailed { session: Ident, error: ErrorInfo },
-        /// A legacy session directory could not be moved here (it stays where it was).
-        #[diag(ev = "migrate.session_claim_failed", lvl = warn)]
-        MigrateSessionClaimFailed { session: Ident, error: ErrorInfo },
-        /// A legacy node journal or hub store could not be moved here (it stays where it was).
-        #[diag(ev = "migrate.move_failed", lvl = warn)]
-        MigrateMoveFailed { path: HomePath, error: ErrorInfo },
-        /// The legacy daemon's lock could not be checked; it is taken as held.
-        #[diag(ev = "migrate.legacy_lock_failed", lvl = warn)]
-        MigrateLegacyLockFailed { error: ErrorInfo },
-        /// The runtime directory of an adopted live session could not be created.
-        #[diag(ev = "migrate.runtime_dir_failed", lvl = warn)]
-        MigrateRuntimeDirFailed {
-            session: Ident,
-            path: HomePath,
-            error: ErrorInfo,
-        },
-        /// A file of an adopted live session could not be linked into the runtime directory;
-        /// `file` names it (one of the session's fixed file names).
-        #[diag(ev = "migrate.runtime_link_failed", lvl = warn)]
-        MigrateRuntimeLinkFailed {
-            session: Ident,
-            file: Code,
             error: ErrorInfo,
         },
     }
@@ -357,84 +310,9 @@ pub fn first_prompt_failed(workstream: &impl Display, node: &impl Display, e: &i
     });
 }
 
-/// The earlier data layout was adopted (or was looked at and found to hold something).
-pub fn migrate_adopted(r: &Report) {
-    record(HubEvent::MigrateAdopted {
-        foreign_daemon: r.foreign_daemon,
-        stopped_daemon: r.stopped_daemon,
-        claimed: r.claimed.len() as u64,
-        left: r.left.len() as u64,
-    });
-}
-
-/// The earlier layout at `root` belongs to another machine's daemon.
-pub fn migrate_foreign_daemon(root: &Path) {
-    record(HubEvent::MigrateForeignDaemon {
-        root: HomePath::new(root),
-    });
-}
-
-/// The sessions directory `path` could not be created.
-pub fn migrate_sessions_dir_failed(path: &Path, e: &io::Error) {
-    record(HubEvent::MigrateSessionsDirFailed {
-        path: HomePath::new(path),
-        error: diag::io(e),
-    });
-}
-
-/// The old path of legacy session `session` could not be linked.
-pub fn migrate_session_link_failed(session: &impl Display, e: &io::Error) {
-    record(HubEvent::MigrateSessionLinkFailed {
-        session: ident(session),
-        error: diag::io(e),
-    });
-}
-
-/// Legacy session `session` could not be claimed.
-pub fn migrate_session_claim_failed(session: &impl Display, e: &io::Error) {
-    record(HubEvent::MigrateSessionClaimFailed {
-        session: ident(session),
-        error: diag::io(e),
-    });
-}
-
-/// The legacy path `path` could not be moved here.
-pub fn migrate_move_failed(path: &Path, e: &io::Error) {
-    record(HubEvent::MigrateMoveFailed {
-        path: HomePath::new(path),
-        error: diag::io(e),
-    });
-}
-
-/// The legacy daemon's lock could not be checked.
-pub fn migrate_legacy_lock_failed(e: &impl Display) {
-    record(HubEvent::MigrateLegacyLockFailed {
-        error: foreign("lock_check", e),
-    });
-}
-
-/// The runtime directory `path` of adopted session `session` could not be created.
-pub fn migrate_runtime_dir_failed(session: &impl Display, path: &Path, e: &io::Error) {
-    record(HubEvent::MigrateRuntimeDirFailed {
-        session: ident(session),
-        path: HomePath::new(path),
-        error: diag::io(e),
-    });
-}
-
-/// File `file` of adopted session `session` could not be linked into the runtime directory.
-pub fn migrate_runtime_link_failed(session: &impl Display, file: &'static str, e: &io::Error) {
-    record(HubEvent::MigrateRuntimeLinkFailed {
-        session: ident(session),
-        file: Code::st(file),
-        error: diag::io(e),
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     use wasit_diag::{Sink, SinkConfig};
@@ -632,89 +510,6 @@ mod tests {
                 "launch.first_prompt_failed",
                 "warn",
                 &["workstream", "node", "error"],
-            ),
-            (
-                HubEvent::MigrateAdopted {
-                    foreign_daemon: false,
-                    stopped_daemon: true,
-                    claimed: 2,
-                    left: 1,
-                },
-                "migrate.adopted",
-                "info",
-                &["foreign_daemon", "stopped_daemon", "claimed", "left"],
-            ),
-            (
-                HubEvent::MigrateForeignDaemon {
-                    root: HomePath::new(&PathBuf::from("/home/u/.marsad")),
-                },
-                "migrate.foreign_daemon",
-                "info",
-                &["root"],
-            ),
-            (
-                HubEvent::MigrateSessionsDirFailed {
-                    path: HomePath::new(&PathBuf::from("/home/u/.marsad/sessions")),
-                    error: diag::io(&io_err()),
-                },
-                "migrate.sessions_dir_failed",
-                "warn",
-                &["path", "error"],
-            ),
-            (
-                HubEvent::MigrateSessionLinkFailed {
-                    session: Ident::st("sess-1"),
-                    error: diag::io(&io_err()),
-                },
-                "migrate.session_link_failed",
-                "warn",
-                &["session", "error"],
-            ),
-            (
-                HubEvent::MigrateSessionClaimFailed {
-                    session: Ident::st("sess-1"),
-                    error: diag::io(&io_err()),
-                },
-                "migrate.session_claim_failed",
-                "warn",
-                &["session", "error"],
-            ),
-            (
-                HubEvent::MigrateMoveFailed {
-                    path: HomePath::new(&PathBuf::from("/home/u/.marsad/wasl")),
-                    error: diag::io(&io_err()),
-                },
-                "migrate.move_failed",
-                "warn",
-                &["path", "error"],
-            ),
-            (
-                HubEvent::MigrateLegacyLockFailed {
-                    error: foreign_text(),
-                },
-                "migrate.legacy_lock_failed",
-                "warn",
-                &["error"],
-            ),
-            (
-                HubEvent::MigrateRuntimeDirFailed {
-                    session: Ident::st("sess-1"),
-                    path: HomePath::new(&PathBuf::from("/home/u/.marsad/run/sessions/sess-1")),
-                    error: diag::io(&io_err()),
-                },
-                "migrate.runtime_dir_failed",
-                "warn",
-                &["session", "path", "error"],
-            ),
-            (
-                HubEvent::MigrateRuntimeLinkFailed {
-                    session: Ident::st("sess-1"),
-                    file: Code::st("shim.lock"),
-                    error: diag::io(&io_err()),
-                },
-                "migrate.runtime_link_failed",
-                "warn",
-                &["session", "file", "error"],
             ),
         ]
     }

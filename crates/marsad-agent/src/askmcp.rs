@@ -340,7 +340,8 @@ pub fn run(args: &[String]) -> std::process::ExitCode {
             concat!("marsad-ask-mcp/", env!("CARGO_PKG_VERSION")),
             "marsad-ask-mcp",
             "ask-mcp",
-        );
+        )
+        .with_features([wasl_proto::daemon::CLIENT_FEATURE]);
         let link = Supervised::spawn(
             connector(move || {
                 let endpoint = endpoint.clone();

@@ -23,11 +23,11 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use futures::stream::StreamExt;
+use marsad_proto::agent::{DaemonInfo, HostPartInfo};
 use marsad_proto::agentconfig::{
     AutomaticItem, BaseConfig, BaseRequest, EffectiveConfig, EffectiveRequest, LaunchReply,
     LaunchRequest, LayerScope, OverrideLayer, WorkstreamNodeRef,
 };
-use marsad_proto::daemon::DaemonInfo;
 use marsad_proto::diag::MarsadEvent;
 use marsad_proto::export::ExportRequest;
 use marsad_proto::hosts::{
@@ -74,6 +74,17 @@ pub struct LaunchContext {
     pub daemon: DaemonInfo,
     /// What the driver's CLI can do (its descriptor's capabilities).
     pub capabilities: wasit_core::DriverCapabilities,
+}
+
+impl LaunchContext {
+    /// The program a session's tool servers run from on the target host: the host's stable
+    /// helper pointer when its daemon reports one (a continued session then follows an
+    /// upgrade), else the daemon's own executable.
+    pub fn helper(&self) -> String {
+        HostPartInfo::of(&self.daemon)
+            .and_then(|h| h.launcher)
+            .unwrap_or_else(|| self.daemon.exe.clone())
+    }
 }
 
 /// Supplies items Marsad injects into every launch (e.g. the orchestration MCP server). They
@@ -128,7 +139,7 @@ pub struct WaslMcp;
 impl AutomaticItems for WaslMcp {
     fn items(&self, ctx: &LaunchContext) -> Vec<AutomaticItem> {
         let cfg = wasl_mcp::mcp_server_config(
-            std::path::Path::new(ctx.daemon.launcher.as_deref().unwrap_or(&ctx.daemon.exe)),
+            std::path::Path::new(&ctx.helper()),
             &["mcp".to_string()],
             std::path::Path::new(&ctx.daemon.socket),
             ctx.session.as_str(),
@@ -155,7 +166,7 @@ impl AutomaticItems for AskUserMcp {
             return Vec::new();
         }
         let cfg = crate::askmcp::mcp_server_config(
-            ctx.daemon.launcher.as_deref().unwrap_or(&ctx.daemon.exe),
+            &ctx.helper(),
             &ctx.daemon.socket,
             ctx.session.as_str(),
         );

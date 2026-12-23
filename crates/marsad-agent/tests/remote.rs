@@ -235,7 +235,7 @@ async fn a_legacy_helper_and_daemon_are_upgraded_on_one_connection() {
     let mut old = tokio::process::Command::new(&legacy)
         .arg("serve")
         .env("HOME", &sshd.remote_home)
-        .env("MARSAD_RUNTIME_DIR", sshd.runtime_dir())
+        .env("WASL_RUNTIME_DIR", sshd.runtime_dir())
         .env("MARSAD_BUILD_ID", "0.0.0+old")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -334,7 +334,7 @@ async fn restart_reports_reason() {
     let mut old = tokio::process::Command::new(&old_helper)
         .arg("serve")
         .env("HOME", &sshd.remote_home)
-        .env("MARSAD_RUNTIME_DIR", sshd.runtime_dir())
+        .env("WASL_RUNTIME_DIR", sshd.runtime_dir())
         .env("MARSAD_BUILD_ID", "0.0.0+old")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
@@ -415,7 +415,7 @@ async fn restart_reports_reason() {
             } else if p.file_name().is_some_and(|n| n == "aux.ndjson") {
                 for l in std::fs::read_to_string(&p).unwrap_or_default().lines() {
                     if let Ok(r) = serde_json::from_str::<serde_json::Value>(l) {
-                        if r["ev"] == "stop.step" {
+                        if r["ev"] == "wasl.stop.step" {
                             steps.push(r["step"].as_str().unwrap_or_default().to_owned());
                         }
                     }
@@ -433,62 +433,6 @@ async fn restart_reports_reason() {
         Some("lock_free"),
         "{steps:?}"
     );
-}
-
-/// A second hub on the same remote account is refused, in words, while the first hub's daemon
-/// runs there: it is not taken over (and the first hub's link stays up).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_second_hub_is_refused_while_the_first_hubs_daemon_runs() {
-    let d = TempDir::new();
-    let sshd = Sshd::start(d.path());
-    let first = hub_client(&d.path().join("one"), &[]);
-    let mut f1 = first.fleet(None);
-    first
-        .add_host(HostDraft {
-            name: "box".into(),
-            kind: sshd.kind(&sshd.key),
-            id: Some(HostId::new("box")),
-        })
-        .await
-        .unwrap();
-    until(&mut f1, "the first hub connected", |e| {
-        link_is(e, "box", LinkState::is_connected)
-    })
-    .await;
-    let second = hub_client(&d.path().join("two"), &[]);
-    let mut f2 = second.fleet(None);
-    second
-        .add_host(HostDraft {
-            name: "box".into(),
-            kind: sshd.kind(&sshd.key),
-            id: Some(HostId::new("box")),
-        })
-        .await
-        .unwrap();
-    let parked = until(&mut f2, "the second hub refused", |e| {
-        link_is(e, "box", |s| matches!(s, LinkState::Failed { .. }))
-    })
-    .await;
-    let FleetEvent::Link {
-        state: LinkState::Failed { reason, problem },
-        ..
-    } = parked
-    else {
-        unreachable!()
-    };
-    assert!(reason.contains("serves another Marsad hub"), "{reason}");
-    assert_eq!(problem, Some(CommandFailureKind::HelperFailed));
-    // The first hub's link was never touched.
-    assert!(first
-        .hosts()
-        .await
-        .unwrap()
-        .iter()
-        .any(|h| h.id == HostId::new("box")));
-    let rt = first.runtime(Some(HostId::new("box")));
-    rt.list()
-        .await
-        .expect("the first hub still reaches the host");
 }
 
 /// A slow host never fails for being slow: its login (here every `uname` takes a second, so the
@@ -870,7 +814,7 @@ impl BootSession {
         let argv = marsad_agent::hub::transport::bootstrap_argv_via(
             &entry,
             None,
-            boot_target("t", "0123456789abcdef"),
+            boot_target("t"),
             marsad_agent::hub::transport::SshRoute::Plain,
         )
         .unwrap();
@@ -890,8 +834,7 @@ impl BootSession {
             stdout,
         };
         assert_eq!(s.line().await, "MARSAD-SH");
-        let script =
-            marsad_agent::hub::transport::posix_script(boot_target("t", "0123456789abcdef"));
+        let script = marsad_agent::hub::transport::posix_script(boot_target("t"));
         s.send(format!("{script}\n").as_bytes()).await;
         s
     }
@@ -1001,10 +944,7 @@ async fn the_bootstrap_installs_only_a_complete_upload_with_the_announced_hash()
     let mut whole = format!("UPLOAD {} {}\n", payload.len(), sha256(&payload)).into_bytes();
     whole.extend_from_slice(&payload);
     s.send(&whole).await;
-    assert_eq!(
-        s.line().await,
-        "PAYLOAD-RAN boot --host-id t --hub-id 0123456789abcdef --installed"
-    );
+    assert_eq!(s.line().await, "PAYLOAD-RAN boot --host-id t --installed");
     let (st, _, err) = s.end().await;
     assert!(st.success(), "{err}");
     assert_eq!(std::fs::read(sshd.installed_agent()).unwrap(), payload);
@@ -1024,7 +964,7 @@ async fn start_posix_bootstrap(
     String,
 ) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    let script = marsad_agent::hub::transport::posix_script(boot_target("t", "0123456789abcdef"));
+    let script = marsad_agent::hub::transport::posix_script(boot_target("t"));
     let mut child = tokio::process::Command::new("/bin/sh")
         .args(["-c", marsad_agent::hub::transport::SH_STARTER])
         .env_clear()
@@ -1148,9 +1088,9 @@ async fn the_helper_says_ok_only_once_its_daemon_is_ready() {
     let remote = remote_data(&sshd);
     let out = tokio::process::Command::new(agent())
         .arg("stop")
-        .args(["--data", &remote.display().to_string()])
+        .args(["--root", &remote.display().to_string()])
         .env("HOME", &sshd.remote_home)
-        .env("MARSAD_RUNTIME_DIR", sshd.runtime_dir())
+        .env("WASL_RUNTIME_DIR", sshd.runtime_dir())
         .output()
         .await
         .unwrap();
@@ -1164,7 +1104,7 @@ async fn the_helper_says_ok_only_once_its_daemon_is_ready() {
 }
 
 fn remote_data(sshd: &Sshd) -> std::path::PathBuf {
-    sshd.remote_home.join(".marsad")
+    sshd.remote_home.join(".wasl")
 }
 
 /// Something holds the host daemon's endpoint and does not answer as a daemon: the report says
@@ -1228,7 +1168,7 @@ fn remote_socket(sshd: &Sshd) -> std::path::PathBuf {
     let base = wasit_runtime::machine::runtime_dir("marsad", Some(&sshd.runtime_dir())).unwrap();
     let abs = std::path::absolute(&data).unwrap();
     let tag = wasit_runtime::machine::key_from_raw(&format!("root:{}", abs.display()));
-    marsad_proto::layout::Layout::resolve(data, Some(base.join(&tag[..8])))
+    wasl_daemon::Layout::resolve(data, Some(base.join(&tag[..8])))
         .unwrap()
         .socket()
 }
@@ -1280,7 +1220,7 @@ async fn a_link_step_without_a_connection_connects_a_key_and_never_asks_for_a_pa
             let argv = bootstrap_argv_via(
                 &entry,
                 None,
-                boot_target("t", "0123456789abcdef"),
+                boot_target("t"),
                 SshRoute::Link { control: &control },
             )
             .unwrap();

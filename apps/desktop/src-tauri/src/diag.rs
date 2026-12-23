@@ -8,7 +8,7 @@
 //! * **What is in it.** Typed [`AppEvent`]s only: ids, codes, sizes, timings, states and
 //!   reasons. `tracing` (ours and our dependencies') is counted per minute and never written
 //!   as text ([`init_tracing`]); a panic is recorded with its place and the kind and length of
-//!   its payload ([`start`]). `MARSAD_LOG=<level>` is the developer override: plain `tracing`
+//!   its payload ([`start`]). `WASL_LOG=<level>` is the developer override: plain `tracing`
 //!   text on stderr and the default panic message, as in the daemon.
 //! * **The webview.** [`diag_log`] is the only way it writes to the file, and it can only say
 //!   what a [`UiEvent`] can say: every event is read by [`UiEvent::from_wire`] (known event,
@@ -45,9 +45,9 @@ pub const MAX_BATCH: usize = 100;
 pub struct ExportsDir(pub Option<PathBuf>);
 
 /// The developer override: plain `tracing` text on stderr, and the default panic message.
-pub const DEV_ENV: &str = "MARSAD_LOG";
+pub const DEV_ENV: &str = "WASL_LOG";
 
-/// `MARSAD_LOG` is set (and not empty).
+/// `WASL_LOG` is set (and not empty).
 pub fn developer() -> bool {
     std::env::var_os(DEV_ENV).is_some_and(|v| !v.is_empty())
 }
@@ -81,7 +81,7 @@ pub fn start(dir: PathBuf) {
 }
 
 /// `tracing` is counted into the sink (`trace.counted` once a minute: target, level, count;
-/// never a message or a field). Its text goes nowhere unless `MARSAD_LOG` is set: then plain
+/// never a message or a field). Its text goes nowhere unless `WASL_LOG` is set: then plain
 /// text (no colour codes) goes to stderr.
 pub fn init_tracing() {
     let text = developer().then(|| {

@@ -23,11 +23,10 @@ use std::process::ExitCode;
 
 use serde::Deserialize;
 use wasit_control::{
-    ClientOptions, CloseReason, ConnectError, ControlClient, Endpoint, Hello, InstanceLock,
-    LockError,
+    ClientOptions, CloseReason, ConnectError, ControlClient, Endpoint, InstanceLock, LockError,
 };
 
-use crate::cli::Options;
+use crate::cli::Location;
 use crate::{diag, version};
 
 /// The subcommand's name, as the hub runs it.
@@ -118,11 +117,7 @@ pub async fn hold(ep: &Endpoint, lock: &Path, out: &mut impl Write) -> u8 {
         Err(LockError::Held(_)) => return EXIT_LOCK_HELD,
         Err(_) => return EXIT_ERROR,
     };
-    let opts = ClientOptions::new(Hello::new(
-        version::build_id(),
-        "marsad-agent-hold-sessions",
-        "cli",
-    ));
+    let opts = ClientOptions::new(version::client_hello("marsad-agent-hold-sessions", "cli"));
     let client = match ControlClient::connect_endpoint(ep, opts).await {
         Ok(c) => c,
         Err(ConnectError::Io(_)) => return EXIT_DAEMON_GONE,
@@ -157,12 +152,12 @@ pub async fn hold(ep: &Endpoint, lock: &Path, out: &mut impl Write) -> u8 {
     }
 }
 
-/// The subcommand: `marsad-agent hold-sessions [--data <dir>] [--run-dir <dir>] [--socket <path>]`
-/// (the daemon's own locations; the defaults are the daemon's defaults).
+/// The subcommand: `marsad-agent hold-sessions [--root <dir>] [--run-dir <dir>] [--socket <path>]`
+/// (the daemon's own locations, see [`crate::cli`]; the defaults are the daemon's defaults).
 pub fn run(args: &[String]) -> ExitCode {
     // No sink: this process is a holder, and what it could record is the daemon's business.
     diag::content_free_panic_hook("hold-sessions");
-    let o = match Options::parse(args) {
+    let o = match Location::parse(args) {
         Ok(o) => o,
         Err(e) => {
             eprintln!("marsad-agent hold-sessions: {e}");

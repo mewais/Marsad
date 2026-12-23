@@ -1047,7 +1047,7 @@ async fn a_helper_restart_within_one_sign_in_rides_the_shared_connection_and_ask
     let mut old = tokio::process::Command::new(&bin)
         .arg("serve")
         .env("HOME", &r.sshd.remote_home)
-        .env("MARSAD_RUNTIME_DIR", r.sshd.runtime_dir())
+        .env("WASL_RUNTIME_DIR", r.sshd.runtime_dir())
         .env("MARSAD_BUILD_ID", "0.0.0+old")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

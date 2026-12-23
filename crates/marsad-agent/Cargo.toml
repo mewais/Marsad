@@ -13,10 +13,10 @@ name = "marsad-agent"
 path = "src/main.rs"
 
 [features]
-# `marsad-agent serve --panic-test <marker>`: panics with a message holding the marker once the
-# daemon's diagnostics are running. For tests/diag_panic.rs; enabled by this package's
-# dev-dependency on itself below, so no build for use has it.
-panic-test = []
+# `marsad-agent serve|bridge --panic-test <marker>`: panics with a message holding the marker once
+# the process's diagnostics are running (the Wasl daemon core's seam). For tests/diagnostics.rs;
+# enabled by this package's dev-dependency on itself below, so no build for use has it.
+panic-test = ["wasl-daemon/panic-test"]
 
 [dependencies]
 marsad-proto = { workspace = true }
@@ -30,6 +30,7 @@ wasit-shim = { workspace = true }
 wasl-proto = { workspace = true }
 wasl-node = { workspace = true }
 wasl-mcp = { workspace = true }
+wasl-daemon = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

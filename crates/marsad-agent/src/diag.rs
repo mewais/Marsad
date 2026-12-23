@@ -1,23 +1,21 @@
-//! The agent's diagnostics wiring (design S4, §6.1, §6.3): which file each process role writes,
-//! the panic hook, the `tracing` bridge, and the one place where free error text is made.
+//! The agent's own diagnostics wiring (design S4, §6.1, §6.3): the sink of Marsad's own
+//! short-lived processes, the panic hook, the `tracing` bridge, and the one place where free
+//! error text is made.
 //!
-//! * `serve` / `serve --hub` ([`Role::Daemon`], [`Role::Hub`]) install a sink on the shared
-//!   `<data>/diag/aux.ndjson` and **promote** it to `daemon.ndjson` once the single-instance
-//!   lock is held ([`promote_to_daemon`]); a daemon that loses the race leaves its record in
-//!   the shared file and never touches `daemon.ndjson`. The daemon also keeps `aux.ndjson`
-//!   within bounds (rotates it when over [`AUX_ROTATE`]).
-//! * `bridge`, `stop` and the askpass helper ([`Role::Bridge`], [`Role::Stop`],
-//!   [`Role::Askpass`]) are short-lived: they append to `aux.ndjson` and end with
-//!   [`finish`], which waits (bounded) for their last record.
-//! * `shim` installs its own sink inside `wasit_shim` (its `shim.log`); `main` does not touch
-//!   diagnostics before handing over to it.
-//! * `mcp` / `ask-mcp` run inside an agent CLI and know no data directory: they get no sink,
-//!   only [`content_free_panic_hook`].
+//! * The daemon's commands (`serve`, `bridge`, `stop`, `identity`, `mcp`, `shim`) are the Wasl
+//!   daemon core's (`wasl_daemon`): it installs their sinks (the daemon's `daemon.ndjson`, the
+//!   shared `aux.ndjson` of short-lived processes) and records their life (`WaslEvent`). The
+//!   hub's and the host's records below go into the daemon's sink.
+//! * `boot` and the askpass helper ([`Role::Bridge`], [`Role::Askpass`]) are short-lived
+//!   processes of Marsad's own: they append to `aux.ndjson` and end with [`finish`], which waits
+//!   (bounded) for their last record.
+//! * `ask-mcp`, `hold-sessions` and `diagnostics` know no sink: they get only
+//!   [`content_free_panic_hook`].
 //!
 //! **stderr.** No process writes formatted `tracing` text to a file by default: `tracing` is
-//! bridged to per-minute counts ([`init_tracing`]). `MARSAD_LOG=<level>` is the developer
-//! override: plain (no colour) `tracing` text on stderr and the default panic message. stderr
-//! of the daemon is `marsad-agent.log` (raw crash output; see `Layout::open_log`).
+//! bridged to per-minute counts ([`init_tracing`]). `WASL_LOG=<level>` ([`DEV_ENV`], the core's
+//! variable) is the developer override: plain (no colour) `tracing` text on stderr and the
+//! default panic message.
 //!
 //! **Free text.** The only `ErrorInfo::ours` call is in [`ours`] and the only `DiagText::new`
 //! calls are here too (all pinned by `tests/diag_sites.rs`): callers pass the `Display` of
@@ -37,37 +35,23 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use marsad_proto::diag::MarsadEvent;
-use marsad_proto::layout::{DIAG_AUX, DIAG_DAEMON};
 use tracing_subscriber::prelude::*;
-use wasit_diag::{Code, DiagText, ErrorInfo, Ident, Ms, Origin, RotateShared, SinkConfig};
+use wasit_diag::{Code, DiagText, ErrorInfo, Ident, Ms, Origin, SinkConfig};
+use wasl_daemon::layout::DIAG_AUX;
 
 use crate::version;
 
-/// The developer override: plain `tracing` text on stderr, and the default panic message.
-pub const DEV_ENV: &str = "MARSAD_LOG";
-
+/// The developer override: plain `tracing` text on stderr, and the default panic message. The
+/// Wasl daemon core's variable, so one setting covers every process of the binary.
+pub const DEV_ENV: &str = "WASL_LOG";
 /// A writer of the shared `aux.ndjson` skips (and counts) records once the file holds this much.
 pub const AUX_CAP: u64 = 4 << 20;
-/// The daemon rotates `aux.ndjson` when it holds more than this (one older generation is kept).
-pub const AUX_ROTATE: u64 = 1 << 20;
-/// `daemon.ndjson` is rotated before a record would take it past this size.
-pub const DAEMON_MAX_BYTES: u64 = 8 << 20;
-/// Older generations of `daemon.ndjson` kept (`.1` … `.3`: four files in all).
-pub const DAEMON_GENERATIONS: u32 = 3;
-/// The daemon's queue between emitters and its writer thread.
-const DAEMON_QUEUE: usize = 8192;
 
-/// The process roles that write diagnostics; the record's `src`.
+/// Marsad's own processes that write diagnostics; the record's `src`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    /// `serve --hub`: the GUI machine's daemon.
-    Hub,
-    /// `serve`: a host daemon.
-    Daemon,
-    /// `bridge`: the remote end of a hub link.
+    /// `boot`: the host's end of a hub's bootstrap, then the bridge of its link.
     Bridge,
-    /// `stop`.
-    Stop,
     /// The `SSH_ASKPASS` helper.
     Askpass,
 }
@@ -76,70 +60,34 @@ impl Role {
     /// The `src` of this role's records.
     pub fn src(self) -> &'static str {
         match self {
-            Role::Hub => "hub",
-            Role::Daemon => "daemon",
             Role::Bridge => "bridge",
-            Role::Stop => "stop",
             Role::Askpass => "askpass",
         }
     }
-
-    fn is_daemon(self) -> bool {
-        matches!(self, Role::Hub | Role::Daemon)
-    }
 }
 
-/// `MARSAD_LOG` is set (and not empty).
+/// `WASL_LOG` is set (and not empty).
 pub fn developer() -> bool {
     std::env::var_os(DEV_ENV).is_some_and(|v| !v.is_empty())
 }
 
-/// The sink config of `role` writing in `dir` (every role starts on the shared file).
+/// The sink config of `role` writing in `dir` (the shared file).
 pub fn sink_config(role: Role, dir: PathBuf) -> SinkConfig {
     let build = Ident::new(&version::build_id());
-    let mut cfg = SinkConfig::shared(Code::st(role.src()), build, dir, DIAG_AUX, AUX_CAP);
-    if role.is_daemon() {
-        cfg.max_bytes = DAEMON_MAX_BYTES;
-        cfg.generations = DAEMON_GENERATIONS;
-        cfg.queue = DAEMON_QUEUE;
-        cfg.rotate_shared = Some(RotateShared {
-            file: DIAG_AUX.to_owned(),
-            max_bytes: AUX_ROTATE,
-            generations: 1,
-        });
-    }
-    cfg
+    SinkConfig::shared(Code::st(role.src()), build, dir, DIAG_AUX, AUX_CAP)
 }
 
 /// Installs this process's sink in `dir` (created, private, by the sink's writer thread), the
-/// panic hook, and, for a short-lived role, records `process.start`. A daemon announces itself
-/// after it holds its lock ([`announce`]). Returns at once; an install that fails says so on
+/// panic hook, and records `process.start`. Returns at once; an install that fails says so on
 /// stderr (the only place left) and the process runs without diagnostics.
 pub fn start(role: Role, dir: PathBuf) {
     match wasit_diag::install(sink_config(role, dir)) {
-        Ok(()) => {
-            if !role.is_daemon() {
-                wasit_diag::announce_process();
-            }
-        }
+        Ok(()) => wasit_diag::announce_process(),
         Err(e) => eprintln!("marsad-agent: no diagnostics: {e}"),
     }
     // Without a sink the hook records nothing and prints nothing: the payload of a panic can
     // hold content and stderr is a file.
     wasit_diag::install_panic_hook(developer());
-}
-
-/// A daemon that holds its lock: from the next record on, its records go to `daemon.ndjson`.
-pub fn promote_to_daemon() {
-    if let Err(e) = wasit_diag::promote(DIAG_DAEMON) {
-        eprintln!("marsad-agent: diagnostics stay in the shared file: {e}");
-    }
-}
-
-/// Records `process.start` (a daemon calls it after [`promote_to_daemon`], or when it lost the
-/// lock race).
-pub fn announce() {
-    wasit_diag::announce_process();
 }
 
 /// Records `event` (never waits).
@@ -154,7 +102,7 @@ pub fn finish() {
 }
 
 /// `tracing` is counted into the sink (`trace.counted` once a minute: target, level, count;
-/// never a message or a field). Its text goes nowhere unless `MARSAD_LOG` is set: then plain
+/// never a message or a field). Its text goes nowhere unless `WASL_LOG` is set: then plain
 /// text (no colour codes) goes to stderr.
 pub fn init_tracing() {
     let dev = developer();
@@ -174,14 +122,14 @@ pub fn init_tracing() {
         .try_init()
         .is_ok();
     if dev && installed {
-        tracing::info!("MARSAD_LOG is set: developer log text goes to stderr");
+        tracing::info!("WASL_LOG is set: developer log text goes to stderr");
     }
 }
 
 /// The panic hook of a process that has no sink (`mcp`, `ask-mcp`: they run inside an agent CLI
 /// and know no data directory): one line on stderr with where it happened and the kind and
 /// length of the payload, never the payload (it can hold a tool's arguments); nothing is
-/// written to any file. With `MARSAD_LOG` set the default message follows.
+/// written to any file. With `WASL_LOG` set the default message follows.
 pub fn content_free_panic_hook(what: &'static str) {
     let previous = std::panic::take_hook();
     let dev = developer();
@@ -269,52 +217,3 @@ pub fn host_path(entry: &str) -> DiagText {
 
 /// Characters of a host's preamble that [`shape`] keeps.
 pub const SHAPE_CHARS: usize = 120;
-
-/// Why a startup step failed, twice: as the record's [`ErrorInfo`] and as the words `serve`
-/// prints on stderr (the daemon's `marsad-agent.log`) unless `MARSAD_LOG` is set. Both carry the
-/// same content-free information: the code, and the OS's reason or the path of Marsad's own
-/// files where the error is ours; for an error that may quote stored data only a length.
-pub struct Reason {
-    pub info: ErrorInfo,
-    words: String,
-}
-
-impl Reason {
-    /// An error of our own making (see [`ours`]).
-    pub fn ours(code: &'static str, e: &impl std::fmt::Display) -> Reason {
-        let text = DiagText::new(Origin::Own, &e.to_string());
-        Reason {
-            info: ours(code, e),
-            words: format!("{code}: {}", text.as_str()),
-        }
-    }
-
-    /// An I/O error while doing `what` (a fixed phrase, optionally naming one of Marsad's own
-    /// paths): its kind and OS error number, never the message.
-    pub fn io(what: impl std::fmt::Display, e: &std::io::Error) -> Reason {
-        let text = DiagText::new(Origin::Own, &what.to_string());
-        let os = e
-            .raw_os_error()
-            .map_or_else(String::new, |n| format!(", os error {n}"));
-        Reason {
-            info: io(e),
-            words: format!("{}: {:?}{os}", text.as_str(), e.kind()),
-        }
-    }
-
-    /// A text that may quote data (see [`foreign`]): the code and its length.
-    pub fn foreign(code: &str, text: &str) -> Reason {
-        Reason {
-            info: foreign(code, text),
-            words: format!(
-                "{code} (details withheld, {} characters; see the diagnostics file)",
-                text.chars().count()
-            ),
-        }
-    }
-
-    /// The words for stderr.
-    pub fn words(&self) -> &str {
-        &self.words
-    }
-}

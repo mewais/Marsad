@@ -350,12 +350,11 @@ pub fn control_socket(dir: &Path, id: &str, kind: &HostKind) -> PathBuf {
     dir.join(name)
 }
 
-/// What a bootstrap is for: the host's id, the hub's id and the hub's build (the helper
-/// directory it looks in and installs into).
+/// What a bootstrap is for: the host's id and the hub's build (the helper directory it looks in
+/// and installs into).
 #[derive(Debug, Clone, Copy)]
 pub struct BootTarget<'a> {
     pub host_id: &'a str,
-    pub hub_id: &'a str,
     pub build: &'a str,
 }
 
@@ -415,7 +414,7 @@ pub fn universal_command(t: BootTarget<'_>) -> String {
 
 /// The helper's arguments after `boot`.
 fn boot_args(t: BootTarget<'_>) -> String {
-    format!("boot --host-id {} --hub-id {}", t.host_id, t.hub_id)
+    format!("boot --host-id {}", t.host_id)
 }
 
 /// The POSIX bootstrap, one line, sent after `MARSAD-SH`. A helper of the hub's build in
@@ -558,7 +557,7 @@ pub fn bootstrap_argv_via(
         Cow::Borrowed(_) => None,
     };
     let mut argv = transport_prefix_via(&kind, route, jump.as_deref())?;
-    if !safe_host_id(entry.id.as_str()) || !safe_host_id(t.host_id) || !safe_host_id(t.hub_id) {
+    if !safe_host_id(entry.id.as_str()) || !safe_host_id(t.host_id) {
         return None;
     }
     if matches!(route, SshRoute::SignIn { .. }) {
@@ -662,7 +661,6 @@ mod tests {
 
     const T: BootTarget<'static> = BootTarget {
         host_id: "h",
-        hub_id: "0123456789abcdef",
         build: "0.2.0+abc.dirty",
     };
 
@@ -926,8 +924,11 @@ mod tests {
         let mut bad = e.clone();
         bad.id = "a b;c".into();
         assert!(bootstrap_argv_via(&bad, None, T, SshRoute::Plain).is_none());
-        let bad_hub = BootTarget { hub_id: "x;y", ..T };
-        assert!(bootstrap_argv_via(&e, None, bad_hub, SshRoute::Plain).is_none());
+        let bad_host = BootTarget {
+            host_id: "x;y",
+            ..T
+        };
+        assert!(bootstrap_argv_via(&e, None, bad_host, SshRoute::Plain).is_none());
         assert!(bootstrap_argv_via(&entry(HostKind::Local), None, T, SshRoute::Plain).is_none());
     }
 
@@ -979,18 +980,16 @@ mod tests {
         assert!(line.ends_with(&format!("cmd.exe --% /d /v:on /s /c \"{win}\"")));
         // The helper of the hub's build, else the boot program and then the new helper.
         assert!(win.contains(&format!(
-            "(if exist 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe (set MARSAD_BOOT_CS=&& set MARSAD_PS=&& 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe boot --host-id {long} --hub-id 0123456789abcdef) else (powershell -NoProfile "
+            "(if exist 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe (set MARSAD_BOOT_CS=&& set MARSAD_PS=&& 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe boot --host-id {long}) else (powershell -NoProfile "
         )), "{win}");
         assert!(win.ends_with(&format!(
-            "marsad-agent.exe boot --host-id {long} --hub-id 0123456789abcdef --installed))"
+            "marsad-agent.exe boot --host-id {long} --installed))"
         )));
         // The POSIX script is sent on the connection: one line.
         let script = posix_script(t);
         assert!(!script.contains('\n'));
         assert!(script.contains("$HOME/.marsad/bin/0.2.0+abc.dirty/$(uname -s)-$(uname -m)"));
-        assert!(script.ends_with(&format!(
-            "exec \"$a\" boot --host-id {long} --hub-id 0123456789abcdef --installed"
-        )));
+        assert!(script.ends_with(&format!("exec \"$a\" boot --host-id {long} --installed")));
         // Both parse in every POSIX shell at hand (`-n`: parse only).
         #[cfg(unix)]
         for shell in ["sh", "bash", "zsh", "dash"] {

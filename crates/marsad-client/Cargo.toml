@@ -11,6 +11,8 @@ wasit-control = { workspace = true }
 wasit-diag = { workspace = true }
 wasit-process = { workspace = true }
 wasit-runtime = { workspace = true }
+wasl-daemon = { workspace = true }
+wasl-proto = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

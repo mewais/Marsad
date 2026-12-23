@@ -12,8 +12,8 @@
 //! the file is what could be had.
 //!
 //! `--since` takes `<n>s`, `<n>m`, `<n>h` or `<n>d` (default `24h`, at most `31d`). The other
-//! options are those of `serve` that name the machine's files (`--data`, `--run-dir`,
-//! `--socket`, `--host-id`).
+//! options are the daemon's location options that name the machine's files (`--root`,
+//! `--run-dir`, `--socket`, `--host-id`, see [`crate::cli`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,9 +25,9 @@ use marsad_proto::export::{
     DEFAULT_WINDOW_MS, EXPORT_DIR, MAX_WINDOW_MS,
 };
 use marsad_proto::{methods, topics};
-use wasit_control::{CallError, ClientOptions, ConnectError, ControlClient, Hello};
+use wasit_control::{CallError, ClientOptions, ConnectError, ControlClient};
 
-use crate::cli::{default_host_id, Options};
+use crate::cli::Location;
 use crate::hub::export::job::{self, HubFacts, Job, Limits, Mode, Update};
 use crate::hub::export::source::FileLogs;
 use crate::util::now_ms;
@@ -40,7 +40,7 @@ struct Args {
     since_ms: u64,
     out: Option<PathBuf>,
     trails: bool,
-    options: Options,
+    options: Location,
 }
 
 /// `<n>s`, `<n>m`, `<n>h`, `<n>d`.
@@ -72,8 +72,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--no-trails" => trails = false,
             other => {
                 rest.push(other.to_owned());
-                // The option's value (every option of `serve` takes one except `--hub`).
-                if other.starts_with("--") && other != "--hub" {
+                // The option's value (every location option takes one).
+                if other.starts_with("--") {
                     if let Some(v) = it.next() {
                         rest.push(v.clone());
                     }
@@ -88,7 +88,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         since_ms: now_ms().saturating_sub(window.as_millis() as u64),
         out,
         trails,
-        options: Options::parse(&rest)?,
+        options: Location::parse(&rest)?,
     })
 }
 
@@ -97,7 +97,7 @@ pub async fn run(args: &[String]) -> ExitCode {
     let rest = match args.split_first() {
         Some((sub, rest)) if sub == "export" => rest,
         _ => {
-            eprintln!("usage: marsad-agent diagnostics export [--since <n>s|m|h|d] [--out <path>] [--no-trails] [--data <dir>]");
+            eprintln!("usage: marsad-agent diagnostics export [--since <n>s|m|h|d] [--out <path>] [--no-trails] [--root <dir>]");
             return ExitCode::from(2);
         }
     };
@@ -166,11 +166,7 @@ fn missing(status: &ExportStatus) -> String {
 async fn export(a: &Args) -> Result<Done, String> {
     let o = &a.options;
     let dir = o.layout().diag().join(EXPORT_DIR);
-    let opts = ClientOptions::new(Hello::new(
-        version::build_id(),
-        "marsad-agent-diagnostics",
-        "cli",
-    ));
+    let opts = ClientOptions::new(version::client_hello("marsad-agent-diagnostics", "cli"));
     let client = match ControlClient::connect_endpoint(&o.endpoint(), opts).await {
         Ok(c) => c,
         Err(ConnectError::Io(_)) => return local_files(a, dir, "no_daemon").await,
@@ -279,7 +275,7 @@ async fn local_files(a: &Args, dir: PathBuf, note: &'static str) -> Result<Done,
         since_ms: a.since_ms,
         include_trails: false,
         hub: HubFacts {
-            host_id: o.host_id.clone().unwrap_or_else(default_host_id),
+            host_id: o.host_id(),
             build: version::build_id(),
             target: version::target().to_owned(),
             machine: o.layout().machine.clone(),

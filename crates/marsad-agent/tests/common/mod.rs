@@ -11,7 +11,6 @@ use std::time::Duration;
 use marsad_client::{ClientConfig, MarsadClient, Subscription};
 use marsad_proto::fleet::{FleetEvent, FleetLink};
 use marsad_proto::hosts::{AuthPrompt, HostEntry};
-use marsad_proto::layout::Layout;
 use marsad_proto::runtime::{SessionEvent, SessionEventKind};
 use marsad_proto::{AgentEvent, LinkState};
 use serde::de::DeserializeOwned;
@@ -20,6 +19,7 @@ use tokio::io::AsyncBufReadExt;
 use wasit_control::Hello;
 use wasit_fake_cli::scenario::Scenario;
 use wasit_runtime::wire::{SessionId, SessionSnapshot};
+use wasl_daemon::Layout;
 
 pub const T: Duration = Duration::from_secs(60);
 pub const DRIVERS: [&str; 4] = ["claude", "codex", "opencode", "kilo"];
@@ -118,6 +118,16 @@ pub async fn stop_daemon(pid: u32) {
     }
 }
 
+/// Stops the daemons and shims below `root` as a client the daemons admit (it declares the
+/// Wasl daemon protocol feature).
+fn stop_all_under(root: &Path) {
+    wasit_fake_cli::harness::stop_all_under_as(
+        root,
+        Hello::new("test", "cleanup", "cleanup")
+            .with_features([wasl_proto::daemon::CLIENT_FEATURE]),
+    );
+}
+
 impl Drop for TempDir {
     fn drop(&mut self) {
         if std::env::var_os("MARSAD_TEST_KEEP").is_some() {
@@ -125,7 +135,7 @@ impl Drop for TempDir {
         }
         // Daemons and session shims (with their CLIs) started anywhere below this directory
         // outlive their starters on purpose: end them before their files go.
-        wasit_fake_cli::harness::stop_all_under(&self.0);
+        stop_all_under(&self.0);
         // The shared ssh connections of the hubs below this directory outlive their hubs on
         // purpose (ssh owns them): ask each to end, so that a failing test leaves none either.
         // After the hubs: a hub that is still running signs a key host in again at once.
@@ -134,7 +144,7 @@ impl Drop for TempDir {
         // A hub that was stopped after its host's daemon had lost its link reconnected the host
         // first, which started a new daemon there: the second pass finds that one (the hubs are
         // gone now, so nothing starts another).
-        wasit_fake_cli::harness::stop_all_under(&self.0);
+        stop_all_under(&self.0);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -293,7 +303,7 @@ pub fn serve_args() -> Vec<String> {
 /// with it, its socket paths stay short, and nothing lands in the machine's runtime directory,
 /// where the real installation's daemon lives. The tests give it to the clients that start a hub
 /// ([`client_config`]), to the daemons they start (`--run-dir`, [`data_args`]) and to the layouts
-/// they resolve ([`layout`]). (The "remote" machines get theirs from `MARSAD_RUNTIME_DIR` in
+/// they resolve ([`layout`]). (The "remote" machines get theirs from `WASL_RUNTIME_DIR` in
 /// their own login environment; a variable of the test process would be shared by parallel
 /// tests.)
 pub fn run_dir(data: &Path) -> PathBuf {
@@ -314,7 +324,7 @@ pub fn run_dir(data: &Path) -> PathBuf {
 /// `diagnostics export`): `--data <data>` and `--run-dir`.
 pub fn data_args(data: &Path) -> Vec<String> {
     vec![
-        "--data".to_string(),
+        "--root".to_string(),
         data.display().to_string(),
         "--run-dir".into(),
         run_dir(data).display().to_string(),
@@ -685,7 +695,7 @@ mod sshd {
                 // The "remote" machine's daemons keep their sockets in the test's own directory.
                 format!(
                     "environment=\"HOME={}\",environment=\"PATH={path}\",\
-                     environment=\"SHELL={}\",environment=\"MARSAD_RUNTIME_DIR={}\" ",
+                     environment=\"SHELL={}\",environment=\"WASL_RUNTIME_DIR={}\" ",
                     remote_home.display(),
                     fakebin.join("loginsh").display(),
                     dir.join("run").display()
@@ -783,7 +793,7 @@ mod sshd {
         }
 
         /// The runtime directory base of the "remote" machine's daemons (what its logins get as
-        /// `MARSAD_RUNTIME_DIR`): inside the test's own directory.
+        /// `WASL_RUNTIME_DIR`): inside the test's own directory.
         pub fn runtime_dir(&self) -> PathBuf {
             self.dir.join("run")
         }
@@ -882,9 +892,9 @@ mod sshd {
                 format!(
                     "environment=\"HOME={}\",environment=\"PATH={path}\",\
                      environment=\"SHELL={}/bin/loginsh\",\
-                     environment=\"MARSAD_MACHINE_KEY={machine}\",\
-                     environment=\"MARSAD_NODE_HOSTNAME={hostname}\",\
-                     environment=\"MARSAD_RUNTIME_DIR={}\" {pubkey}",
+                     environment=\"WASL_MACHINE_KEY={machine}\",\
+                     environment=\"WASL_NODE_HOSTNAME={hostname}\",\
+                     environment=\"WASL_RUNTIME_DIR={}\" {pubkey}",
                     home.display(),
                     s.dir.display(),
                     run.display()
@@ -895,9 +905,9 @@ mod sshd {
             s.authorized_prefix = format!(
                 "environment=\"HOME={}\",environment=\"PATH={path}\",\
                  environment=\"SHELL={}/bin/loginsh\",\
-                 environment=\"MARSAD_MACHINE_KEY={machine}\",\
-                 environment=\"MARSAD_NODE_HOSTNAME={hostname}\",\
-                 environment=\"MARSAD_RUNTIME_DIR={}\" ",
+                 environment=\"WASL_MACHINE_KEY={machine}\",\
+                 environment=\"WASL_NODE_HOSTNAME={hostname}\",\
+                 environment=\"WASL_RUNTIME_DIR={}\" ",
                 home.display(),
                 s.dir.display(),
                 run.display()
@@ -906,9 +916,9 @@ mod sshd {
         }
 
         /// A "machine" without an explicit machine key: arbitrary environment overrides are
-        /// placed on the authorized key instead of `MARSAD_MACHINE_KEY`. HOME/PATH/SHELL and
-        /// `MARSAD_RUNTIME_DIR` are always set; `extra_env` must use product-supported knobs
-        /// (e.g. `MARSAD_NODE_HOSTNAME`).
+        /// placed on the authorized key instead of `WASL_MACHINE_KEY`. HOME/PATH/SHELL and
+        /// `WASL_RUNTIME_DIR` are always set; `extra_env` must use product-supported knobs
+        /// (e.g. `WASL_NODE_HOSTNAME`).
         pub fn start_machine_env(
             dir: &Path,
             name: &str,
@@ -929,7 +939,7 @@ mod sshd {
                     "SHELL".to_string(),
                     format!("{}/bin/loginsh", s.dir.display()),
                 ),
-                ("MARSAD_RUNTIME_DIR".to_string(), run.display().to_string()),
+                ("WASL_RUNTIME_DIR".to_string(), run.display().to_string()),
             ];
             envs.extend(
                 extra_env
@@ -1007,12 +1017,11 @@ pub fn common_bin_rel() -> String {
     )
 }
 
-/// What a bootstrap is for, as a test hub with id `hub` builds it for `host` (this build).
+/// What a bootstrap is for, as a test hub builds it for `host` (this build).
 #[allow(dead_code)]
-pub fn boot_target(host: &str, hub: &str) -> marsad_agent::hub::transport::BootTarget<'static> {
+pub fn boot_target(host: &str) -> marsad_agent::hub::transport::BootTarget<'static> {
     marsad_agent::hub::transport::BootTarget {
         host_id: Box::leak(host.to_owned().into_boxed_str()),
-        hub_id: Box::leak(hub.to_owned().into_boxed_str()),
         build: Box::leak(marsad_agent::version::build_id().into_boxed_str()),
     }
 }
@@ -1039,10 +1048,10 @@ pub fn layout(data: &Path) -> Layout {
 /// created, listed or touched; tests assert that it does not exist. The tag formula is checked
 /// against the product in `tests/no_leftovers.rs`.
 pub fn default_run_dir(root: &Path) -> PathBuf {
-    let base_env = std::env::var_os(marsad_proto::layout::RUNTIME_DIR_ENV)
+    let base_env = std::env::var_os(wasl_daemon::layout::RUNTIME_DIR_ENV)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    let base = wasit_runtime::machine::runtime_dir("marsad", base_env.as_deref()).unwrap();
+    let base = wasit_runtime::machine::runtime_dir("wasl", base_env.as_deref()).unwrap();
     let abs = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
     let tag = wasit_runtime::machine::key_from_raw(&format!("root:{}", abs.display()));
     base.join(&tag[..8])

@@ -20,10 +20,10 @@ use std::sync::{Arc, Mutex};
 use common::*;
 use marsad_proto::agentconfig::{LaunchRequest, OverrideLayer};
 use marsad_proto::hosts::HostDraft;
-use marsad_proto::layout::Layout;
 use marsad_proto::{HostId, LinkState};
 use wasit_fake_cli::harness::PidWatch;
 use wasit_fake_cli::scenario::Scenario;
+use wasl_daemon::Layout;
 
 /// What the failing scenario started, noted as it goes.
 #[derive(Default)]
@@ -199,7 +199,7 @@ async fn failing_scenario(started: Arc<Mutex<Started>>) {
 /// to find out. This binary holds this one test, so nobody else reads the environment.
 fn the_default_place_is_the_products() {
     let d = TempDir::new();
-    let key = marsad_proto::layout::RUNTIME_DIR_ENV;
+    let key = wasl_daemon::layout::RUNTIME_DIR_ENV;
     let before = std::env::var_os(key);
     std::env::set_var(key, d.path().join("base"));
     for root in [d.path().join("a"), d.path().join("b").join("c")] {

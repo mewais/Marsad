@@ -28,8 +28,7 @@
 //! | [`methods::FS_HOME`] | — | [`fs::FsHome`] |
 //! | [`methods::FS_EXISTS`] | [`fs::FsPathRequest`] | [`fs::FsExists`] |
 //! | [`methods::AGENTCONFIG_BASE`] | [`agentconfig::BaseRequest`] | [`agentconfig::BaseConfig`] |
-//! | [`methods::DAEMON_INFO`] | — | [`daemon::DaemonInfo`] |
-//! | [`methods::DAEMON_SHUTDOWN`] | — | [`Ack`] |
+//! | [`methods::DAEMON_INFO`] (the Wasl daemon core's) | — | [`agent::DaemonInfo`] |
 //!
 //! Hub services (only on the GUI machine's daemon, started with `serve --hub`; never routed):
 //!
@@ -121,9 +120,9 @@
 
 #![forbid(unsafe_code)]
 
+pub mod agent;
 pub mod agentconfig;
 pub mod ask;
-pub mod daemon;
 pub mod diag;
 pub mod exec;
 pub mod export;
@@ -131,7 +130,6 @@ pub mod fleet;
 pub mod fs;
 pub mod git;
 pub mod hosts;
-pub mod layout;
 pub mod paths;
 pub mod pty;
 pub mod store;
@@ -193,8 +191,9 @@ pub mod methods {
     /// Refresh one directory's git summary in the `fleet` topic (hub).
     pub const FLEET_GIT_REFRESH: &str = "fleet.git_refresh";
 
-    pub const DAEMON_INFO: &str = "daemon.info";
-    pub const DAEMON_SHUTDOWN: &str = "daemon.shutdown";
+    /// The daemon's identity and whereabouts: served by the Wasl daemon core on every daemon
+    /// (see [`crate::agent`]) and routed by `host` like the host services.
+    pub const DAEMON_INFO: &str = wasl_proto::daemon::INFO;
 
     pub const HOSTS_LIST: &str = "hosts.list";
     pub const HOSTS_ADD: &str = "hosts.add";
@@ -291,11 +290,14 @@ pub const HOST_ROUTES: &[&str] = &[
     "pty.",
     "fs.",
     "ask.",
-    "daemon.",
     "agentconfig.base",
     "host.exec.",
     "host.exec:",
 ];
+
+/// Routes the Wasl daemon core serves on every daemon (`daemon.*`, see [`crate::agent`]); the
+/// hub routes them by `host` like [`HOST_ROUTES`].
+pub const DAEMON_ROUTES: &[&str] = &["daemon."];
 
 /// Routes of the hub-only services.
 pub const HUB_ROUTES: &[&str] = &[
@@ -485,7 +487,7 @@ mod tests {
 
     #[test]
     fn routes_do_not_overlap() {
-        for h in HOST_ROUTES {
+        for h in HOST_ROUTES.iter().chain(DAEMON_ROUTES) {
             for u in HUB_ROUTES {
                 assert!(!h.starts_with(u) && !u.starts_with(h), "{h} vs {u}");
             }
@@ -495,7 +497,7 @@ mod tests {
             .chain(wasit_runtime::wire::DIAG_ROUTES)
             .chain(wasl_proto::ROUTES)
         {
-            for m in HOST_ROUTES.iter().chain(HUB_ROUTES) {
+            for m in HOST_ROUTES.iter().chain(DAEMON_ROUTES).chain(HUB_ROUTES) {
                 let overlaps =
                     r.starts_with(m) || (m.starts_with(r) && *m != methods::SESSIONS_LAUNCH);
                 assert!(!overlaps, "{r} vs {m}");

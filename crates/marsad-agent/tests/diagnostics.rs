@@ -10,12 +10,12 @@ use std::process::Stdio;
 
 use common::*;
 use marsad_proto::agentconfig::{LaunchReply, LaunchRequest};
-use marsad_proto::layout::Layout;
 use marsad_proto::runtime::{SessionEvent, SessionEventKind};
 use marsad_proto::{methods, Command};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use wasit_fake_cli::scenario::{Scenario, Turn};
+use wasl_daemon::Layout;
 
 fn one<'a>(recs: &'a [Value], ev: &str) -> &'a Value {
     let found = of(recs, ev);
@@ -56,7 +56,7 @@ async fn start_daemon(data: &Path, envs: &[(&str, &str)], stderr: Stdio) -> toki
     .await
     .expect("readiness line")
     .unwrap();
-    let ready: marsad_proto::daemon::Readiness = serde_json::from_str(line.trim()).unwrap();
+    let ready: wasit_control::Readiness = serde_json::from_str(line.trim()).unwrap();
     assert!(ready.ready);
     child
 }
@@ -67,6 +67,7 @@ async fn daemon_stop_and_a_losing_daemon_leave_their_records() {
     let data = d.path().join("d");
     let l = layout(&data);
     let mut child = start_daemon(&data, &[], Stdio::piped()).await;
+    let pid = child.id().unwrap();
 
     // A second daemon on the same data loses the lock race.
     let second = tokio::process::Command::new(agent())
@@ -78,7 +79,7 @@ async fn daemon_stop_and_a_losing_daemon_leave_their_records() {
         .await
         .unwrap();
     assert_eq!(second.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&second.stderr).contains("another daemon is running"));
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
 
     stop(&data).await;
     let status = tokio::time::timeout(T, child.wait())
@@ -86,7 +87,7 @@ async fn daemon_stop_and_a_losing_daemon_leave_their_records() {
         .unwrap()
         .unwrap();
     assert!(status.success());
-    // Without `MARSAD_LOG` nothing is written to stderr: no `tracing` text, no colour codes.
+    // Without `WASL_LOG` nothing is written to stderr: no `tracing` text, no colour codes.
     let mut stderr = Vec::new();
     child
         .stderr
@@ -104,29 +105,28 @@ async fn daemon_stop_and_a_losing_daemon_leave_their_records() {
     // The daemon's own file: header, then its life.
     let daemon = records(&l.diag().join("daemon.ndjson"));
     has_header(&daemon);
-    let start = one(&daemon, "daemon.start");
-    assert_eq!(start["src"], "hub");
-    assert_eq!(start["hub"], true);
-    assert_eq!(start["host_id"], "hub");
-    assert_eq!(start["free_text_logging"], false);
-    assert_eq!(start["machine"], l.machine.as_str());
+    let start = one(&daemon, "wasl.daemon.start");
+    assert_eq!(start["src"], "daemon");
+    assert_eq!(start["host"], "hub");
     assert!(start["data"].as_str().unwrap().ends_with(&l.machine));
     let boot = start["b"].as_str().unwrap();
-    let ready = one(&daemon, "daemon.ready");
-    for phase in ["total_ms", "env_ms", "adopt_ms", "node_ms", "hub_ms"] {
-        assert!(ready[phase].is_u64(), "{phase} in {ready}");
-    }
-    assert_eq!(ready["line_written"], true);
-    assert!(ready["total_ms"].as_u64() >= ready["env_ms"].as_u64());
-    let shutdown = one(&daemon, "daemon.shutdown");
-    assert_eq!(shutdown["why"], "request");
+    // A hub: both of Marsad's parts were mounted, the host's first.
+    let parts: Vec<_> = of(&daemon, "wasl.daemon.part_mounted")
+        .iter()
+        .map(|r| r["part"].clone())
+        .collect();
+    assert_eq!(parts, [json!("marsad.host"), json!("marsad.hub")]);
+    let ready = one(&daemon, "wasl.daemon.ready");
+    assert_eq!(ready["pid"], pid);
+    let shutdown = one(&daemon, "wasl.daemon.shutdown");
+    assert_eq!(shutdown["reason"], "request");
     one(&daemon, "process.start");
     // One process wrote it, in order, and nothing of the loser is in it.
     assert!(daemon.iter().skip(1).all(|r| r["b"] == boot));
-    assert!(of(&daemon, "daemon.lock_held").is_empty());
+    assert!(of(&daemon, "wasl.daemon.lock_held").is_empty());
     let seq = |ev: &str| one(&daemon, ev)["seq"].as_u64().unwrap();
-    assert!(seq("daemon.start") < seq("daemon.ready"));
-    assert!(seq("daemon.ready") < seq("daemon.shutdown"));
+    assert!(seq("wasl.daemon.start") < seq("wasl.daemon.ready"));
+    assert!(seq("wasl.daemon.ready") < seq("wasl.daemon.shutdown"));
     // The `tracing` bridge writes counts, never text.
     for r in of(&daemon, "trace.counted") {
         assert!(r["n"].is_u64() && r["target"].is_string() && r.get("message").is_none());
@@ -135,14 +135,14 @@ async fn daemon_stop_and_a_losing_daemon_leave_their_records() {
     // The shared file: the loser's `daemon.lock_held` and `stop`'s record.
     let aux = records(&l.diag().join("aux.ndjson"));
     has_header(&aux);
-    let held = one(&aux, "daemon.lock_held");
+    let held = one(&aux, "wasl.daemon.lock_held");
     assert_eq!(held["src"], "daemon");
     assert_ne!(held["b"], boot);
-    assert!(held["lock"].as_str().unwrap().ends_with("marsad.sock.lock"));
-    let stopped = one(&aux, "stop.end");
+    assert!(held["lock"].as_str().unwrap().ends_with("daemon.sock.lock"));
+    let stopped = one(&aux, "wasl.stop.end");
     assert_eq!(stopped["src"], "stop");
     assert_eq!(stopped["outcome"], "stopped");
-    assert!(of(&aux, "daemon.start").is_empty());
+    assert!(of(&aux, "wasl.daemon.start").is_empty());
 
     // Private: the directory and its files.
     #[cfg(unix)]
@@ -162,43 +162,11 @@ async fn daemon_stop_and_a_losing_daemon_leave_their_records() {
         .unwrap();
     assert!(String::from_utf8_lossy(&again.stdout).contains("no daemon running"));
     let aux = records(&l.diag().join("aux.ndjson"));
-    let outcomes: Vec<_> = of(&aux, "stop.end")
+    let outcomes: Vec<_> = of(&aux, "wasl.stop.end")
         .iter()
         .map(|r| r["outcome"].clone())
         .collect();
     assert_eq!(outcomes, [json!("stopped"), json!("not_running")]);
-}
-
-/// `MARSAD_LOG=<level>` is the developer override: plain `tracing` text on stderr, never colour
-/// codes (the daemon's stderr is a file).
-#[tokio::test]
-async fn marsad_log_prints_plain_text_to_stderr() {
-    let d = TempDir::new();
-    let data = d.path().join("d");
-    let l = layout(&data);
-    let mut child = start_daemon(&data, &[("MARSAD_LOG", "info")], Stdio::piped()).await;
-    stop(&data).await;
-    tokio::time::timeout(T, child.wait())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut stderr = Vec::new();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_end(&mut stderr)
-        .await
-        .unwrap();
-    let text = String::from_utf8(stderr).unwrap();
-    assert!(text.contains("MARSAD_LOG is set"), "stderr: {text:?}");
-    assert!(!text.contains('\u{1b}'), "colour codes in {text:?}");
-    let daemon = records(&l.diag().join("daemon.ndjson"));
-    assert_eq!(one(&daemon, "daemon.start")["free_text_logging"], true);
-    // The text is not also in the diagnostics file.
-    assert!(!std::fs::read_to_string(l.diag().join("daemon.ndjson"))
-        .unwrap()
-        .contains("adopted sessions"));
 }
 
 /// Runs `bridge` with `args` on `data` (stdin closed), returns its output.
@@ -255,34 +223,32 @@ async fn a_bridge_whose_daemon_cannot_start_records_why() {
 
     let aux = records(&l.diag().join("aux.ndjson"));
     has_header(&aux);
-    let start = one(&aux, "bridge.start");
+    let start = one(&aux, "wasl.bridge.start");
     assert_eq!(start["src"], "bridge");
-    let daemon = one(&aux, "bridge.daemon");
-    assert_eq!(daemon["outcome"], "start_failed");
-    assert_eq!(daemon["reason"], "exited_before_ready");
-    assert_eq!(daemon["exit"], 2);
-    assert!(daemon["ms"].is_u64());
+    let daemon = one(&aux, "wasl.bridge.daemon");
+    assert_eq!(daemon["outcome"], "failed");
+    assert!(daemon["error"]["len"].is_u64(), "{daemon}");
     // The failed daemon says why itself.
-    let failed = one(&aux, "daemon.failed");
+    let failed = one(&aux, "wasl.daemon.failed");
     assert_eq!(failed["src"], "daemon");
     assert_eq!(failed["stage"], "config");
     assert_eq!(failed["exit"], 2);
     assert_eq!(failed["error"]["code"], "config");
     assert!(failed["error"]["text"].as_str().unwrap().contains("nosuch"));
-    let end = one(&aux, "bridge.end");
+    let end = one(&aux, "wasl.bridge.end");
     assert_eq!(end["reason"], "no_daemon");
-    assert_eq!(end["error"]["code"], "unavailable");
+    assert_eq!(end["error"]["code"], "failed");
     let seq = |r: &Value| r["seq"].as_u64().unwrap();
     assert!(seq(start) < seq(daemon) && seq(daemon) < seq(end));
-    assert!(of(&aux, "bridge.daemon")
+    assert!(of(&aux, "wasl.bridge.daemon")
         .iter()
         .all(|r| r["outcome"] != "running"));
 
-    // The daemon's stderr file: cut, private, the raw reason, no colour.
+    // The daemon's stderr file: cut, private, the failed stage, no colour.
     let log = std::fs::read_to_string(l.log()).unwrap();
     assert!(log.len() < 1 << 20, "{} bytes", log.len());
     assert!(!log.starts_with('x'));
-    assert!(log.contains("nosuch"), "{log:?}");
+    assert!(log.contains("startup failed at config"), "{log:?}");
     assert!(!log.contains('\u{1b}'));
     #[cfg(unix)]
     assert_eq!(mode(&l.log()), 0o600);
@@ -290,18 +256,14 @@ async fn a_bridge_whose_daemon_cannot_start_records_why() {
     assert!(!l.diag().join("daemon.ndjson").exists());
 }
 
+/// A bridge told not to start a daemon (`--no-start`) with none running: it records that it
+/// found none and ends with `no_daemon`, and the hub gets the `bridge_unavailable` goodbye.
 #[tokio::test]
 async fn a_bridge_that_cannot_connect_records_unavailable() {
     let d = TempDir::new();
     let data = d.path().join("d");
     let l = layout(&data);
-    // A daemon of this machine holds the lock but does not serve this endpoint: the bridge's
-    // own start attempt ends with "another daemon won", and the connect after it fails.
-    let lock = wasit_control::InstanceLock::try_acquire(wasit_control::lock_path_for(&l.socket()))
-        .await
-        .unwrap();
-    let out = bridge(&data, &[], &[]).await;
-    drop(lock);
+    let out = bridge(&data, &["--no-start"], &[]).await;
     assert_bridge_unavailable_goodbye(&out);
 
     let aux = records(&l.diag().join("aux.ndjson"));
@@ -314,24 +276,18 @@ async fn a_bridge_that_cannot_connect_records_unavailable() {
         evs,
         [
             "process.start",
-            "bridge.start",
-            "bridge.daemon",
-            "bridge.daemon",
-            "bridge.end"
+            "wasl.bridge.start",
+            "wasl.bridge.daemon",
+            "wasl.bridge.end"
         ]
     );
-    assert_eq!(mine[2]["outcome"], "running", "{}", mine[2]);
-    assert_eq!(mine[3]["outcome"], "unavailable");
-    assert!(mine[3]["ms"].is_u64());
+    assert_eq!(mine[2]["outcome"], "unavailable", "{}", mine[2]);
+    assert_eq!(mine[3]["reason"], "no_daemon");
     assert_eq!(mine[3]["error"]["code"], "unavailable");
-    assert!(mine[3]["error"]["text"]
-        .as_str()
-        .unwrap()
-        .contains("bridge cannot reach the daemon"));
-    assert_eq!(mine[4]["reason"], "no_daemon");
-    // The daemon the bridge tried to start found the lock held.
-    let held = one(&aux, "daemon.lock_held");
-    assert_ne!(held["b"], mine[0]["b"]);
+    assert!(mine[3]["error"].get("text").is_none(), "{}", mine[3]);
+    // No daemon was started.
+    assert!(of(&aux, "wasl.daemon.lock_held").is_empty());
+    assert!(!l.diag().join("daemon.ndjson").exists());
 }
 
 /// A daemon whose starter closed the readiness pipe stays up: the readiness write used to be a
@@ -397,27 +353,51 @@ async fn a_closed_readiness_pipe_does_not_end_the_daemon() {
     );
 
     let daemon = records(&l.diag().join("daemon.ndjson"));
-    let unwritten = one(&daemon, "daemon.readiness_unwritten");
+    let unwritten = one(&daemon, "wasl.daemon.readiness_unwritten");
     assert_eq!(unwritten["lvl"], "warn");
-    assert_eq!(unwritten["why"], "pipe_closed");
-    assert_eq!(unwritten["error"]["code"], "broken_pipe");
-    let ready = one(&daemon, "daemon.ready");
-    assert_eq!(ready["line_written"], false);
-    assert_eq!(one(&daemon, "daemon.shutdown")["why"], "request");
+    assert_eq!(unwritten["error"]["code"], "broken_pipe", "{unwritten}");
+    // The daemon still became ready and served until asked to stop.
+    one(&daemon, "wasl.daemon.ready");
+    assert_eq!(one(&daemon, "wasl.daemon.shutdown")["reason"], "request");
 }
 
 const PANIC_MARKER: &str = "PANIC-CONTENT-MARKER-4e7a";
 
+/// Starts `serve --hub --panic-test <marker>` with stderr on the daemon's real log file (as a
+/// bridge starts a daemon) and waits for it to end.
+async fn serve_panicking(data: &Path, envs: &[(&str, &str)]) -> std::process::ExitStatus {
+    let l = layout(data);
+    std::fs::create_dir_all(&l.data).unwrap();
+    let log = std::fs::File::create(l.log()).unwrap();
+    tokio::time::timeout(
+        T,
+        tokio::process::Command::new(agent())
+            .arg("serve")
+            .arg("--hub")
+            .args(data_args(data))
+            .args(serve_args())
+            .args(["--panic-test", PANIC_MARKER])
+            .envs(envs.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(log)
+            .status(),
+    )
+    .await
+    .expect("the daemon ended")
+    .unwrap()
+}
+
 /// A panic in the daemon leaves `diag.panic` (location, kind and length of the payload) and
-/// nothing of its message: not in the diagnostics files, not in `marsad-agent.log`. The daemon
-/// is started the way a remote one is, by `bridge`, so its stderr is the real log file.
+/// nothing of its message: not in the diagnostics files, not in the daemon's log file. (A
+/// bridge given `--panic-test` panics itself; Wasl's own tests cover that.)
 #[tokio::test]
 async fn a_daemon_panic_is_recorded_without_its_message() {
     let d = TempDir::new();
     let data = d.path().join("d");
     let l = layout(&data);
-    let out = bridge(&data, &["--panic-test", PANIC_MARKER], &[]).await;
-    assert_bridge_unavailable_goodbye(&out);
+    let status = serve_panicking(&data, &[]).await;
+    assert_eq!(status.code(), Some(101));
 
     let daemon = records(&l.diag().join("daemon.ndjson"));
     let panics = of(&daemon, "diag.panic");
@@ -427,16 +407,11 @@ async fn a_daemon_panic_is_recorded_without_its_message() {
     assert_eq!(p["payload_kind"], "string");
     assert_eq!(
         p["len"],
-        format!("daemon panic test: {PANIC_MARKER}").chars().count() as u64
+        format!("wasl panic test: {PANIC_MARKER}").chars().count() as u64
     );
     assert!(p.get("static_text").is_none(), "{p}");
-    assert!(p["location"].as_str().unwrap().contains("serve.rs:"));
-    assert_eq!(one(&daemon, "daemon.start")["b"], p["b"]);
-    // The bridge saw the daemon die with the panic's status.
-    let aux = records(&l.diag().join("aux.ndjson"));
-    let started = one(&aux, "bridge.daemon");
-    assert_eq!(started["outcome"], "start_failed");
-    assert_eq!(started["exit"], 101);
+    assert!(p["location"].is_string(), "{p}");
+    assert_eq!(one(&daemon, "wasl.daemon.start")["b"], p["b"]);
 
     // The daemon's stderr file is empty: the default hook printed nothing.
     assert_eq!(std::fs::metadata(l.log()).unwrap().len(), 0);
@@ -459,13 +434,8 @@ async fn the_developer_override_prints_a_panic_message_to_the_log_only() {
     let d = TempDir::new();
     let data = d.path().join("d");
     let l = layout(&data);
-    let out = bridge(
-        &data,
-        &["--panic-test", PANIC_MARKER],
-        &[("MARSAD_LOG", "info")],
-    )
-    .await;
-    assert_bridge_unavailable_goodbye(&out);
+    let status = serve_panicking(&data, &[("WASL_LOG", "info")]).await;
+    assert_eq!(status.code(), Some(101));
     let log = std::fs::read_to_string(l.log()).unwrap();
     assert!(log.contains(PANIC_MARKER), "{log:?}");
     assert!(!log.contains('\u{1b}'), "colour codes in {log:?}");
@@ -599,9 +569,9 @@ async fn no_session_content_reaches_any_diagnostic_file() {
     has_header(&daemon);
     for ev in [
         "process.start",
-        "daemon.start",
-        "daemon.ready",
-        "daemon.shutdown",
+        "wasl.daemon.start",
+        "wasl.daemon.ready",
+        "wasl.daemon.shutdown",
     ] {
         one(&daemon, ev);
     }
@@ -671,7 +641,7 @@ async fn a_traced_launch_is_recorded_under_its_trace_without_its_prompt() {
         .collect();
     assert_eq!(launches.len(), 1, "{daemon:#?}");
     let lr = launches[0];
-    assert_eq!(lr["src"], "hub");
+    assert_eq!(lr["src"], "daemon");
     assert_eq!(lr["outcome"], "ok");
     assert_eq!(lr["session"], id.as_str());
     assert_eq!(lr["host"], "hub");
@@ -898,7 +868,7 @@ async fn every_sign_in_prompt_is_recorded_and_ends_once_without_text_or_answer()
         .collect();
     assert_eq!(ids, [p1.id, p2.id, p3.id, p4.id], "{raised:#?}");
     for (r, p) in raised.iter().zip([&p1, &p2, &p3, &p4]) {
-        assert_eq!(r["src"], "hub");
+        assert_eq!(r["src"], "daemon");
         assert_eq!(r["host"], HOST);
         assert_eq!(r["attempt"], 1);
         assert_eq!(r["kind"], kind_word(p.kind));
@@ -970,7 +940,7 @@ async fn a_sign_in_prompt_nobody_answers_waits_for_the_user_on_record() {
 
 /// A daemon that cannot start prints on stderr (the daemon's `marsad-agent.log`) what its
 /// diagnostic record holds: the stage, a code and a length for an error that may quote stored
-/// data (the Wasl node's journal path), not the error text. `MARSAD_LOG` brings the text back.
+/// data (the Wasl node's journal path), not the error text. `WASL_LOG` brings the text back.
 #[tokio::test]
 async fn a_startup_failure_prints_what_the_record_holds_not_the_error_text() {
     let d = TempDir::new();
@@ -997,16 +967,15 @@ async fn a_startup_failure_prints_what_the_record_holds_not_the_error_text() {
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("startup failed at Node (exit 1): "),
+        stderr.contains("startup failed at node (exit 1)"),
         "stderr: {stderr:?}"
     );
-    assert!(stderr.contains("details withheld"), "stderr: {stderr:?}");
-    for quoted in ["journal.ndjson", "DATADIRLEAK", "Is a directory", "wasl"] {
+    for quoted in ["journal.ndjson", "DATADIRLEAK", "Is a directory"] {
         assert!(!stderr.contains(quoted), "{quoted} in stderr: {stderr:?}");
     }
     // The record says the same, content-free (the daemon held its lock: its own file).
     let daemon = records(&l.diag().join("daemon.ndjson"));
-    let failed = of(&daemon, "daemon.failed");
+    let failed = of(&daemon, "wasl.daemon.failed");
     assert_eq!(failed.len(), 1, "{daemon:#?}");
     assert_eq!(failed[0]["stage"], "node");
     assert_eq!(failed[0]["exit"], 1);
@@ -1014,10 +983,10 @@ async fn a_startup_failure_prints_what_the_record_holds_not_the_error_text() {
     assert!(failed[0]["error"].get("text").is_none());
 
     // The developer override prints the error in full.
-    let out = run(&[("MARSAD_LOG", "info")]).await;
+    let out = run(&[("WASL_LOG", "info")]).await;
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(
-        stderr.contains("cannot open the Wasl node"),
+        stderr.contains("startup failed at node: "),
         "stderr: {stderr:?}"
     );
     assert!(stderr.contains("journal.ndjson"), "stderr: {stderr:?}");
@@ -1038,7 +1007,6 @@ async fn a_startup_failure_prints_what_the_record_holds_not_the_error_text() {
     .unwrap()
     .unwrap();
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("startup failed at DataDir"), "{stderr:?}");
     assert!(stderr.contains("cannot create "), "{stderr:?}");
 }
 
@@ -1090,7 +1058,7 @@ mod connect {
     fn attempt<'a>(recs: &'a [Value], host: &str, n: u64) -> Vec<&'a Value> {
         let link = format!("hosts:{host}");
         recs.iter()
-            .filter(|r| r["src"] == "hub" && r["n"] == n)
+            .filter(|r| r["src"] == "daemon" && r["n"] == n)
             .filter(|r| r["host"] == host || r["link"] == link.as_str())
             .filter(|r| {
                 let ev = r["ev"].as_str().unwrap_or("");
@@ -1107,7 +1075,7 @@ mod connect {
     /// supervisor's question made before the attempt carry no attempt number).
     fn ssh_steps<'a>(recs: &'a [Value], host: &str, n: u64) -> Vec<&'a Value> {
         recs.iter()
-            .filter(|r| r["src"] == "hub" && r["host"] == host && r["n"] == n)
+            .filter(|r| r["src"] == "daemon" && r["host"] == host && r["n"] == n)
             .filter(|r| r["ev"].as_str().unwrap_or("").starts_with("ssh."))
             .collect()
     }
@@ -2093,14 +2061,14 @@ mod connect {
 
         // The connected host: its daemon's and its bridge's logs, the session's shim log and trail.
         let daemon = e.section("host:box", "daemon");
-        assert_eq!(of_ev(&daemon, "daemon.start").len(), 1);
+        assert_eq!(of_ev(&daemon, "wasl.daemon.start").len(), 1);
         assert!(
             daemon
                 .iter()
                 .all(|r| r["src"] == "daemon" || r["src"] == "hub" || r.get("diag_file").is_some()),
             "{daemon:#?}"
         );
-        assert!(!of_ev(&e.section("host:box", "aux"), "bridge.start").is_empty());
+        assert!(!of_ev(&e.section("host:box", "aux"), "wasl.bridge.start").is_empty());
         assert!(!of_ev(&e.section("host:box", &format!("shim:{sid}")), "shim.start").is_empty());
         let trail = e.trail("host:box", &sid);
         let kinds: Vec<&str> = trail.iter().map(|t| t["ev"].as_str().unwrap()).collect();
@@ -2390,7 +2358,7 @@ mod connect {
         stop(&data).await;
 
         // ── positive: the channels were driven, the export holds what a root cause needs ──
-        let box_machines = sshd.remote_home.join(".marsad/machines");
+        let box_machines = sshd.remote_home.join(".wasl/machines");
         let box_dir: PathBuf = std::fs::read_dir(&box_machines)
             .unwrap()
             .flatten()
@@ -2415,7 +2383,7 @@ mod connect {
         let journal = std::fs::read_to_string(session_dir.join("journal.ndjson")).unwrap();
         let session_file = std::fs::read_to_string(session_dir.join("session.json")).unwrap();
         let attachments = read_all(&session_dir.join("attachments"));
-        let store = read_all(&hub_dir.join("store"));
+        let store = read_all(&l.part_dir("marsad.hub").join("store"));
         let stored: [(&str, &str, &str); 20] = [
             ("the first prompt", FIRST, &journal),
             ("the queued prompt", QUEUED, &journal),
@@ -2456,8 +2424,8 @@ mod connect {
         // The hub's and the host's daemons.
         let hub_log = e.section("host:hub", "daemon");
         let box_log = e.section("host:box", "daemon");
-        assert_eq!(of_ev(&hub_log, "daemon.start").len(), 1);
-        assert_eq!(of_ev(&box_log, "daemon.start").len(), 1);
+        assert_eq!(of_ev(&hub_log, "wasl.daemon.start").len(), 1);
+        assert_eq!(of_ev(&box_log, "wasl.daemon.start").len(), 1);
         // The session's trail, on the host: the first prompt with the launch's trace, written and
         // acknowledged, a phase with its cause, the queued prompt, the attachment.
         let sid = id.to_string();
@@ -2854,7 +2822,7 @@ async fn an_export_is_one_private_file_with_the_manifest_the_logs_and_the_trail(
     let app = first.section("app", "app");
     assert_eq!(of_ev(&app, "app.start").len(), 1);
     let daemon = first.section("host:hub", "daemon");
-    for ev in ["daemon.start", "daemon.ready"] {
+    for ev in ["wasl.daemon.start", "wasl.daemon.ready"] {
         assert_eq!(of_ev(&daemon, ev).len(), 1, "{ev}");
     }
     assert!(daemon
@@ -3165,7 +3133,7 @@ async fn the_command_line_export_asks_the_hub_or_reads_the_local_files() {
     };
     assert!(section_of("daemon")
         .iter()
-        .any(|r| r["ev"] == "daemon.shutdown"));
+        .any(|r| r["ev"] == "wasl.daemon.shutdown"));
     assert!(section_of(&format!("shim:{id}"))
         .iter()
         .any(|r| r["ev"] == "shim.start"));
@@ -3270,9 +3238,17 @@ async fn the_command_line_export_beside_a_daemon_that_is_not_a_hub_reads_its_fil
         .iter()
         .position(|l| l["line"] == "section" && l["source"] == "local" && l["file"] == "daemon")
         .expect("the daemon's own log");
-    assert!(lines[i + 1..]
+    // Not a hub: the daemon mounted Marsad's host part and not its hub part.
+    let section: Vec<_> = lines[i + 1..]
         .iter()
         .take_while(|l| l.get("line").is_none())
-        .any(|r| r["ev"] == "daemon.start" && r["hub"] == false));
+        .collect();
+    assert!(section.iter().any(|r| r["ev"] == "wasl.daemon.start"));
+    let mounted: Vec<_> = section
+        .iter()
+        .filter(|r| r["ev"] == "wasl.daemon.part_mounted")
+        .map(|r| r["part"].clone())
+        .collect();
+    assert_eq!(mounted, [json!("marsad.host")]);
     stop(&data).await;
 }

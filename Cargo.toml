@@ -30,6 +30,7 @@ wasit-diag = { git = "https://github.com/mewais/Wasit", branch = "direct-links" 
 wasl-proto = { git = "https://github.com/mewais/Wasl", branch = "direct-links" }
 wasl-node = { git = "https://github.com/mewais/Wasl", branch = "direct-links" }
 wasl-mcp = { git = "https://github.com/mewais/Wasl", branch = "direct-links" }
+wasl-daemon = { git = "https://github.com/mewais/Wasl", branch = "direct-links" }
 
 marsad-proto = { path = "crates/marsad-proto" }
 marsad-store = { path = "crates/marsad-store" }

@@ -1,6 +1,6 @@
 //! Build identity.
 
-use marsad_proto::daemon::VersionInfo;
+use marsad_proto::agent::VersionInfo;
 
 /// Environment variable that overrides the reported build id. For development and tests only
 /// (it makes a daemon claim to be another build, e.g. to exercise re-provisioning).
@@ -24,4 +24,12 @@ pub fn info() -> VersionInfo {
         build: build_id(),
         target: target().to_string(),
     }
+}
+
+/// The hello every client connection of this binary to a daemon carries: this build, `host_id`
+/// and `role`, and the Wasl daemon protocol feature a daemon admits clients by
+/// (`wasl_proto::daemon::CLIENT_FEATURE`).
+pub fn client_hello(host_id: &str, role: &str) -> wasit_control::Hello {
+    wasit_control::Hello::new(build_id(), host_id, role)
+        .with_features([wasl_proto::daemon::CLIENT_FEATURE])
 }

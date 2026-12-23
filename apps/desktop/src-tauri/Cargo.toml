@@ -37,6 +37,7 @@ marsad-proto = { path = "../../../crates/marsad-proto" }
 wasit-control = { git = "https://github.com/mewais/Wasit", branch = "direct-links" }
 wasit-process = { git = "https://github.com/mewais/Wasit", branch = "direct-links" }
 wasit-diag = { git = "https://github.com/mewais/Wasit", branch = "direct-links" }
+wasl-daemon = { git = "https://github.com/mewais/Wasl", branch = "direct-links" }
 tokio = { version = "1", features = ["sync", "time", "macros", "fs", "io-util", "rt"] }
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }

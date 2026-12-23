@@ -213,7 +213,7 @@ async fn a_real_claude_session_leaves_no_content_in_any_diagnostic_file() {
     assert!(
         e.section("host:hub", "daemon")
             .iter()
-            .any(|r| r["ev"] == "daemon.start"),
+            .any(|r| r["ev"] == "wasl.daemon.start"),
         "the hub's daemon section has no daemon.start"
     );
 

@@ -413,9 +413,9 @@ function About() {
       <Card className="setcard">
         <dl className="kvl wide">
           <dt>App</dt><dd data-testid="app-version">Marsad desktop {version ?? (versionErr || "…")}</dd>
-          <dt>Daemon build</dt><dd className="mono">{info ? info.version.build : waiting}</dd>
-          <dt>Target</dt><dd className="mono">{info?.version.target ?? ""}</dd>
-          <dt>Hub</dt><dd>{info ? (info.hub ? "This machine" : "No") : ""}</dd>
+          <dt>Daemon build</dt><dd className="mono">{info ? info.identity.build : waiting}</dd>
+          <dt>Target</dt><dd className="mono">{info?.identity.target ?? ""}</dd>
+          <dt>Hub</dt><dd>{info ? ("marsad.hub" in info.parts ? "This machine" : "No") : ""}</dd>
           <dt>Data folder</dt><dd className="mono">{info?.data_dir ?? ""}</dd>
         </dl>
       </Card>

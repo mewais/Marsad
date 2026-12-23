@@ -106,7 +106,11 @@ export class FixtureHub {
           ],
         };
       case M.DAEMON_INFO:
-        return { version: { build: "fixture-0.1.0", target: "x86_64-unknown-linux-gnu" }, host_id: "x1", hub: true, data_dir: "~/.local/share/marsad", pid: 4242 };
+        return {
+          identity: { core: "0.2.0", build: "fixture-0.1.0", target: "x86_64-unknown-linux-gnu", parts: { "marsad.host": { version: "0.1.0", satisfies: [] }, "marsad.hub": { version: "0.1.0", satisfies: [] } } },
+          host_id: "x1", machine: "fixture", data_dir: "~/.local/share/marsad", pid: 4242, exe: "", socket: "",
+          parts: { "marsad.host": {}, "marsad.hub": null },
+        };
       case M.STORE_SETTINGS_GET:
         return { values: this.settings };
       case M.STORE_SETTINGS_SET: {

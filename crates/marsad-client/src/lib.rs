@@ -3,8 +3,9 @@
 //!
 //! * [`MarsadClient::connect`] supervises one link to the daemon's local endpoint
 //!   (`wasit_control::Supervised`: reconnect with backoff, durable subscriptions resume from
-//!   their cursors). If nothing serves the endpoint, the daemon is started detached
-//!   (`marsad-agent serve --hub …`) and its readiness line awaited.
+//!   their cursors). Before each connect it makes sure a hub daemon of the agent's build or a
+//!   newer one serves (`wasl_daemon::ensure_daemon`: `marsad-agent serve --hub …` is started
+//!   detached when none runs, and replaces an older one).
 //! * Every Marsad method and topic is a typed method here; the Wasit runtime's methods
 //!   (sessions, commands, history, session events) are reached through
 //!   [`MarsadClient::runtime`] for any host.
@@ -13,16 +14,17 @@
 
 mod diag;
 
+use std::ffi::OsString;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use marsad_proto::agent::DaemonInfo;
 use marsad_proto::agentconfig::{
     BaseConfig, BaseRequest, EffectiveConfig, EffectiveRequest, LaunchReply, LaunchRequest,
     LayerScope, OverrideLayer,
 };
-use marsad_proto::daemon::{DaemonInfo, Readiness};
 use marsad_proto::fleet::FleetEvent;
 use marsad_proto::fs::{FsExists, FsHome, FsListRequest, FsListing, FsPathRequest};
 use marsad_proto::git::{
@@ -49,13 +51,15 @@ use marsad_proto::workstream::{
 use marsad_proto::{methods, topics, Ack, DriverId, HostId, MarsadError, SessionId};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tokio::io::AsyncBufReadExt;
 use wasit_control::{
     connector, CallError, ClientOptions, ConnectError, ControlClient, Cursor, DurableOpts,
-    DurableSubscription, Endpoint, Hello, RequestOpts, Supervised, SupervisedOptions, TraceId,
+    DurableSubscription, Endpoint, Hello, RequestOpts, RpcError, Supervised, SupervisedOptions,
+    TraceId, UPDATE_REQUIRED,
 };
 use wasit_runtime::wire::{methods as rt_methods, ContinueReply, ContinueRequest};
 use wasit_runtime::RuntimeClient;
+use wasl_daemon::{EnsureError, EnsureSpec, Ensured, Layout};
+use wasl_proto::daemon::{DaemonIdentity, ReplacePolicy, CLIENT_FEATURE};
 
 /// A failed call.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -83,18 +87,20 @@ impl ClientError {
 /// How to reach (and if needed start) the local daemon.
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
+    /// The data root (`wasl_daemon::default_root()` for the user's daemon).
     pub data_dir: PathBuf,
-    /// The machine-local runtime directory of the daemon (its `marsad.sock`, the lock beside
+    /// The machine-local runtime directory of the daemon (its `daemon.sock`, the lock beside
     /// it, its shims' endpoints). `None`: this machine's default for `data_dir`
-    /// (`$MARSAD_RUNTIME_DIR` or the platform's runtime base, see `marsad_proto::layout`).
-    /// Every path the client derives from the layout (the endpoint it dials, the daemon's log
-    /// it opens) and the `--run-dir` of a daemon it starts come from this one value, resolved
-    /// once by [`ClientConfig::layout`] (also when `None`, with `$MARSAD_RUNTIME_DIR`), so the
-    /// client and its daemon cannot disagree about where the daemon lives.
+    /// (`$WASL_RUNTIME_DIR` or the platform's runtime base, see `wasl_daemon::layout`).
+    /// Every path the client derives from the layout (the endpoint it dials, the daemon's log)
+    /// and the `--run-dir` of a daemon it starts come from this one value, resolved by
+    /// [`ClientConfig::layout`] (also when `None`, with `$WASL_RUNTIME_DIR`), so the client and
+    /// its daemon cannot disagree about where the daemon lives.
     pub run_dir: Option<PathBuf>,
-    /// Endpoint path (default: `marsad.sock` in the runtime directory, see `run_dir`).
+    /// Endpoint path (default: the layout's, see `run_dir`).
     pub socket: Option<PathBuf>,
-    /// Start the daemon when nothing serves the endpoint.
+    /// Make sure a daemon of the agent's build (or a newer one) serves before each connect:
+    /// start one when none runs, replace one that is older (`wasl_daemon::ensure_daemon`).
     pub start_daemon: bool,
     /// The daemon binary (default: `$MARSAD_AGENT_BIN`, else `marsad-agent` next to the
     /// running executable, else on `PATH`).
@@ -103,6 +109,8 @@ pub struct ClientConfig {
     pub serve_args: Vec<String>,
     /// Environment set on a daemon this client starts (on top of its own environment).
     pub daemon_env: Vec<(String, String)>,
+    /// The hello of every connection; [`ClientConfig::new`] adds the daemon protocol feature the
+    /// daemon admits clients by.
     pub hello: Hello,
     /// Per-call deadline.
     pub deadline: Duration,
@@ -111,6 +119,8 @@ pub struct ClientConfig {
     pub supervise: wasit_control::SupervisedConfig,
     /// This machine's key, asked for once (see [`MachineKey`]).
     machine: Arc<MachineKey>,
+    /// The identity the agent's daemon serves with, asked of the agent once.
+    own: Arc<tokio::sync::OnceCell<DaemonIdentity>>,
 }
 
 /// This machine's key, asked for once per configuration. Asking the machine runs processes
@@ -132,7 +142,10 @@ impl MachineKey {
 }
 
 impl ClientConfig {
-    pub fn new(data_dir: impl Into<PathBuf>, hello: Hello) -> Self {
+    pub fn new(data_dir: impl Into<PathBuf>, mut hello: Hello) -> Self {
+        if !hello.features.iter().any(|f| f == CLIENT_FEATURE) {
+            hello.features.push(CLIENT_FEATURE.to_string());
+        }
         ClientConfig {
             data_dir: data_dir.into(),
             run_dir: None,
@@ -146,38 +159,44 @@ impl ClientConfig {
             wait_connected: Duration::from_secs(30),
             supervise: wasit_control::SupervisedConfig::default(),
             machine: Arc::default(),
+            own: Arc::default(),
         }
     }
 
     pub fn socket_path(&self) -> PathBuf {
-        if let Some(s) = &self.socket {
-            return s.clone();
-        }
         match self.layout() {
             Ok(l) => l.socket(),
             Err(e) => {
                 // The daemon refuses to start in this state too and logs why; this path only
                 // names where it would have listened.
                 diag::runtime_dir_failed(&e);
-                self.data_dir.join("marsad.sock")
+                self.socket
+                    .clone()
+                    .unwrap_or_else(|| self.data_dir.join("daemon.sock"))
             }
         }
     }
 
-    /// This machine's layout of `data_dir` with the runtime directory of `run_dir`: the one
-    /// place the client computes it.
+    /// This machine's layout of `data_dir` with the runtime directory of `run_dir` and the
+    /// endpoint of `socket`: the one place the client computes it, as the daemon does.
     ///
     /// The machine key is asked for once; the runtime directory is checked and created on every
     /// call (it may have been removed meanwhile, e.g. by a temp-file cleaner).
-    pub fn layout(&self) -> std::io::Result<marsad_proto::layout::Layout> {
-        let machine = self
-            .machine
-            .get_or_resolve(|| marsad_proto::layout::machine_key(&self.data_dir))?;
-        marsad_proto::layout::Layout::resolve_with_machine(
-            self.data_dir.clone(),
-            self.run_dir.clone(),
-            machine,
-        )
+    pub fn layout(&self) -> std::io::Result<Layout> {
+        let mut first = None;
+        let machine = self.machine.get_or_resolve(|| {
+            let l = Layout::resolve(self.data_dir.clone(), self.run_dir.clone())?;
+            let key = l.machine.clone();
+            first = Some(l);
+            Ok(key)
+        })?;
+        let layout = match first {
+            Some(l) => l,
+            None => {
+                Layout::resolve_with_machine(self.data_dir.clone(), self.run_dir.clone(), machine)?
+            }
+        };
+        Ok(layout.with_socket(self.socket.clone()))
     }
 
     pub fn endpoint(&self) -> Endpoint {
@@ -198,108 +217,93 @@ impl ClientConfig {
             .filter(|p| p.is_file())
             .unwrap_or_else(|| PathBuf::from(name))
     }
+
+    /// The flags of the hub daemon this client starts in `layout`.
+    fn serve_flags(&self, layout: &Layout) -> Vec<OsString> {
+        let mut flags: Vec<OsString> = vec![
+            "--hub".into(),
+            "--root".into(),
+            self.data_dir.clone().into(),
+            "--run-dir".into(),
+            layout.run.clone().into(),
+        ];
+        if let Some(s) = &self.socket {
+            flags.extend(["--socket".into(), s.clone().into()]);
+        }
+        flags.extend(self.serve_args.iter().map(OsString::from));
+        flags
+    }
 }
 
-/// Start `marsad-agent serve --hub` detached and wait for its readiness line.
-async fn start_daemon(cfg: &ClientConfig) -> Result<(), ConnectError> {
-    use std::process::Stdio;
-    let layout = cfg
-        .layout()
+/// Makes sure a hub daemon of the agent's build, or a newer one, serves `cfg`'s layout (starts
+/// one when none runs, replaces an older one) and returns its endpoint. No deadline: a daemon's
+/// start takes as long as the host's login environment does; dropping the dial gives up.
+async fn ensure(cfg: &ClientConfig) -> Result<PathBuf, ConnectError> {
+    // The first layout asks the machine for its key (a process on some platforms): off the
+    // async path.
+    let layout_cfg = cfg.clone();
+    let layout = tokio::task::spawn_blocking(move || layout_cfg.layout())
+        .await
+        .map_err(|e| ConnectError::Spawn(format!("runtime directory: {e}")))?
         .map_err(|e| ConnectError::Spawn(format!("runtime directory: {e}")))?;
+    // The daemon's stderr file lives in its data directory.
     tokio::fs::create_dir_all(&layout.data)
         .await
         .map_err(|e| ConnectError::Spawn(format!("{}: {e}", layout.data.display())))?;
-    // The daemon's stderr: raw crash output only (no `tracing` text, no colour codes, unless a
-    // developer sets `MARSAD_LOG`), private, and cut when it grew past 1 MiB. Its diagnostics
-    // are the daemon's own files under `<data>/diag/`.
-    let opener = layout.clone();
-    let log = tokio::task::spawn_blocking(move || opener.open_log())
+    let agent = cfg.agent();
+    let flags = cfg.serve_flags(&layout);
+    let own = cfg
+        .own
+        .get_or_try_init(|| wasl_daemon::identity_of_exe(&agent, &flags))
         .await
-        .map_err(|e| ConnectError::Spawn(format!("daemon log: {e}")))?
-        .map_err(|e| ConnectError::Spawn(format!("daemon log: {e}")))?;
-    let bin = cfg.agent();
-    let mut cmd = wasit_process::detached_command(&bin);
-    cmd.arg("serve")
-        .arg("--hub")
-        .arg("--data")
-        .arg(&cfg.data_dir)
-        .arg("--run-dir")
-        .arg(&layout.run);
-    if let Some(s) = &cfg.socket {
-        cmd.arg("--socket").arg(s);
-    }
-    cmd.args(&cfg.serve_args)
-        .envs(cfg.daemon_env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::from(log));
-    let mut child = wasit_process::spawn_detached(&mut cmd)
-        .map_err(|e| ConnectError::Spawn(format!("{}: {e}", bin.display())))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| ConnectError::Spawn("daemon has no stdout".into()))?;
-    let mut line = String::new();
-    let mut reader = tokio::io::BufReader::new(stdout);
-    let read = reader.read_line(&mut line);
-    match tokio::time::timeout(Duration::from_secs(60), read).await {
-        Err(_) => {
-            return Err(ConnectError::Spawn(
-                "the daemon did not become ready".into(),
-            ))
+        .map_err(|e| ConnectError::Spawn(format!("{}: {e}", agent.display())))?
+        .clone();
+    let spec = EnsureSpec {
+        layout,
+        exe: agent,
+        args: std::iter::once(OsString::from("serve"))
+            .chain(flags)
+            .collect(),
+        env: cfg
+            .daemon_env
+            .iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect(),
+        own,
+        policy: ReplacePolicy::Automatic,
+        hello: cfg.hello.clone(),
+    };
+    match wasl_daemon::ensure_daemon(spec).await {
+        Ok(e) => {
+            if let Ensured::Started(i) | Ensured::Replaced { now: i, .. } = &e {
+                diag::daemon_started(i.pid, &i.identity.build);
+            }
+            Ok(PathBuf::from(&e.info().socket))
         }
-        Ok(Err(e)) => return Err(ConnectError::Spawn(format!("daemon readiness: {e}"))),
-        Ok(Ok(_)) => {}
+        Err(EnsureError::UpdateRequired(words)) => {
+            Err(ConnectError::Refused(RpcError::new(UPDATE_REQUIRED, words)))
+        }
+        Err(EnsureError::Connect(e)) => Err(e),
+        Err(e) => Err(ConnectError::Spawn(e.to_string())),
     }
-    // An empty line means the daemon exited first, usually because another instance won the
-    // lock; the connect that follows decides.
-    if !line.trim().is_empty() {
-        let r: Readiness = serde_json::from_str(line.trim())
-            .map_err(|e| ConnectError::Spawn(format!("bad readiness line {line:?}: {e}")))?;
-        diag::daemon_started(r.pid, &r.build);
-    }
-    drop(child);
-    Ok(())
 }
 
 async fn dial(
     cfg: Arc<ClientConfig>,
     starting: Arc<tokio::sync::Mutex<()>>,
 ) -> Result<ControlClient, ConnectError> {
-    // The first dial asks the machine for its key (a process on some platforms): off the async path.
-    let endpoint_cfg = cfg.clone();
-    let ep = tokio::task::spawn_blocking(move || endpoint_cfg.endpoint())
-        .await
-        .map_err(|e| ConnectError::Io(format!("endpoint: {e}")))?;
-    let opts = ClientOptions::new(cfg.hello.clone());
-    let attempt = |ep: Endpoint| async move {
-        tokio::time::timeout(Duration::from_secs(5), ep.connect())
+    let socket = if cfg.start_daemon {
+        // One start at a time from this client; the daemon's own lock handles others.
+        let _g = starting.lock().await;
+        ensure(&cfg).await?
+    } else {
+        let endpoint_cfg = cfg.clone();
+        tokio::task::spawn_blocking(move || endpoint_cfg.socket_path())
             .await
-            .unwrap_or_else(|_| {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "connect timed out",
-                ))
-            })
+            .map_err(|e| ConnectError::Io(format!("endpoint: {e}")))?
     };
-    let io = match attempt(ep.clone()).await {
-        Ok(io) => io,
-        Err(e) if cfg.start_daemon && Endpoint::is_absent_error(&e) => {
-            // One start at a time from this client; the daemon's own lock handles others.
-            let _g = starting.lock().await;
-            match attempt(ep.clone()).await {
-                Ok(io) => io,
-                Err(_) => {
-                    start_daemon(&cfg).await?;
-                    attempt(ep)
-                        .await
-                        .map_err(|e| ConnectError::Io(e.to_string()))?
-                }
-            }
-        }
-        Err(e) => return Err(ConnectError::Io(e.to_string())),
-    };
-    ControlClient::connect(io, opts).await
+    let opts = ClientOptions::new(cfg.hello.clone());
+    ControlClient::connect_endpoint(&wasit_control::local_endpoint(&socket), opts).await
 }
 
 /// A durable, typed subscription (resubscribes from its last cursor across reconnects and

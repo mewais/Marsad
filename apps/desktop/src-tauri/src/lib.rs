@@ -53,12 +53,11 @@ fn agent_bin_dir_env(
     ))
 }
 
-/// The data root: `$MARSAD_DATA`, else the platform's default.
+/// The data root: `$MARSAD_DATA`, else the Wasl daemon's default (`wasl_daemon::default_root`).
 fn data_root() -> PathBuf {
     std::env::var_os("MARSAD_DATA")
         .map(PathBuf::from)
-        .or_else(default_data_dir)
-        .unwrap_or_else(|| PathBuf::from(".marsad"))
+        .unwrap_or_else(wasl_daemon::default_root)
 }
 
 fn client_config(resource_dir: Option<PathBuf>) -> ClientConfig {
@@ -80,21 +79,10 @@ fn client_config(resource_dir: Option<PathBuf>) -> ClientConfig {
     cfg
 }
 
-fn default_data_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    {
-        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Marsad"))
-    }
-    #[cfg(not(windows))]
-    {
-        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".marsad"))
-    }
-}
-
 pub fn run() {
     // First: the app log (and the panic hook), as soon as the data layout is known, so that
     // everything after it, a failed start included, is on record.
-    let exports = match marsad_proto::layout::Layout::resolve(data_root(), None) {
+    let exports = match wasl_daemon::Layout::resolve(data_root(), None) {
         Ok(layout) => {
             diag::start(layout.diag());
             Some(layout.diag().join("exports"))
