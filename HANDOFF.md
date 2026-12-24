@@ -47,13 +47,13 @@ authenticated ssh connection. This round's code was not run on Windows or macOS 
   an agent CLI's error text only as code, length and fingerprint; what ssh or a host printed on a
   failed connect is kept shortened with registered secrets and project paths masked. The owner
   accepted these defaults.
-- *Where:* on every machine that runs a Marsad process, under `<root>/machines/<key>/` (root `~/.marsad`
-  on Linux and macOS, `%LOCALAPPDATA%\Marsad` on Windows; a remote or WSL host has its own root and
-  files): `diag/app.ndjson` (the desktop shell, 4 MiB, two older generations;
-  `apps/desktop/src-tauri/src/diag.rs`), `diag/daemon.ndjson` (8 MiB, three older;
-  `crates/marsad-agent/src/diag.rs`), `diag/aux.ndjson` (bridge, `stop`, askpass; the daemon rotates it
-  over 1 MiB), `sessions/<id>/shim.log` (256 KiB, one older; Wasit `wasit-shim/src/diag.rs`),
-  `diag/exports/`. `marsad-agent.log` is the daemon's raw stderr: never a record, never exported.
+- *Where:* on every machine that runs a Marsad process, under `<root>/machines/<key>/` (root `~/.wasl`
+  on Linux and macOS, `%LOCALAPPDATA%\Wasl` on Windows; the daemon's root, which an earlier `~/.marsad`
+  install is moved into; a remote or WSL host has its own root and files): `diag/app.ndjson` (the desktop
+  shell, 4 MiB, two older generations; `apps/desktop/src-tauri/src/diag.rs`), `diag/daemon.ndjson`
+  (8 MiB, three older; `wasl-daemon/src/diag.rs`), `diag/aux.ndjson` (bridge, `stop`, askpass; the daemon
+  rotates it over 1 MiB), `sessions/<id>/shim.log` (256 KiB, one older; Wasit `wasit-shim/src/diag.rs`),
+  `diag/exports/`. `daemon.log` is the daemon's raw stderr: never a record, never exported.
   Directories 0700, files 0600 on Unix.
 - *Bounds:* one sink per process (`wasit-diag`): emitting is a budget check, serialisation, a ring
   push and a non-blocking queue push; a full queue drops and counts (`diag.dropped`); one writer thread
@@ -69,7 +69,7 @@ authenticated ssh connection. This round's code was not run on Windows or macOS 
   the link and transport records (`wasit-control/src/diag.rs`), each with host and attempt number.
 - *Developer mode* (Settings → Diagnostics, hub setting `developer.mode`, off by default) adds a
   Diagnostics tab to each session (`features/diagnostics/SessionDiagnostics.tsx`) and a connection log
-  to each host (`HostDiagnostics.tsx`), in time order. `MARSAD_LOG=<level>` separately prints tracing text.
+  to each host (`HostDiagnostics.tsx`), in time order. `WASL_LOG=<level>` separately prints tracing text.
 - *Export* (Settings → Diagnostics, no Developer mode needed; CLI `marsad-agent diagnostics export`
   when the app will not start): the hub's `Exports` actor (`marsad-agent/src/hub/export/`) collects the
   app, the local daemon and every connected host into

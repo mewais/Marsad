@@ -46,7 +46,7 @@ with the maintainer's Apple credentials open normally.
 | Windows | `%LOCALAPPDATA%\Marsad` |
 
 This machine's durable data is in `<root>/machines/<key>/` (sessions, hub store, Wasl journal,
-diagnostics). The key comes from the OS machine id; `MARSAD_MACHINE_KEY` overrides it. The root
+diagnostics). The key comes from the OS machine id; `WASL_MACHINE_KEY` overrides it. The root
 may be a home directory shared by several machines. Sockets and locks live in a machine-local
 runtime directory, not under the root.
 
@@ -97,7 +97,7 @@ machine's own files. This page does not say where the installers place `marsad-a
 command is not found, use its full path.
 
 **Developer mode** (Settings → Diagnostics) adds a Diagnostics tab to each session and a
-connection log to each host. `MARSAD_LOG=<level>` in the environment separately writes plain
+connection log to each host. `WASL_LOG=<level>` in the environment separately writes plain
 `tracing` text to stderr.
 
 ## Uninstall

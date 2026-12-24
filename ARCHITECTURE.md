@@ -10,40 +10,62 @@ Marsad-specific decisions.
 | Crate | Role |
 |---|---|
 | `marsad-proto` | Every Marsad wire type + method/topic names, re-exported Wasit wire types, the pure `effective_config` merge. `ts` feature → TypeScript. |
-| `marsad-store` | Hub persistence: one writer task, atomic JSON documents (hosts, settings, notification prefs, override layers, seen-markers, recent projects, workstreams, workstream templates). |
-| `marsad-agent` | The one daemon binary: `serve [--hub]`, `bridge`, `stop`, `shim`, `mcp` (Wasl MCP server), `--version`. |
-| `marsad-client` | Typed client of the local daemon over a supervised link; starts the daemon on demand. |
+| `marsad-store` | Hub persistence: one writer task, atomic JSON documents (hosts, settings, notification prefs, override layers, seen-markers, recent projects, workstreams, workstream templates). Lives in the hub part's directory (`parts/marsad.hub/store`). |
+| `marsad-agent` | The one daemon binary: the `wasl-daemon` core with Marsad's parts `marsad.host` and `marsad.hub` (see Daemon composition). Commands: `serve [--hub]`, `bridge`, `stop`, `identity`, `mcp` (Wasl MCP server), `shim`, `boot`, `diagnostics`, `ask-mcp`, `hold-sessions`, `--version`. |
+| `marsad-client` | Typed client of the local daemon over a supervised link; starts or replaces the daemon on demand (`wasl_daemon::ensure_daemon`). |
 | `marsad-fake-cli` | Test support only: builds Wasit's fake agent CLI into this workspace's target dir. |
+
+The daemon core (`serve`, `bridge`, `stop`, the lifecycle, the layout, the data move, `daemon.*`)
+is the `wasl-daemon` crate in the Wasl repo. Marsad contains no daemon core; it provides parts.
 
 `apps/desktop` is built and shipped: `src-tauri` is a thin Tauri v2 shell over `marsad-client` (its own cargo package, not a workspace member), `src` is the React/TypeScript UI, and the release workflow builds its installers.
 
 ## Files on a machine (shared homes)
 
-`marsad_proto::layout` (Wasit ARCHITECTURE §4.2): the data root `~/.marsad` may be shared by
-several machines, so durable data lives in `~/.marsad/machines/<machine key>/` (sessions, wasl,
-store, log) and sockets/locks in a machine-local runtime dir (`/tmp/marsad-<uid>/<tag>/` unless
-the user lingers, then `/run/user/<uid>/marsad/<tag>/`; macOS the per-user temp dir; Windows
-`%LOCALAPPDATA%\Marsad\run`). The helper cache `~/.marsad/bin/<os>-<arch>/` stays shared
-(installed via a unique temp name + rename). `src/migrate.rs` adopts the flat layout of earlier
-builds. `stop` also stops a daemon of an earlier build at the old socket. The hub records each
-host's machine key (`HostEntry.machine`, from `Hello.machine`), warns when two hosts are one
-machine, and refuses to restart a daemon away from its twin.
+`wasl_daemon::layout` (Wasit ARCHITECTURE §4.2, Wasl ARCHITECTURE "Daemon"): the data root
+`~/.wasl` (Windows `%LOCALAPPDATA%\Wasl`) may be shared by several machines, so durable data lives
+in `~/.wasl/machines/<machine key>/` (sessions, wasl, diag, `daemon.log`, `parts/marsad.hub/store`)
+and sockets/locks in a machine-local runtime dir (`/tmp/wasl-<uid>/<tag>/` unless the user lingers,
+then `/run/user/<uid>/wasl/<tag>/`; macOS the per-user temp dir; Windows `%LOCALAPPDATA%\Wasl\run`).
+The helper cache `~/.marsad/bin/<os>-<arch>/` stays under Marsad's root, shared (installed via a
+unique temp name + rename). A machine's earlier `~/.marsad/machines/<key>` is moved into the new
+root by the daemon's first start, and the flat layout of earlier builds is adopted, both by
+`wasl-daemon` (`data_move.rs`, `adopt.rs`). `stop` also stops a daemon of an earlier build at the
+old socket. The hub records each host's machine key (`HostEntry.machine`, from `Hello.machine`),
+warns when two hosts are one machine, and refuses to restart a daemon away from its twin.
+
+**Environment.** The daemon reads `WASL_MACHINE_KEY`, `WASL_NODE_HOSTNAME` and `WASL_RUNTIME_DIR`
+(layout overrides, no `MARSAD_*` fallback) and `WASL_LOG` (developer text on stderr). Marsad's own:
+`MARSAD_AGENT_BIN_DIR` (a directory of helper builds per target, used for provisioning in
+development), and `MARSAD_ASKPASS_HOST`, `MARSAD_ASKPASS_ATTEMPT`, `MARSAD_ASKPASS_SOCKET` and
+`MARSAD_ASKPASS_DIAG`, which the hub sets for its ssh askpass helper. `MARSAD_MACHINE_KEY`,
+`MARSAD_RUNTIME_DIR` and `MARSAD_LOG` are no longer read.
 
 ## Daemon composition
 
-Every daemon serves, in one `wasit_control::ServiceMux`: the Wasit `RuntimeService` (`host.info`,
-`drivers.*`, `sessions.*`, `session.*`), an embedded Wasl node (`wasl.*`, journal in
-`<data>/machines/<key>/wasl/`) and Marsad's host services (`git.*`, `pty.*`, `fs.*`, `agentconfig.base`,
-`daemon.*`). The GUI machine's daemon runs with `--hub` and additionally serves `hosts.*`,
-`store.*`, `fleet`, `workstreams[.*]`, `agentconfig.effective` and `sessions.launch`; host
-services, `wasl.*` and runtime methods carrying `host = <id>` are forwarded by
-`RoutingService` over that host's link. On a remote daemon the hub's link (role `hub`) is the
-Wasl node's uplink and supervisor; on the hub the node relays over the hub's own links and
-always raises handoff gates (the hub is the supervisor).
+`marsad-agent` is the `wasl-daemon` core (Wasl ARCHITECTURE "Daemon") with two parts, registered in
+this order (`parts::specs()`). Every daemon's core serves the Wasit `RuntimeService` (`host.info`,
+`drivers.*`, `sessions.*`, `session.*`), `DiagService`, an embedded Wasl node (`wasl.*`, journal in
+`~/.wasl/machines/<key>/wasl/`) and `daemon.*`.
 
-Remote daemons are started by the link's bootstrap as `bridge --host-id <hub's id for the
-host>`, so their Wasl node addresses agents with the id the hub routes by; a running daemon
-of the same build but another id is restarted by the next attempt.
+- `marsad.host` (every `marsad-agent` daemon): Marsad's host services, `git.*`, `pty.*`, `fs.*`,
+  `ask.*`, `agentconfig.base` and `host.exec.*`, and its `daemon.info` entry. It satisfies
+  `pre-identity` (builds before identities), so a new `marsad-agent` replaces an old Marsad daemon,
+  and it refuses such builds' clients with "update Marsad on <host>".
+- `marsad.hub` (`--hub`, the GUI machine's daemon only; flags `--export-cap-bytes` and
+  `--export-host-budget-bytes`): `hosts.*`, `store.*`, `fleet`, `workstreams[.*]`,
+  `agentconfig.effective`, `sessions.launch`, and the diagnostics exports. It wraps the daemon's
+  service, and supervises the Wasl node. Host services, `wasl.*` and runtime methods carrying
+  `host = <id>` are forwarded by `RoutingService` over that host's link. On a remote daemon the
+  hub's link (role `hub`) is the Wasl node's uplink and supervisor; on the hub the node relays over
+  the hub's own links and always raises handoff gates (the hub is the supervisor).
+
+A machine has one daemon: the GUI machine's daemon is the one run with `--hub`, and no daemon belongs
+to a hub. Remote daemons are started by the link's bootstrap as `bridge --host-id <hub's id for the
+host>`, so their Wasl node addresses agents with the id the hub routes by. A running daemon is
+replaced only as `may_replace(…, Provisioning)` decides (Wasl ARCHITECTURE "Daemon"): never an
+older one; a different build of the same or a newer version is replaced. The host id is not part
+of the identity.
 
 ### Terminals (`pty.*`)
 
@@ -162,22 +184,24 @@ Rules for events, fields and files are in Wasit `ARCHITECTURE.md` §9 "Diagnosti
 `marsad-client/src/diag.rs` (`ClientEvent`); `marsad-store/src/diag.rs` (`StoreEvent`);
 Wasit's `wasit-shim/src/diag.rs` (`ShimEvent`) and `wasit-runtime/src/diag.rs`.
 
-**Sinks and files** (under `<data>/machines/<key>/`, see `marsad-proto/src/layout.rs`):
+**Sinks and files** (under the machine's data directory, `~/.wasl/machines/<key>/`, see
+`wasl-daemon/src/layout.rs`):
 
 * The daemon (`serve`) promotes `diag/aux.ndjson` to `diag/daemon.ndjson` after it takes the
-  lock (`marsad-agent/src/diag.rs:130`). Short-lived roles (`Bridge`, `Stop`, `Askpass`, and a
+  lock (`wasl-daemon/src/diag.rs`, `promote_to_daemon`). Short-lived roles (`Bridge`, `Stop`, `Askpass`, and a
   daemon that loses the lock race) append to `aux.ndjson`.
 * The desktop shell writes `diag/app.ndjson` (`apps/desktop/src-tauri/src/diag.rs`). The webview
   writes only through `diag_log`, which validates each event with `UiEvent::from_wire` and
   refuses the rest as `app.failed`.
 * Each session's shim writes `sessions/<id>/shim.log` (and `shim.stderr`).
 * `tracing` is counted into the sink (`trace.counted`) and printed as text only with
-  `MARSAD_LOG` set (`marsad-agent/src/diag.rs:153-176`).
-* `marsad-agent.log` is raw stderr only; it is never a record and never exported.
+  `WASL_LOG` set (`marsad-agent/src/diag.rs`).
+* `daemon.log` (the data directory's) is the daemon's raw stderr only; it is never a record and
+  never exported.
 
 **Host logs.** A host's sink files are read through `wasit_runtime::DiagService`: `diag.sources`,
-`diag.read`, and topic `diag.tail`, on `DIAG_ROUTES` (`["diag."]`). It is mounted in
-`marsad-agent/src/serve.rs` (about lines 286-291 and 558). The hub routes `diag.` by host
+`diag.read`, and topic `diag.tail`, on `DIAG_ROUTES` (`["diag."]`). The daemon core mounts it
+(`wasl-daemon/src/serve.rs`). The hub routes `diag.` by host
 (`marsad-proto/src/lib.rs`, about line 428). Only files the sink itself lists can be read.
 
 **Export.** The hub's `Exports` actor (`marsad-agent/src/hub/export/mod.rs`) runs one export at a

@@ -218,7 +218,7 @@ impl Masters {
 
     /// The control socket of `entry`'s connection, or why there can be none: ssh refuses a
     /// path it cannot add its temporary suffix to ([`control_path_fits`]), which only an
-    /// unusually long runtime directory (`MARSAD_RUNTIME_DIR`) causes.
+    /// unusually long runtime directory (`WASL_RUNTIME_DIR`) causes.
     pub fn path(&self, entry: &HostEntry) -> Result<PathBuf, String> {
         let p = control_socket(&self.inner.dir, entry.id.as_str(), &entry.kind);
         let limit = socket_path_limit();
