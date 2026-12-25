@@ -1127,7 +1127,14 @@ async fn daemon_exits_after_shutdown_with_live_sessions() {
         .collect();
     assert_eq!(
         ended,
-        ["connections", "marsad.hub", "marsad.host", "exiting"],
+        [
+            "links",
+            "peers",
+            "connections",
+            "marsad.hub",
+            "marsad.host",
+            "exiting"
+        ],
         "{log}"
     );
 }
