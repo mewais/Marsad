@@ -612,373 +612,87 @@ pub fn git_repo(dir: &Path) {
 
 // ── a real sshd on localhost (Unix: the remote-host tests) ─────────────────
 
-#[cfg(unix)]
-mod sshd {
-    use super::*;
-
-    /// An sshd on a free localhost port with a throwaway host key; the authorized key logs in
-    /// with a separate `HOME` (the "remote" machine) and a `PATH` whose `claude` is the fake CLI.
-    pub struct Sshd {
-        pub dir: PathBuf,
-        pub port: u16,
-        pub user: String,
-        pub key: PathBuf,
-        pub wrong_key: PathBuf,
-        pub known_hosts: PathBuf,
-        pub remote_home: PathBuf,
-        /// What an `authorized_keys` line starts with for a key that logs in as the "remote"
-        /// machine (its `HOME`, `PATH`, shell and runtime directory), or nothing.
-        authorized_prefix: String,
-        sshd_bin: PathBuf,
-        /// The listener; `None` while [`Sshd::stop`] has it down.
-        child: Option<std::process::Child>,
-    }
-
-    impl Drop for Sshd {
-        fn drop(&mut self) {
-            self.stop();
-        }
-    }
-
-    fn keygen(path: &Path) {
-        let st = std::process::Command::new("ssh-keygen")
-            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
-            .arg(path)
-            .status()
-            .expect("ssh-keygen (install openssh-client)");
-        assert!(st.success());
-    }
-
-    impl Sshd {
-        pub fn start(dir: &Path) -> Sshd {
-            Self::start_custom(dir, "ssh", "", true)
-        }
-
-        /// `extra` sshd_config lines take precedence (sshd uses the first value of a keyword);
-        /// `env_home`: the authorized key logs in with the separate remote HOME and fake PATH.
-        pub fn start_custom(dir: &Path, name: &str, extra: &str, env_home: bool) -> Sshd {
-            let sshd = ["/usr/sbin/sshd", "/usr/local/sbin/sshd"]
-                .into_iter()
-                .map(PathBuf::from)
-                .find(|p| p.is_file())
-                .expect("remote-host tests need sshd (apt-get install openssh-server)");
-            let dir = dir.join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            let remote_home = dir.parent().unwrap().join(format!("rh-{name}"));
-            std::fs::create_dir_all(&remote_home).unwrap();
-            let fakebin = dir.join("bin");
-            std::fs::create_dir_all(&fakebin).unwrap();
-            std::os::unix::fs::symlink(fake(), fakebin.join("claude")).unwrap();
-            // The "remote" user's login shell: runs the command without any profile, so the
-            // environment stage keeps this test's PATH (the machine's /etc/profile would put a
-            // real `claude` first).
-            std::fs::write(
-                fakebin.join("loginsh"),
-                "#!/bin/sh\nwhile [ $# -gt 1 ]; do shift; done\nexec /bin/sh -c \"$1\"\n",
-            )
-            .unwrap();
-            {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(
-                    fakebin.join("loginsh"),
-                    std::fs::Permissions::from_mode(0o755),
-                )
-                .unwrap();
-            }
-            let (hostkey, key, wrong) = (dir.join("hostkey"), dir.join("id"), dir.join("wrong"));
-            keygen(&hostkey);
-            keygen(&key);
-            keygen(&wrong);
-            let pubkey = std::fs::read_to_string(key.with_extension("pub")).unwrap();
-            let path = format!("{}:/usr/local/bin:/usr/bin:/bin", fakebin.display());
-            let authorized_prefix = if env_home {
-                // The "remote" machine's daemons keep their sockets in the test's own directory.
-                format!(
-                    "environment=\"HOME={}\",environment=\"PATH={path}\",\
-                     environment=\"SHELL={}\",environment=\"WASL_RUNTIME_DIR={}\" ",
-                    remote_home.display(),
-                    fakebin.join("loginsh").display(),
-                    dir.join("run").display()
-                )
-            } else {
-                String::new()
-            };
-            std::fs::write(
-                dir.join("authorized_keys"),
-                format!("{authorized_prefix}{pubkey}"),
-            )
-            .unwrap();
-            let port = {
-                let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-                l.local_addr().unwrap().port()
-            };
-            std::fs::write(
-                dir.join("sshd_config"),
-                format!(
-                    "{extra}\nPort {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
-                     PermitUserEnvironment yes\nStrictModes no\nPasswordAuthentication no\n\
-                     KbdInteractiveAuthentication no\nUsePAM no\nPidFile {}\nLogLevel ERROR\n",
-                    hostkey.display(),
-                    dir.join("authorized_keys").display(),
-                    dir.join("sshd.pid").display()
-                ),
-            )
-            .unwrap();
-            let child = Self::spawn(&sshd, &dir);
-            let hostpub = std::fs::read_to_string(hostkey.with_extension("pub")).unwrap();
-            let mut parts = hostpub.split_whitespace();
-            let known_hosts = dir.join("known_hosts");
-            std::fs::write(
-                &known_hosts,
-                format!(
-                    "[127.0.0.1]:{port} {} {}\n",
-                    parts.next().unwrap(),
-                    parts.next().unwrap()
-                ),
-            )
-            .unwrap();
-            Self::await_listening(port, &dir);
-            let user = String::from_utf8(
-                std::process::Command::new("id")
-                    .arg("-un")
-                    .output()
-                    .unwrap()
-                    .stdout,
-            )
-            .unwrap()
-            .trim()
-            .to_string();
-            Sshd {
-                dir,
-                port,
-                user,
-                key,
-                wrong_key: wrong,
-                known_hosts,
-                remote_home,
-                authorized_prefix,
-                sshd_bin: sshd,
-                child: Some(child),
-            }
-        }
-
-        fn spawn(sshd: &Path, dir: &Path) -> std::process::Child {
-            let _ = std::fs::create_dir_all("/run/sshd");
-            std::process::Command::new(sshd)
-                .args(["-D", "-e", "-f"])
-                .arg(dir.join("sshd_config"))
-                .stdout(Stdio::null())
-                .stderr(std::fs::File::create(dir.join("sshd.log")).unwrap())
-                .spawn()
-                .unwrap()
-        }
-
-        /// Readiness: connect with a backoff schedule until sshd listens.
-        fn await_listening(port: u16, dir: &Path) {
-            let mut delay = Duration::from_millis(5);
-            let mut up = false;
-            for _ in 0..12 {
-                if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                    up = true;
-                    break;
-                }
-                std::thread::sleep(delay);
-                delay *= 2;
-            }
-            assert!(
-                up,
-                "sshd did not start: {}",
-                std::fs::read_to_string(dir.join("sshd.log")).unwrap_or_default()
-            );
-        }
-
-        /// The runtime directory base of the "remote" machine's daemons (what its logins get as
-        /// `WASL_RUNTIME_DIR`): inside the test's own directory.
-        pub fn runtime_dir(&self) -> PathBuf {
-            self.dir.join("run")
-        }
-
-        /// Every process that serves a connection of this sshd (its descendants: the
-        /// privileged monitor and the process of the user, one pair per connection), found by
-        /// the parent of each. The test's own processes; nothing else is looked at.
-        pub fn connection_pids(&self) -> Vec<u32> {
-            let mut all: Vec<(u32, u32)> = Vec::new();
-            for e in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-                let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
-                    continue;
-                };
-                let Ok(stat) = std::fs::read_to_string(e.path().join("stat")) else {
-                    continue;
-                };
-                // `pid (comm) state ppid …`; the name may hold anything, so after the last ')'.
-                let ppid = stat
-                    .rsplit_once(')')
-                    .and_then(|(_, rest)| rest.split_whitespace().nth(1))
-                    .and_then(|p| p.parse::<u32>().ok());
-                if let Some(ppid) = ppid {
-                    all.push((pid, ppid));
-                }
-            }
-            let mut found = vec![self.pid()];
-            let mut i = 0;
-            while i < found.len() {
-                let parent = found[i];
-                found.extend(all.iter().filter(|(_, pp)| *pp == parent).map(|(p, _)| *p));
-                i += 1;
-            }
-            found.remove(0);
-            found
-        }
-
-        /// The pid of the listener (it must be running).
-        pub fn pid(&self) -> u32 {
-            self.child.as_ref().expect("sshd is running").id()
-        }
-
-        /// Takes the listener down (this test's own sshd, by its child handle): nothing listens
-        /// on the port until [`Sshd::start_again`]. Sessions it already has are its children's.
-        pub fn stop(&mut self) {
-            if let Some(mut c) = self.child.take() {
-                let _ = c.kill();
-                let _ = c.wait();
-            }
-        }
-
-        /// Brings the listener back on the same port with the same keys.
-        pub fn start_again(&mut self) {
-            assert!(self.child.is_none(), "sshd is running");
-            self.child = Some(Self::spawn(&self.sshd_bin, &self.dir));
-            Self::await_listening(self.port, &self.dir);
-        }
-
-        /// A new key with `passphrase` that logs in as the "remote" machine: a host that uses
-        /// it must ask the user for the passphrase at every sign-in (the host's ssh options
-        /// should keep ssh from using or filling an agent: `IdentityAgent=none`,
-        /// `AddKeysToAgent=no`).
-        pub fn passphrase_key(&self, passphrase: &str) -> PathBuf {
-            let key = self.dir.join("id-passphrase");
-            let st = std::process::Command::new("ssh-keygen")
-                .args(["-q", "-t", "ed25519", "-N", passphrase, "-f"])
-                .arg(&key)
-                .status()
-                .expect("ssh-keygen");
-            assert!(st.success());
-            let pubkey = std::fs::read_to_string(key.with_extension("pub")).unwrap();
-            let path = self.dir.join("authorized_keys");
-            let mut lines = std::fs::read_to_string(&path).unwrap();
-            lines.push_str(&format!("{}{pubkey}", self.authorized_prefix));
-            std::fs::write(&path, lines).unwrap();
-            key
-        }
-
-        /// One "machine" of several that share the home directory `home`: its own machine key
-        /// and runtime directory (the overrides Marsad honours), the same `HOME`.
-        pub fn start_machine(
-            dir: &Path,
-            name: &str,
-            home: &Path,
-            machine: &str,
-            hostname: &str,
-        ) -> Sshd {
-            let mut s = Self::start_custom(dir, name, "", true);
-            let run = s.runtime_dir();
-            let pubkey = std::fs::read_to_string(s.key.with_extension("pub")).unwrap();
-            let path = format!(
-                "{}:/usr/local/bin:/usr/bin:/bin",
-                s.dir.join("bin").display()
-            );
-            std::fs::write(
-                s.dir.join("authorized_keys"),
-                format!(
-                    "environment=\"HOME={}\",environment=\"PATH={path}\",\
-                     environment=\"SHELL={}/bin/loginsh\",\
-                     environment=\"WASL_MACHINE_KEY={machine}\",\
-                     environment=\"WASL_NODE_HOSTNAME={hostname}\",\
-                     environment=\"WASL_RUNTIME_DIR={}\" {pubkey}",
-                    home.display(),
-                    s.dir.display(),
-                    run.display()
-                ),
-            )
-            .unwrap();
-            s.remote_home = home.to_path_buf();
-            s.authorized_prefix = format!(
-                "environment=\"HOME={}\",environment=\"PATH={path}\",\
-                 environment=\"SHELL={}/bin/loginsh\",\
-                 environment=\"WASL_MACHINE_KEY={machine}\",\
-                 environment=\"WASL_NODE_HOSTNAME={hostname}\",\
-                 environment=\"WASL_RUNTIME_DIR={}\" ",
-                home.display(),
-                s.dir.display(),
-                run.display()
-            );
-            s
-        }
-
-        /// A "machine" without an explicit machine key: arbitrary environment overrides are
-        /// placed on the authorized key instead of `WASL_MACHINE_KEY`. HOME/PATH/SHELL and
-        /// `WASL_RUNTIME_DIR` are always set; `extra_env` must use product-supported knobs
-        /// (e.g. `WASL_NODE_HOSTNAME`).
-        pub fn start_machine_env(
-            dir: &Path,
-            name: &str,
-            home: &Path,
-            extra_env: &[(&str, &str)],
-        ) -> Sshd {
-            let mut s = Self::start_custom(dir, name, "", true);
-            let run = s.runtime_dir();
-            let pubkey = std::fs::read_to_string(s.key.with_extension("pub")).unwrap();
-            let path = format!(
-                "{}:/usr/local/bin:/usr/bin:/bin",
-                s.dir.join("bin").display()
-            );
-            let mut envs = vec![
-                ("HOME".to_string(), home.display().to_string()),
-                ("PATH".to_string(), path),
-                (
-                    "SHELL".to_string(),
-                    format!("{}/bin/loginsh", s.dir.display()),
-                ),
-                ("WASL_RUNTIME_DIR".to_string(), run.display().to_string()),
-            ];
-            envs.extend(
-                extra_env
-                    .iter()
-                    .map(|(k, v)| (k.to_string(), v.to_string())),
-            );
-            let prefix = envs
-                .iter()
-                .map(|(k, v)| format!("environment=\"{k}={v}\""))
-                .collect::<Vec<_>>()
-                .join(",");
-            std::fs::write(s.dir.join("authorized_keys"), format!("{prefix} {pubkey}")).unwrap();
-            s.remote_home = home.to_path_buf();
-            s.authorized_prefix = format!("{prefix} ");
-            s
-        }
-
-        /// The host kind for this sshd, logging in with `key`.
-        pub fn kind(&self, key: &Path) -> marsad_proto::hosts::HostKind {
-            marsad_proto::hosts::HostKind::Ssh {
-                target: format!("{}@127.0.0.1", self.user),
-                port: Some(self.port),
-                identity_file: Some(key.display().to_string()),
-                options: vec![
-                    format!("UserKnownHostsFile={}", self.known_hosts.display()),
-                    "StrictHostKeyChecking=yes".into(),
-                    "GlobalKnownHostsFile=/dev/null".into(),
-                ],
-            }
-        }
-
-        pub fn installed_agent(&self) -> PathBuf {
-            self.remote_home.join(common_bin_rel())
-        }
-    }
-}
+/// The sshd harness itself is `wasit-testkit`'s (shared with Wasl's tests). What Marsad adds is
+/// [`SshdHarness`]: its constructors expose this build's fake CLI as `claude` on the "remote"
+/// machine's `PATH`, and its host kind and installed helper path.
 #[cfg(unix)]
 #[allow(unused_imports)]
-pub use sshd::*;
+pub use wasit_testkit::sshd::*;
+
+#[cfg(unix)]
+pub trait SshdHarness: Sized {
+    /// An sshd in `dir/ssh` whose harness login is the "remote" machine ([`Sshd::builder`]).
+    fn start(dir: &Path) -> Self;
+    /// [`SshdHarness::start`] with another directory name, extra `sshd_config` lines, and the
+    /// default login environment only when `env_home`.
+    fn start_custom(dir: &Path, name: &str, extra: &str, env_home: bool) -> Self;
+    /// A "machine" of several that share the home directory `home`: its own machine key and
+    /// hostname (the overrides Marsad honours), the same `HOME`.
+    fn start_machine(dir: &Path, name: &str, home: &Path, machine: &str, hostname: &str) -> Self;
+    /// A "machine" whose login environment is `extra_env` on top of the defaults.
+    fn start_machine_env(dir: &Path, name: &str, home: &Path, extra_env: &[(&str, &str)]) -> Self;
+    /// The host kind for this sshd, logging in with `key`.
+    fn kind(&self, key: &Path) -> marsad_proto::hosts::HostKind;
+    /// Where the bootstrap installs the helper under the harness login's home.
+    fn installed_agent(&self) -> PathBuf;
+}
+
+#[cfg(unix)]
+impl SshdHarness for Sshd {
+    fn start(dir: &Path) -> Self {
+        Self::start_custom(dir, "ssh", "", true)
+    }
+
+    fn start_custom(dir: &Path, name: &str, extra: &str, env_home: bool) -> Self {
+        let b = Sshd::builder(dir)
+            .name(name)
+            .sshd_config(extra)
+            .program("claude", &fake());
+        if env_home {
+            b.start()
+        } else {
+            b.without_login_defaults().start()
+        }
+    }
+
+    fn start_machine(dir: &Path, name: &str, home: &Path, machine: &str, hostname: &str) -> Self {
+        Sshd::builder(dir)
+            .name(name)
+            .home(home)
+            .program("claude", &fake())
+            .login_env("WASL_MACHINE_KEY", machine)
+            .login_env("WASL_NODE_HOSTNAME", hostname)
+            .start()
+    }
+
+    fn start_machine_env(dir: &Path, name: &str, home: &Path, extra_env: &[(&str, &str)]) -> Self {
+        let mut b = Sshd::builder(dir)
+            .name(name)
+            .home(home)
+            .program("claude", &fake());
+        for (k, v) in extra_env {
+            b = b.login_env(k, v);
+        }
+        b.start()
+    }
+
+    fn kind(&self, key: &Path) -> marsad_proto::hosts::HostKind {
+        marsad_proto::hosts::HostKind::Ssh {
+            target: format!("{}@127.0.0.1", self.user),
+            port: Some(self.port),
+            identity_file: Some(key.display().to_string()),
+            options: vec![
+                format!("UserKnownHostsFile={}", self.known_hosts.display()),
+                "StrictHostKeyChecking=yes".into(),
+                "GlobalKnownHostsFile=/dev/null".into(),
+            ],
+        }
+    }
+
+    fn installed_agent(&self) -> PathBuf {
+        self.remote_home.join(common_bin_rel())
+    }
+}
 
 /// Processes of a test that are stopped (`SIGSTOP`): continued and killed, by their pids, when
 /// this is dropped, a failing test's too (a stopped process never ends by itself).

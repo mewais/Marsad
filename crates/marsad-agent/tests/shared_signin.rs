@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use common::{boot_target, isolated_home_env, master_pid, Sshd, TempDir};
+use common::{boot_target, isolated_home_env, master_pid, Sshd, SshdHarness, TempDir};
 use marsad_agent::hub::master::{Check, Masters, SignInCommand, SignInStep};
 use marsad_agent::hub::transport::{bootstrap_argv_via, SshRoute};
 use marsad_proto::diag::MasterExitWhy;
