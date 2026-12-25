@@ -23,37 +23,8 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use marsad_proto::hosts::{HostEntry, HostKind, HostPlatform, NodeInfo};
 
-/// ssh options always passed: detect dead links and bound the TCP connect. No `BatchMode` by
-/// default: prompts go to the `SSH_ASKPASS` helper instead.
-pub fn ssh_base_options() -> Vec<String> {
-    [
-        "ServerAliveInterval=15",
-        "ServerAliveCountMax=3",
-        "ConnectTimeout=15",
-    ]
-    .iter()
-    .flat_map(|o| ["-o".to_string(), o.to_string()])
-    .collect()
-}
-
-/// Options every ssh command of the hub carries, whatever its route, so that a user's
-/// `~/.ssh/config` cannot change what the hub's commands do (G10). `RemoteCommand=none` and
-/// `RequestTTY=no`: the command the hub gives is the only one, and no terminal is asked for.
-/// `ClearAllForwardings`, `ForwardX11=no`, `ForwardAgent=no`: no forwarding from the config can
-/// fail a connection the hub needs, nor hand the host the user's agent. Each is a valid ssh
-/// option for every command built here (`-O` included).
-pub fn ssh_isolation_options() -> Vec<String> {
-    [
-        "RemoteCommand=none",
-        "RequestTTY=no",
-        "ClearAllForwardings=yes",
-        "ForwardX11=no",
-        "ForwardAgent=no",
-    ]
-    .iter()
-    .flat_map(|o| ["-o".to_string(), o.to_string()])
-    .collect()
-}
+use wasit_control::ssh::{master_argv, ssh_argv, SshMode, SshProfile, SshTarget};
+pub use wasit_control::ssh::{master_log, MasterCommand};
 
 /// How an ssh command of a host relates to the host's shared connection (Linux and macOS hubs;
 /// see [`SshRoute`]).
@@ -81,44 +52,37 @@ pub enum SshRoute<'a> {
     Link { control: &'a Path },
 }
 
-/// The log of the shared connection whose socket is `control`.
-pub fn master_log(control: &Path) -> PathBuf {
-    let mut os = control.as_os_str().to_owned();
-    os.push(".log");
-    PathBuf::from(os)
+impl<'a> From<SshRoute<'a>> for SshMode<'a> {
+    fn from(route: SshRoute<'a>) -> Self {
+        match route {
+            SshRoute::Plain => SshMode::Isolated,
+            SshRoute::SignIn { control } => SshMode::SignIn { control },
+            SshRoute::Link { control } => SshMode::Ride { control },
+        }
+    }
 }
 
-/// A path as an ssh option value: `%` is ssh's own escape in `ControlPath`.
-fn control_option(control: &Path) -> String {
-    format!(
-        "ControlPath={}",
-        control.display().to_string().replace('%', "%%")
-    )
-}
-
-/// The connection options of an ssh host that every ssh command about it carries, so that its
-/// `Match` blocks evaluate as they do for the connection itself.
-fn ssh_host_options(
-    port: &Option<u16>,
-    identity_file: &Option<String>,
-    options: &[String],
-) -> Vec<String> {
-    let mut argv = Vec::new();
-    if let Some(p) = port {
-        argv.extend(["-p".to_string(), p.to_string()]);
-    }
-    if let Some(i) = identity_file {
-        argv.extend([
-            "-i".to_string(),
-            i.clone(),
-            "-o".to_string(),
-            "IdentitiesOnly=yes".to_string(),
-        ]);
-    }
-    for o in options {
-        argv.extend(["-o".to_string(), o.clone()]);
-    }
-    argv
+/// The ssh target of an ssh host (`None` for any other kind). The configured target may be
+/// `user@host`; it is passed through as the address unchanged so the argv stays as configured.
+fn ssh_target(kind: &HostKind, jump: Option<&str>) -> Option<SshTarget> {
+    let HostKind::Ssh {
+        target,
+        port,
+        identity_file,
+        options,
+    } = kind
+    else {
+        return None;
+    };
+    Some(SshTarget {
+        address: target.clone(),
+        user: None,
+        port: *port,
+        jump: jump.map(|j| vec![j.to_owned()]).unwrap_or_default(),
+        identity_file: identity_file.clone(),
+        known_hosts_file: None,
+        options: options.clone(),
+    })
 }
 
 /// The route of `entry`'s ssh command: its configured route, or, for a user's "Switch node"
@@ -212,47 +176,8 @@ pub fn transport_prefix_via(
 ) -> Option<Vec<String>> {
     match kind {
         HostKind::Local => None,
-        HostKind::Ssh {
-            target,
-            port,
-            identity_file,
-            options,
-        } => {
-            let mut argv = vec!["ssh".to_string()];
-            match route {
-                SshRoute::Plain | SshRoute::Link { .. } => argv.push("-T".to_string()),
-                SshRoute::SignIn { .. } => {}
-            }
-            argv.extend(ssh_base_options());
-            argv.extend(ssh_isolation_options());
-            let o = |s: String| ["-o".to_string(), s];
-            match route {
-                SshRoute::Plain => {
-                    argv.extend(o("ControlMaster=no".into()));
-                    argv.extend(o("ControlPath=none".into()));
-                }
-                SshRoute::Link { control } => {
-                    argv.extend(o("ControlMaster=no".into()));
-                    argv.extend(o(control_option(control)));
-                    argv.extend(o("BatchMode=yes".into()));
-                }
-                SshRoute::SignIn { control } => {
-                    argv.extend(["-M".to_string(), "-N".to_string(), "-n".to_string()]);
-                    argv.extend(o("ControlMaster=yes".into()));
-                    argv.extend(o(control_option(control)));
-                    argv.extend(o("ControlPersist=yes".into()));
-                    argv.extend(["-E".to_string(), master_log(control).display().to_string()]);
-                }
-            }
-            // `-J` before the host's options: ssh refuses a `-J` that follows a `-o ProxyJump=`
-            // ("Only a single -J option is permitted"), and it replaces a `-o ProxyCommand=`.
-            if let Some(j) = jump {
-                argv.extend(["-J".to_string(), j.to_string()]);
-            }
-            argv.extend(ssh_host_options(port, identity_file, options));
-            argv.push("--".to_string());
-            argv.push(target.clone());
-            Some(argv)
+        HostKind::Ssh { .. } => {
+            ssh_target(kind, jump).map(|t| ssh_argv(&t, route.into(), &SshProfile::Interactive))
         }
         // `--exec`: wsl.exe runs `sh` itself with exactly these arguments. (After a plain `--`
         // it would hand the rest of its command line to the user's login shell as one string,
@@ -273,45 +198,14 @@ pub fn transport_prefix_via(
     }
 }
 
-/// What `ssh -O <what>` asks the master at `control` (local: it talks to the socket only).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MasterCommand {
-    /// Is a master listening (`Master running (pid=<n>)`, status 0)?
-    Check,
-    /// End the master (and with it every command riding it).
-    Exit,
-}
-
 /// The argv of `ssh -O check|exit` for an ssh host (`None` for any other kind).
 pub fn master_command_argv(
     kind: &HostKind,
     control: &Path,
     what: MasterCommand,
 ) -> Option<Vec<String>> {
-    let HostKind::Ssh {
-        target,
-        port,
-        identity_file,
-        options,
-    } = kind
-    else {
-        return None;
-    };
-    let mut argv = vec![
-        "ssh".to_string(),
-        "-O".to_string(),
-        match what {
-            MasterCommand::Check => "check".to_string(),
-            MasterCommand::Exit => "exit".to_string(),
-        },
-        "-o".to_string(),
-        control_option(control),
-    ];
-    argv.extend(ssh_isolation_options());
-    argv.extend(ssh_host_options(port, identity_file, options));
-    argv.push("--".to_string());
-    argv.push(target.clone());
-    Some(argv)
+    // `ssh -O` talks to the local socket only: no jump.
+    ssh_target(kind, None).map(|t| master_argv(&t, control, what))
 }
 
 /// The bytes a platform allows in a Unix socket path, terminator included (`sun_path`): 108 on
