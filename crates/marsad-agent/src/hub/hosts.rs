@@ -683,6 +683,7 @@ impl Registry {
                 LearnedWord::DaemonHost
             }
         };
+        let daemon_learned = matches!(what, LearnedWord::DaemonHost);
         self.inner.store.put_host(entry.clone()).await?;
         // Recorded once stored, before the fleet is told: whoever sees the fleet's event can
         // rely on the record.
@@ -690,11 +691,24 @@ impl Registry {
             host: Ident::new(id.as_str()),
             what,
         });
-        self.inner
-            .entries
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(entry.id.clone(), entry.clone());
+        {
+            let mut entries = self
+                .inner
+                .entries
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            // `entry` is a snapshot taken before the store write above. Meanwhile the connector
+            // may have put the daemon's id straight into the live entry (it does so before the
+            // link is published connected, and its own `DaemonHost` learn is queued behind this
+            // one): writing the snapshot back as is would erase that id until the queued learn
+            // lands, so a client that saw the link connected could list the host without it.
+            if !daemon_learned {
+                if let Some(live) = entries.get(&entry.id) {
+                    entry.daemon_host_id = live.daemon_host_id.clone();
+                }
+            }
+            entries.insert(entry.id.clone(), entry.clone());
+        }
         let state = self
             .inner
             .hub
