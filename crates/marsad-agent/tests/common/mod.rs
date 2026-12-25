@@ -1017,11 +1017,11 @@ pub fn common_bin_rel() -> String {
     )
 }
 
-/// What a bootstrap is for, as a test hub builds it for `host` (this build).
+/// What a bootstrap is for, as a test hub builds it (this build; the host's alias no longer
+/// reaches the host: its daemon keeps its own id).
 #[allow(dead_code)]
-pub fn boot_target(host: &str) -> marsad_agent::hub::transport::BootTarget<'static> {
+pub fn boot_target(_host: &str) -> marsad_agent::hub::transport::BootTarget<'static> {
     marsad_agent::hub::transport::BootTarget {
-        host_id: Box::leak(host.to_owned().into_boxed_str()),
         build: Box::leak(marsad_agent::version::build_id().into_boxed_str()),
     }
 }

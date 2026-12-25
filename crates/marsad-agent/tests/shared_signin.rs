@@ -188,6 +188,7 @@ impl Rig {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let control = masters.path(&entry).unwrap();
         Rig {

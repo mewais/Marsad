@@ -5,4 +5,4 @@
  * sign-in, which the hub makes on its own after the user's one Connect, so the user is asked
  * again (a second approval, a second code) and is told why.
  */
-export type SignInRepeat = "helper_restart" | "id_restart" | "windows_shell";
+export type SignInRepeat = "helper_restart" | "windows_shell";

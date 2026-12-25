@@ -282,7 +282,6 @@ describe("the sign-in dialog", () => {
 
   it.each([
     ["helper_restart", "The host asks again because Marsad had to reconnect after updating its helper there."],
-    ["id_restart", "The host asks again because Marsad had to reconnect after the host answered under a different identity."],
     ["windows_shell", "The host asks again because Marsad had to reconnect after switching to the shell Windows hosts need."],
     ["a_future_reason", "The host asks again."],
   ])("says in words, before the user answers, that a prompt is a second approval (%s)", async (repeat, words) => {
@@ -303,7 +302,7 @@ describe("the sign-in dialog", () => {
   it("the daemon's own repeat (a second connection within one sign-in) reaches the user as such", async () => {
     const user = userEvent.setup();
     const backend = quietBackend();
-    backend.repeatNext("gpu", "id_restart");
+    backend.repeatNext("gpu", "helper_restart");
     const r = await renderApp("/inbox", backend);
     act(() => r.history.push("/hosts?h=gpu"));
     await user.click(within(await screen.findByRole("complementary", { name: "gpu-box details" })).getByRole("button", { name: "Sign in" }));
@@ -313,8 +312,8 @@ describe("the sign-in dialog", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await user.type(await screen.findByLabelText("One-time code"), "123456");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    // Approved on the phone: the hub reconnects under the right id and asks again.
-    await waitFor(() => expect(screen.getByTestId("auth-repeat")).toHaveTextContent("a different identity"), { timeout: 5000 });
+    // Approved on the phone: the hub reconnects after replacing its helper and asks again.
+    await waitFor(() => expect(screen.getByTestId("auth-repeat")).toHaveTextContent("updating its helper"), { timeout: 5000 });
     expect(screen.getByLabelText("Password or passphrase")).toBeInTheDocument();
   }, 10_000);
 
@@ -449,7 +448,6 @@ describe("the words and the order", () => {
 
   it("one sentence for each way a prompt can be a repeat, a generic one for a way this build does not know", () => {
     expect(signInRepeatWords("helper_restart")).toBe("The host asks again because Marsad had to reconnect after updating its helper there.");
-    expect(signInRepeatWords("id_restart")).toBe("The host asks again because Marsad had to reconnect after the host answered under a different identity.");
     expect(signInRepeatWords("windows_shell")).toBe("The host asks again because Marsad had to reconnect after switching to the shell Windows hosts need.");
     expect(signInRepeatWords("a_future_reason")).toBe("The host asks again.");
     expect(signInRepeatWords(undefined)).toBeNull();

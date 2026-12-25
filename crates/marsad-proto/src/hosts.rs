@@ -94,6 +94,13 @@ pub struct HostEntry {
     /// of several. Recorded by the hub after each successful connect, by machine key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<NodeInfo>,
+    /// The host id the host's daemon knows itself by (Wasl's `node.json`), learned from its
+    /// link's hello; `None` until a link has come up. `id` is this hub's alias for the host and
+    /// stays what the user chose: every Wasl boundary (topologies, agent ids, spawns) speaks the
+    /// daemon's id instead, translated by the hub (`hub::ids`). Two aliases of one machine have
+    /// the same daemon host id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon_host_id: Option<String>,
 }
 
 /// One node of a host, as its boot report and daemon's hello told the hub.
@@ -270,9 +277,6 @@ pub enum SignInRepeat {
     /// The Marsad helper on the host runs another build (or cannot be used as it is) and is
     /// being replaced and restarted over a new connection.
     HelperRestart,
-    /// The helper's daemon on the host knew itself under another host id and is being
-    /// restarted under this host's.
-    IdRestart,
     /// The host turned out to be a Windows machine: the connection is made again the way
     /// Windows hosts need.
     WindowsShell,
@@ -318,6 +322,15 @@ pub struct AuthAnswer {
 pub struct AuthCancel {
     pub host: HostId,
     pub id: u64,
+}
+
+/// Result of `hosts.auth_answer` and `hosts.auth_cancel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct AuthAnswered {
+    /// The prompt had already stopped waiting (answered or cancelled by another client, or by
+    /// this one before a reconnect): this answer changed nothing. A success, not an error.
+    pub already_answered: bool,
 }
 
 /// `hosts.askpass` (internal: sent by `marsad-agent askpass`, the `SSH_ASKPASS` helper).
@@ -642,6 +655,7 @@ Host=eqhost
                 hostname: "Box".into(),
                 address: None,
             }],
+            daemon_host_id: None,
         };
 
         // Same hostname (case-insensitive) under a new key replaces the old entry.
@@ -788,6 +802,7 @@ mod shared_connection_tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         e.derive_local_files();
         assert_eq!(e.shared_connection, !cfg!(windows));
@@ -811,6 +826,7 @@ mod shared_connection_tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let mut base = serde_json::to_value(&entry).unwrap();
         // A record from before the mark existed has no such key.

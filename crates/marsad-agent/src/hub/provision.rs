@@ -113,6 +113,8 @@ pub enum Learned {
     /// The node a successful connect reached (key from the daemon's hello, host name and
     /// address from the boot report): recorded.
     Node { host: HostId, node: NodeInfo },
+    /// The host id the host's daemon knows itself by, from its hello.
+    DaemonHost { host: HostId, id: String },
 }
 
 impl Learned {
@@ -123,7 +125,8 @@ impl Learned {
             | Learned::Interactive { host }
             | Learned::NotInteractive { host }
             | Learned::Machine { host, .. }
-            | Learned::Node { host, .. } => host,
+            | Learned::Node { host, .. }
+            | Learned::DaemonHost { host, .. } => host,
         }
     }
 }
@@ -575,12 +578,12 @@ impl Trail {
         });
     }
 
-    fn hello(&self, hello: &wasit_control::Hello, host: &HostId) {
+    fn hello(&self, hello: &wasit_control::Hello) {
         emit(MarsadEvent::BootHello {
             host: self.host.clone(),
             n: self.n(),
             build: Ident::new(&hello.build),
-            host_id_matches: hello.host_id == *host,
+            daemon_host: Ident::new(hello.host_id.as_str()),
             machine: hello.machine.as_deref().map(Ident::new),
             ms: self.since(),
         });
@@ -1379,18 +1382,14 @@ pub enum Choice {
 ///   installation's helper is not this hub's build);
 /// * a running daemon the helper's may replace (`wasl_proto::daemon::may_replace` under the
 ///   provisioning policy: a newer or different build of what the daemon has, never one that would
-///   drop a part the daemon has or go back to an older version), or one that knows itself by
-///   another host id (unless that id is a twin of this host, the same machine added twice: a
-///   refusal), or something that holds the daemon's endpoint and does not answer as one: restart
-///   it;
+///   drop a part the daemon has or go back to an older version), or something that holds the
+///   daemon's endpoint and does not answer as one: restart it;
 /// * else run (a running daemon that is kept serves this hub as it is).
-pub fn decide(
-    r: &Report,
-    own_build: &str,
-    host: &HostId,
-    twin: Option<&str>,
-    uploaded: bool,
-) -> Choice {
+///
+/// The daemon's host id is never a reason: it is the daemon's own (Wasl's `node.json`), which
+/// the hub learns from the link's hello and keeps beside its alias (`hub::ids`). So the same
+/// machine added under two aliases, or by two hubs, reaches the one daemon without restarting it.
+pub fn decide(r: &Report, own_build: &str, uploaded: bool) -> Choice {
     match r.helper_build.as_deref() {
         None if uploaded => {
             return Choice::Refuse(
@@ -1415,15 +1414,6 @@ pub fn decide(
         DaemonState::Running => {
             if helper_replaces(r, own_build) {
                 return Choice::Restart(RestartWhy::Build);
-            }
-            if r.daemon_host.as_deref() != Some(host.as_str()) {
-                if let Some(name) = twin {
-                    return Choice::Refuse(format!(
-                        "this is the same machine as the host {name:?} (machine key {}); remove one of the two hosts",
-                        r.machine.as_deref().unwrap_or("?")
-                    ));
-                }
-                return Choice::Restart(RestartWhy::Host);
             }
             Choice::Run
         }
@@ -1486,10 +1476,9 @@ fn host_failed(line: &Line, exit: Option<i32>) -> ConnectError {
 }
 
 impl BootstrapConnector {
-    /// The bootstrap of `host`, for this hub and build.
-    fn target<'a>(&'a self, host: &'a HostId) -> BootTarget<'a> {
+    /// The bootstrap for this hub's build.
+    fn target(&self) -> BootTarget<'_> {
         BootTarget {
-            host_id: host.as_str(),
             build: &self.own.build,
         }
     }
@@ -1604,7 +1593,7 @@ impl BootstrapConnector {
             Some(c) => SshRoute::Link { control: &c.0 },
             None => SshRoute::Plain,
         };
-        let argv = bootstrap_argv_via(&entry, switch, self.target(&host), route)
+        let argv = bootstrap_argv_via(&entry, switch, self.target(), route)
             .ok_or_else(|| ConnectError::Spawn("the local host has no link".into()))
             .map_err(at(BootStage::Prepare))?;
         // A reconnect waits for the previous link command of this host to end (G11).
@@ -1644,7 +1633,7 @@ impl BootstrapConnector {
         };
         // A POSIX host's `sh` asks for its script: one line, then its report.
         if line.tag == bootwire::SH_READY {
-            let script = format!("{}\n", posix_script(self.target(&host)));
+            let script = format!("{}\n", posix_script(self.target()));
             self.send(
                 &mut io,
                 script.as_bytes(),
@@ -1708,13 +1697,7 @@ impl BootstrapConnector {
                     twin: Ident::new(twin_id.as_str()),
                 });
             }
-            let choice = decide(
-                &report,
-                &self.own.build,
-                &host,
-                twin.as_ref().map(|t| t.1.as_str()),
-                uploaded,
-            );
+            let choice = decide(&report, &self.own.build, uploaded);
             match choice {
                 Choice::Refuse(words) => {
                     return Err(Failure {
@@ -1785,24 +1768,24 @@ impl BootstrapConnector {
             }
         };
         let hello = client.connection().remote_hello().clone();
-        trail.hello(&hello, &host);
+        trail.hello(&hello);
         trail.reach(BootStage::Check);
-        if hello.host_id != host {
-            // The decision above made the daemon this host's; anything else is not ours to fix
-            // by connecting again.
-            emit(MarsadEvent::BootIdMismatch {
-                host: trail.host.clone(),
-                n: trail.n(),
-                theirs: Ident::new(hello.host_id.as_str()),
-            });
-            return Err(Failure {
-                stage: BootStage::Check,
-                error: refused(format!(
-                    "the daemon on this host runs as {:?}, not {host:?}, after the bootstrap made it this host's",
-                    hello.host_id
-                )),
-            });
+        // The daemon's own id, whatever this hub calls the host: kept beside the alias. In the
+        // registry's entries at once, so whoever sees the link connected can already resolve
+        // it; persisted by the registry (`Learned`).
+        if let Some(e) = self
+            .entries
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&host)
+        {
+            e.daemon_host_id = Some(hello.host_id.as_str().to_owned());
         }
+        self.learn(Learned::DaemonHost {
+            host: host.clone(),
+            id: hello.host_id.as_str().to_owned(),
+        })
+        .await;
         if let Some(key) = hello.machine.clone() {
             let (hostname, address) = reached;
             self.learn(Learned::Node {
@@ -2087,7 +2070,7 @@ impl BootstrapConnector {
         let argv = bootstrap_argv_via(
             entry,
             switch,
-            self.target(host),
+            self.target(),
             SshRoute::SignIn { control: &control },
         )
         .ok_or_else(|| ConnectError::Spawn("the local host has no link".into()))
@@ -2206,6 +2189,7 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         }
     }
 
@@ -2238,10 +2222,7 @@ mod tests {
         switches.lock().unwrap().insert(e.id.clone(), n2.clone());
         assert_eq!(take_switch(&switches, &e.id), Some(n2.clone()));
         assert_eq!(take_switch(&switches, &e.id), None);
-        let target = BootTarget {
-            host_id: "n",
-            build: "b",
-        };
+        let target = BootTarget { build: "b" };
         let switched = bootstrap_argv_via(&e, Some(&n2), target, SshRoute::Plain).unwrap();
         assert!(
             switched.iter().any(|a| a == "HostName=10.0.0.2"),
@@ -2532,10 +2513,7 @@ mod tests {
 
     #[test]
     fn one_decision_per_report() {
-        let host = HostId::new("box");
-        let d = |r: &Report, twin: Option<&str>, uploaded: bool| {
-            decide(r, "own", &host, twin, uploaded)
-        };
+        let d = |r: &Report, _twin: Option<&str>, uploaded: bool| decide(r, "own", uploaded);
         // Nothing installed: upload, once, and only with a checksum tool.
         let none = report(None, DaemonState::Unknown);
         assert_eq!(d(&none, None, false), Choice::Upload);
@@ -2592,11 +2570,12 @@ mod tests {
         assert_eq!(d(&r, None, false), Choice::Run);
         r.daemon_identity = Some(identity("old", "0.3.0", true));
         assert_eq!(d(&r, None, false), Choice::Run);
+        // A daemon that knows itself by another host id than the alias is kept: the hub learns
+        // its id instead (S13), also when the same machine is another host's too.
         let mut r = report(Some("own"), DaemonState::Running);
         r.daemon_host = Some("elsewhere".into());
-        assert_eq!(d(&r, None, false), Choice::Restart(RestartWhy::Host));
-        // ... unless that id is a twin: the same machine added twice.
-        assert!(matches!(d(&r, Some("Twin"), false), Choice::Refuse(w) if w.contains("\"Twin\"")));
+        assert_eq!(d(&r, None, false), Choice::Run);
+        assert_eq!(d(&r, Some("Twin"), false), Choice::Run);
         assert_eq!(
             d(&report(Some("own"), DaemonState::Unreachable), None, false),
             Choice::Restart(RestartWhy::Unreachable)
@@ -2632,6 +2611,7 @@ mod tests {
             signed_out: true,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let entries: Entries = Arc::new(RwLock::new(HashMap::from([(id.clone(), entry.clone())])));
         let (learned, _learned_rx) = mpsc::channel(8);
@@ -2905,6 +2885,7 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let (connector, prompts) = connector_for(entry, &dir);
         // The attempt's sign-in asks for a password, and the user answers it (prompt 1 of a fresh
@@ -3256,6 +3237,7 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let spec = HostSpec::new(entry.id.clone());
         let (connector, prompts) = connector_for(entry.clone(), &dir);

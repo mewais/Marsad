@@ -324,7 +324,7 @@ impl HubServices {
         }
         let ws = self.workstreams.end_launch(id, recorded).await?;
         // The agents must see their peers before their first turn: push now and wait.
-        let t = workstreams::topology(&ws);
+        let t = workstreams::topology(&ws, &self.host_ids())?;
         let pushes = ws.topology_hosts.iter().map(|h| {
             let t = t.clone();
             async move {
@@ -353,6 +353,13 @@ impl HubServices {
                     CommandRequest {
                         id: s.session.clone(),
                         command: Command::prompt(prompt),
+                        // One id per node session: a launch repeated after a lost reply sends
+                        // the first prompt once.
+                        command_id: wasit_runtime::wire::CommandId::new(&format!(
+                            "first-prompt-{}",
+                            s.session
+                        ))
+                        .ok(),
                     },
                 )
                 .await;
@@ -501,6 +508,7 @@ impl HubServices {
         r: EdgeHistoryRequest,
     ) -> Result<EdgeHistoryPage, MarsadError> {
         let ws = self.workstreams.get(&r.workstream).await?;
+        let ids = self.host_ids();
         let agent = |id: &str| -> Result<(AgentId, NodeSession), MarsadError> {
             let n = ws
                 .node(id)
@@ -509,7 +517,7 @@ impl HubServices {
                 .session
                 .clone()
                 .ok_or_else(|| MarsadError::invalid(format!("node {id} is not launched")))?;
-            Ok((AgentId::new(s.host.as_str(), s.session.as_str()), s))
+            Ok((ids.agent(&s)?, s))
         };
         let (fa, fs) = agent(&r.from)?;
         let (ta, _) = agent(&r.to)?;

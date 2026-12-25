@@ -501,6 +501,7 @@ mod tests {
                 disconnected: false,
                 machine: None,
                 nodes: Vec::new(),
+                daemon_host_id: None,
             },
             link,
             sessions_live: true,

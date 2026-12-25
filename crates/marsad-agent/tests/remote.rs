@@ -277,11 +277,16 @@ async fn a_legacy_helper_and_daemon_are_upgraded_on_one_connection() {
         unreachable!()
     };
     assert_ne!(hello.build, "0.0.0+old");
-    assert_eq!(
-        hello.host_id.as_str(),
-        "box",
-        "the restarted daemon knows itself by the hub's id for it"
-    );
+    // The restarted daemon keeps its own host id (it is not given the hub's alias); the hub
+    // keeps it beside the alias.
+    let learned = c
+        .hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|h| h.id.as_str() == "box")
+        .and_then(|h| h.daemon_host_id);
+    assert_eq!(learned.as_deref(), Some(hello.host_id.as_str()));
     let st = tokio::time::timeout(T, old.wait())
         .await
         .expect("the old daemon exited")
@@ -810,6 +815,7 @@ impl BootSession {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let argv = marsad_agent::hub::transport::bootstrap_argv_via(
             &entry,
@@ -944,7 +950,7 @@ async fn the_bootstrap_installs_only_a_complete_upload_with_the_announced_hash()
     let mut whole = format!("UPLOAD {} {}\n", payload.len(), sha256(&payload)).into_bytes();
     whole.extend_from_slice(&payload);
     s.send(&whole).await;
-    assert_eq!(s.line().await, "PAYLOAD-RAN boot --host-id t --installed");
+    assert_eq!(s.line().await, "PAYLOAD-RAN boot --installed");
     let (st, _, err) = s.end().await;
     assert!(st.success(), "{err}");
     assert_eq!(std::fs::read(sshd.installed_agent()).unwrap(), payload);
@@ -1216,6 +1222,7 @@ async fn a_link_step_without_a_connection_connects_a_key_and_never_asks_for_a_pa
                 signed_out: false,
                 disconnected: false,
                 machine: None,
+                daemon_host_id: None,
             };
             let argv = bootstrap_argv_via(
                 &entry,

@@ -160,6 +160,8 @@ impl Parent {
 /// A request checked and resolved.
 struct Resolved {
     parent: Parent,
+    /// The alias of the asking agent's host.
+    parent_host: HostId,
     host: HostId,
     host_name: String,
     driver: DriverInventory,
@@ -192,21 +194,10 @@ fn session_name(s: &SessionSnapshot) -> String {
         .unwrap_or_else(|| format!("{} session", s.driver))
 }
 
-/// A node id not used in `ws`, derived from `name`.
-fn free_id(ws: &Workstream, name: &str) -> String {
-    let base = workstreams::slug(name);
-    if ws.node(&base).is_none() {
-        return base;
-    }
-    (2..)
-        .map(|i| format!("{base}-{i}"))
-        .find(|id| ws.node(id).is_none())
-        .unwrap_or(base)
-}
-
 impl HubServices {
     async fn parent(&self, ctx: &CallContext, agent: &AgentId) -> Result<Parent, MarsadError> {
-        let host = HostId::new(agent.host.as_str());
+        // Wasl names the asking agent by its daemon's host id; the hub by alias.
+        let host = self.alias_of(agent)?;
         let session = SessionId::parse(&agent.session)
             .ok_or_else(|| MarsadError::invalid(format!("{agent} is not a session")))?;
         let snap: SessionSnapshot = self
@@ -273,6 +264,13 @@ impl HubServices {
         Ok(r.drivers.into_iter().filter(|d| d.installed).collect())
     }
 
+    /// The alias of the host Wasl's `agent` runs on.
+    fn alias_of(&self, agent: &AgentId) -> Result<HostId, MarsadError> {
+        self.host_ids()
+            .alias_of(&agent.host)
+            .map_err(|e| refused(e.message))
+    }
+
     fn host_connected(&self, host: &HostId) -> bool {
         *host == self.registry.local().id
             || self
@@ -294,6 +292,14 @@ impl HubServices {
         let parent = self.parent(ctx, agent).await?;
         let st = parent.settings();
         if let Some(w) = &parent.ws {
+            if st.launch.is_some() {
+                // Its nodes are the spawn authority (Wasl's local launch); the hub plans and
+                // launches nothing there and adopts what they launched.
+                return Err(refused(format!(
+                    "workstream {} has launch settings: its node launches workers, not the hub",
+                    w.name
+                )));
+            }
             if w.state == WorkstreamState::Paused {
                 return Err(refused(format!(
                     "workstream {} is paused by the human; no new agents until it is resumed",
@@ -338,7 +344,7 @@ impl HubServices {
                 if st.max_depth == 1 { "" } else { "s" }
             )));
         }
-        let own_host = HostId::new(agent.host.as_str());
+        let own_host = self.alias_of(agent)?;
         let host = match spec.host.as_deref().map(str::trim) {
             None | Some("") => own_host.clone(),
             Some(h) => self
@@ -419,6 +425,7 @@ impl HubServices {
         let host_name = self.host_name(&host);
         Ok(Resolved {
             parent,
+            parent_host: own_host,
             host,
             host_name,
             driver,
@@ -486,14 +493,23 @@ impl HubServices {
         }))
     }
 
-    fn launched(ws: &Workstream, node: &WorkstreamNode) -> Option<SpawnLaunched> {
-        let s = node.session.as_ref()?;
-        Some(SpawnLaunched {
-            agent: AgentId::new(s.host.as_str(), s.session.as_str()),
+    /// The reply for a node already launched (`None`: not yet). Its agent and topology name
+    /// hosts by daemon host id, as Wasl does.
+    fn launched(
+        &self,
+        ws: &Workstream,
+        node: &WorkstreamNode,
+    ) -> Result<Option<SpawnLaunched>, MarsadError> {
+        let Some(s) = node.session.as_ref() else {
+            return Ok(None);
+        };
+        let ids = self.host_ids();
+        Ok(Some(SpawnLaunched {
+            agent: ids.agent(s)?,
             name: node.name.clone(),
             workstream: ws.id.clone(),
-            topology: workstreams::topology(ws),
-        })
+            topology: workstreams::topology(ws, &ids)?,
+        }))
     }
 
     /// `workstreams.spawn.launch` (idempotent by request id).
@@ -509,7 +525,7 @@ impl HubServices {
         let _guard = self.spawn_lock.lock().await;
         let ws_id = match self.spawned_node(&l.request_id).await? {
             Some((ws, node)) => {
-                if let Some(done) = Self::launched(&ws, &node) {
+                if let Some(done) = self.launched(&ws, &node)? {
                     return Ok(done);
                 }
                 // Recorded but not launched yet (the hub stopped in between): launch it now.
@@ -525,7 +541,7 @@ impl HubServices {
             .find(|n| n.spawn_request.as_deref() == Some(l.request_id.as_str()))
             .cloned()
             .ok_or_else(|| MarsadError::io("the spawned node disappeared"))?;
-        if let Some(done) = Self::launched(&reply.workstream, &node) {
+        if let Some(done) = self.launched(&reply.workstream, &node)? {
             return Ok(done);
         }
         let why = reply
@@ -566,7 +582,7 @@ impl HubServices {
                 }
                 _ => {}
             }
-            let id = free_id(w, &spec.name);
+            let id = workstreams::free_node_id(w, &spec.name);
             let mut node = WorkstreamNode::launched(id.clone(), spec.name.trim(), launch);
             node.role = spec.role.trim().to_string();
             node.description = spec.role.trim().to_string();
@@ -611,7 +627,7 @@ impl HubServices {
                     role: String::new(),
                     description: String::new(),
                     session: Some(NodeSession {
-                        host: HostId::new(l.parent.host.as_str()),
+                        host: r.parent_host.clone(),
                         session: r.parent.snap.id.clone(),
                     }),
                     launch: None,
@@ -638,15 +654,17 @@ impl HubServices {
             });
         };
         let peer = d.peer.trim();
+        let ids = self.host_ids();
         let node = ws
             .nodes
             .iter()
             .find(|n| {
                 n.name.eq_ignore_ascii_case(peer)
                     || n.id == peer
-                    || n.session
-                        .as_ref()
-                        .is_some_and(|s| format!("{}/{}", s.host, s.session) == peer)
+                    || n.session.as_ref().is_some_and(|s| {
+                        format!("{}/{}", s.host, s.session) == peer
+                            || ids.agent(s).is_ok_and(|a| a.to_string() == peer)
+                    })
             })
             .ok_or_else(|| MarsadError::NotFound {
                 what: format!("agent {peer:?} in workstream {}", ws.name),
@@ -666,7 +684,7 @@ impl HubServices {
             .ok_or_else(|| refused(format!("{} has not started", node.name)))?;
         self.stop_session(ctx, &s).await;
         Ok(DismissReply {
-            agent: AgentId::new(s.host.as_str(), s.session.as_str()),
+            agent: self.host_ids().agent(&s)?,
             name: node.name.clone(),
         })
     }
@@ -701,6 +719,12 @@ impl HubServices {
             Some(w) if w.state == WorkstreamState::Paused => {
                 return Ok(Spawnable::unavailable(format!("workstream {} is paused", w.name)))
             }
+            Some(w) if st.launch.is_some() => {
+                return Ok(Spawnable::unavailable(format!(
+                    "workstream {} has launch settings: its node launches workers, not the hub",
+                    w.name
+                )))
+            }
             Some(w) if st.policy == SpawnPolicy::Never => {
                 return Ok(Spawnable::unavailable(format!(
                     "spawning agents is turned off in workstream {}",
@@ -730,7 +754,7 @@ impl HubServices {
                 "the workstream has as many spawned agents as it allows",
             ));
         }
-        let own = HostId::new(a.parent.host.as_str());
+        let own = self.alias_of(&a.parent)?;
         let mut hosts_ids = vec![own.clone()];
         hosts_ids.extend(st.allowed_hosts.iter().filter(|h| **h != own).cloned());
         let futs = hosts_ids

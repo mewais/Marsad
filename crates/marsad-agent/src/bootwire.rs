@@ -246,8 +246,6 @@ fn identity(value: Option<&str>) -> Option<DaemonIdentity> {
 pub enum RestartWhy {
     /// It is another build.
     Build,
-    /// It knows itself by another host id.
-    Host,
     /// Something holds its endpoint but does not answer as a daemon.
     Unreachable,
 }
@@ -258,7 +256,6 @@ impl RestartWhy {
         use marsad_proto::diag::RestartReason;
         match self {
             RestartWhy::Build => RestartReason::Build,
-            RestartWhy::Host => RestartReason::Host,
             RestartWhy::Unreachable => RestartReason::Unreachable,
         }
     }
@@ -266,7 +263,6 @@ impl RestartWhy {
     pub fn word(self) -> &'static str {
         match self {
             RestartWhy::Build => "build",
-            RestartWhy::Host => "host",
             RestartWhy::Unreachable => "unreachable",
         }
     }
@@ -295,7 +291,6 @@ impl Decision {
         match l.tag.as_str() {
             "RUN" => Some(Decision::Run),
             "RESTART" => Some(Decision::Restart(match l.get("reason") {
-                Some("host") => RestartWhy::Host,
                 Some("unreachable") => RestartWhy::Unreachable,
                 _ => RestartWhy::Build,
             })),
@@ -388,7 +383,6 @@ mod tests {
         for d in [
             Decision::Run,
             Decision::Restart(RestartWhy::Build),
-            Decision::Restart(RestartWhy::Host),
             Decision::Restart(RestartWhy::Unreachable),
             Decision::Upload {
                 bytes: 12,

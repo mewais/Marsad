@@ -26,6 +26,15 @@ pub fn info() -> VersionInfo {
     }
 }
 
+/// This installation's client id (see [`marsad_proto::INSTALL_PART`]), created on first use.
+pub fn install_id(layout: &wasl_daemon::Layout) -> std::io::Result<wasit_control::ClientId> {
+    wasit_control::client_id::load_or_create(
+        &layout
+            .part_dir(marsad_proto::INSTALL_PART)
+            .join(marsad_proto::INSTALL_ID_FILE),
+    )
+}
+
 /// The hello every client connection of this binary to a daemon carries: this build, `host_id`
 /// and `role`, and the Wasl daemon protocol feature a daemon admits clients by
 /// (`wasl_proto::daemon::CLIENT_FEATURE`).

@@ -115,8 +115,8 @@ export interface MethodMap {
   [M.HOSTS_SIGNOUT]: [W.HostRef, W.Ack];
   [M.HOSTS_DISCONNECT]: [W.HostRef, W.Ack];
   [M.HOSTS_PIN]: [W.HostPin, W.Ack];
-  [M.HOSTS_AUTH_ANSWER]: [W.AuthAnswer, W.Ack];
-  [M.HOSTS_AUTH_CANCEL]: [W.AuthCancel, W.Ack];
+  [M.HOSTS_AUTH_ANSWER]: [W.AuthAnswer, W.AuthAnswered];
+  [M.HOSTS_AUTH_CANCEL]: [W.AuthCancel, W.AuthAnswered];
   [M.HOSTS_ENVIRONMENT_GET]: [W.HostRef, W.HostEnvSettings];
   [M.HOSTS_ENVIRONMENT_SET]: [W.HostEnvSettings, W.HostEnvSaved];
   [M.HOSTS_ENVIRONMENT_TEST]: [W.HostRef, W.EnvironmentTest];
@@ -163,6 +163,44 @@ export interface MethodMap {
 }
 export type Method = keyof MethodMap;
 
+/** A new command id: one per user action, kept for every resend of it (see `sendCommand`). */
+export function newCommandId(): string {
+  return crypto.randomUUID();
+}
+
+/** Resolves once the app's link to the local daemon is connected (at once if it is). */
+function hubConnected(b: Backend): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    let stop: Unsubscribe | undefined;
+    stop = b.watchHubLink((l) => {
+      if (done || l.state !== "connected") return;
+      done = true;
+      stop?.();
+      resolve();
+    });
+    // The current state may have been delivered before `stop` was set.
+    if (done) stop();
+  });
+}
+
+/**
+ * `session.command` carrying `commandId`. A command whose connection was lost before its reply
+ * may or may not have been applied: it is sent again, with the same id, once the link to the
+ * daemon is back, and the session applies it at most once (a replay answers with the first
+ * outcome). Any other failure is the caller's.
+ */
+async function sendCommand(b: Backend, host: W.HostId, id: W.SessionId, command: W.Command, commandId: string, trace?: string): Promise<W.CommandReply> {
+  const params: W.CommandRequest = { id, command, command_id: commandId };
+  try {
+    return await call(b, M.SESSION_COMMAND, params, { host, trace });
+  } catch (e) {
+    if ((e as { code?: string } | undefined)?.code !== "not_connected") throw e;
+    await hubConnected(b);
+    return call(b, M.SESSION_COMMAND, params, { host, trace });
+  }
+}
+
 export function call<K extends Method>(b: Backend, method: K, params: MethodMap[K][0], opts?: RequestOptions): Promise<MethodMap[K][1]> {
   return b.request<MethodMap[K][1]>(method, params, opts);
 }
@@ -179,8 +217,8 @@ export function createApi(b: Backend) {
     refreshDrivers: (host: W.HostId, r: W.RefreshRequest = {}) => call(b, M.DRIVERS_REFRESH, r, { host }),
     hostEnvironment: (host: W.HostId) => call(b, M.HOST_ENVIRONMENT, undefined, { host }),
     refreshEnvironment: (host: W.HostId) => call(b, M.HOST_ENVIRONMENT_REFRESH, undefined, { host }),
-    /** `trace`: the id of the user action this command serves (see `RequestOptions.trace`). */
-    command: (host: W.HostId, id: W.SessionId, command: W.Command, trace?: string) => call(b, M.SESSION_COMMAND, { id, command }, { host, trace }),
+    /** `trace`: the id of the user action this command serves (see `RequestOptions.trace`). `commandId`: the action's command id, the same for each resend (see `sendCommand`). */
+    command: (host: W.HostId, id: W.SessionId, command: W.Command, trace?: string, commandId: string = newCommandId()) => sendCommand(b, host, id, command, commandId, trace),
     history: (host: W.HostId, r: W.HistoryRequest) => call(b, M.SESSION_HISTORY, r, { host }),
     /** One page of the hits of a query in a session's event log (derived, read only; see `SearchRequest`). */
     search: (host: W.HostId, r: W.SearchRequest) => call(b, M.SESSION_SEARCH, r, { host }),

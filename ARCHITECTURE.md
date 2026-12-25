@@ -31,8 +31,8 @@ The helper cache `~/.marsad/bin/<os>-<arch>/` stays under Marsad's root, shared 
 unique temp name + rename). A machine's earlier `~/.marsad/machines/<key>` is moved into the new
 root by the daemon's first start, and the flat layout of earlier builds is adopted, both by
 `wasl-daemon` (`data_move.rs`, `adopt.rs`). `stop` also stops a daemon of an earlier build at the
-old socket. The hub records each host's machine key (`HostEntry.machine`, from `Hello.machine`),
-warns when two hosts are one machine, and refuses to restart a daemon away from its twin.
+old socket. The hub records each host's machine key (`HostEntry.machine`, from `Hello.machine`)
+and notes (`boot.twin`) when two hosts are one machine; both then reach the one daemon.
 
 **Environment.** The daemon reads `WASL_MACHINE_KEY`, `WASL_NODE_HOSTNAME` and `WASL_RUNTIME_DIR`
 (layout overrides, no `MARSAD_*` fallback) and `WASL_LOG` (developer text on stderr). Marsad's own:
@@ -61,17 +61,50 @@ this order (`parts::specs()`). Every daemon's core serves the Wasit `RuntimeServ
   the hub's own links and always raises handoff gates (the hub is the supervisor).
 
 A machine has one daemon: the GUI machine's daemon is the one run with `--hub`, and no daemon belongs
-to a hub. Remote daemons are started by the link's bootstrap as `bridge --host-id <hub's id for the
-host>`, so their Wasl node addresses agents with the id the hub routes by. A running daemon is
-replaced only as `may_replace(…, Provisioning)` decides (Wasl ARCHITECTURE "Daemon"): never an
-older one; a different build of the same or a newer version is replaced. The host id is not part
-of the identity.
+to a hub. Remote daemons are started by the link's bootstrap (`boot`, no host id): each keeps the
+host id it chose on its first start (Wasl's `node.json`). A running daemon is replaced only as
+`may_replace(…, Provisioning)` decides (Wasl ARCHITECTURE "Daemon"): never an older one; a
+different build of the same or a newer version is replaced. The host id is not part of the
+identity and never a reason to restart a daemon.
+
+### Aliases and daemon host ids
+
+A host's `HostEntry.id` is the hub's **alias** for it, chosen by the user; it names the host in
+every Marsad request, route, document and `NodeSession.host`, and is the hub's link id. The
+daemon's own **host id** is learned from the link's hello on every connect and kept beside it as
+`HostEntry.daemon_host_id` (persisted by the registry; cleared when the host's route changes; the
+local host's is its own id). Two aliases, or two hubs, may reach the same daemon: nothing is
+restarted, both learn the same id. Wasl speaks daemon host ids, so every Wasl boundary crosses
+`hub::ids::HostIds`, the one translation: topology agent ids (`workstreams::topology`), spawn
+requests and replies (`hub::spawn`), and the `wasl.tasks` / `wasl.edges` / `wasl.spawns` feeds.
+A host whose id is not learned yet cannot join a topology (a clear error until it connects), and
+a workstream whose node hosts are two aliases reporting the same daemon host id is refused
+("hosts A and B report the same host id X; restart one daemon with a fresh data directory").
+Routing a request that names a daemon host id is Wasit's (`Hub::route`: exact link id, else the
+unique live link whose hello names it; ambiguous ⇒ `host_unknown`).
+
+### Install id
+
+Each installation has one client id (`wasit_control::ClientId`), created once in
+`<layout.part_dir("marsad")>/client_id` (`marsad_proto::INSTALL_PART`, `version::install_id`).
+The hub's link hellos, its in-process loopback and every `MarsadClient` (so the desktop) carry
+it; a host daemon trusts the client a hub's frame names, so per-client state (terminals,
+`command_id` de-duplication) follows the installation across reconnects and restarts, and two
+desktops on one host are two clients.
 
 ### Terminals (`pty.*`)
 
-A session has at most one terminal, identified by the session and owned by the daemon of the
-session's host (`host/pty.rs`). `pty.start` for a session is "open": it returns the live terminal
-(`created: false`), replaces an exited one, or starts a shell (`created: true`); clients attach
+Terminals are **per client**: each has an `owner` (`PtyInfo.owner`, the request's
+`CallContext.client`). Only the owner lists, drives, reads (`pty.output:<id>`) or closes it; to
+another client it is `not_found`, and a request without a client id is refused with
+`client_required`. The caps count per owner: `MAX_SESSION_TERMINALS` per (session, owner) and
+`MAX_DIRECTORY_TERMINALS` per owner. Session deletion and daemon shutdown end every owner's.
+What follows describes one owner's terminals.
+
+A session has several terminals (tabs), each identified by its id and kept by the daemon of the
+session's host (`host/pty.rs`). `pty.start` for a session without `new` is "open": it returns the
+owner's oldest live terminal (`created: false`) or starts a shell (`created: true`); with `new` it
+always starts another; clients attach
 with `pty.output:<id>` (replay from a byte offset, then live) and detaching is just
 unsubscribing. A terminal lives until its shell exits, a client closes it, its session is
 deleted (the daemon follows the runtime's `host.sessions` feed: the `Removed` event, and a check
@@ -79,7 +112,7 @@ against the manager after a `Reset`), or the daemon shuts down (every shell is h
 if it ignores that, and reaped before the daemon exits). An *ended* session keeps its terminal:
 the shell is the user's, not the agent's. A shell that exited stays readable, with its status
 and an `exited` event at the end of its stream that a later subscriber replays, until it is
-closed or replaced, so a session holds one entry at most. Directory terminals (no session) have
+closed, and counts toward the cap until then. Directory terminals (no session) have
 no slot and are capped (`limit_reached`). The app's Terminal tab asks the host which terminal the
 session has, starts one only when there is none, and shows only what the host confirmed; its
 Close terminal button is the only thing besides the shell's own exit that ends it.
@@ -107,6 +140,16 @@ gates, and the latest ended spawn requests of its agents (`recent_spawns`, newes
 20: launched or why not). The hub only relays those: each host node publishes its ended spawn
 requests (`wasl.spawns`, from its own journal record, Wasl's `End` vocabulary); nothing is stored
 by the hub, and after a restart the feeds replay the nodes' journals.
+
+**Launch settings.** `SpawnSettings.launch` (`NodeLaunchSettings`: allowed models, allowed
+working-directory roots, member defaults) makes the workstream's nodes the spawn authority: the
+topology carries Wasl's `LaunchSettings` (policy mapped `never`↔`deny`, `always_allow`↔`always`,
+limits and driver list from `SpawnSettings`), each node decides and launches its workers itself
+(`Node::enable_local_launch`, on every daemon), and the hub plans and launches nothing for that
+workstream (its `workstreams.spawn.*` refuse). When a host's link comes up the hub reads
+`wasl.topology.get` and adopts each `node_member` it does not have as a node (`spawned_by`,
+`spawn_request` = its request id, its session, the edge from its spawner), which bumps and pushes
+the topology. Without launch settings the hub stays the spawn authority (`hub::spawn`).
 
 Every session Marsad launches gets the Wasl MCP server (`marsad-agent mcp --socket <that
 host's daemon socket> --session <id>`, from `daemon.info`) as a locked automatic item marked

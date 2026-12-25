@@ -8,6 +8,7 @@ mod fleet_events;
 pub mod gitwatch;
 pub mod hostenv;
 pub mod hosts;
+pub mod ids;
 pub mod master;
 pub mod provision;
 pub mod ring;
@@ -210,6 +211,11 @@ pub struct HubServices {
 }
 
 impl HubServices {
+    /// The hosts' aliases and daemon host ids, for the Wasl boundary (`ids`).
+    fn host_ids(&self) -> ids::HostIds {
+        ids::HostIds::from_entries(&self.registry.list())
+    }
+
     fn host_of(&self, h: Option<HostId>) -> Result<HostId, MarsadError> {
         let id = h.unwrap_or_else(|| self.registry.local().id.clone());
         self.registry
@@ -646,13 +652,13 @@ impl HubServices {
             }
             methods::HOSTS_AUTH_ANSWER => {
                 let r: AuthAnswer = params(p).map_err(dec)?;
-                self.prompts.answer(&r.host, r.id, r.answer)?;
-                enc(ok(Ack {}))
+                let already_answered = self.prompts.answer(&r.host, r.id, r.answer)?;
+                enc(ok(marsad_proto::hosts::AuthAnswered { already_answered }))
             }
             methods::HOSTS_AUTH_CANCEL => {
                 let r: AuthCancel = params(p).map_err(dec)?;
-                self.prompts.cancel(&r.host, r.id)?;
-                enc(ok(Ack {}))
+                let already_answered = self.prompts.cancel(&r.host, r.id)?;
+                enc(ok(marsad_proto::hosts::AuthAnswered { already_answered }))
             }
             methods::HOSTS_ASKPASS => {
                 let r: AskpassRequest = params(p).map_err(dec)?;

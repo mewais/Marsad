@@ -84,10 +84,10 @@ export class FixtureHub {
       }
       case M.HOSTS_AUTH_ANSWER:
         c.answerAuth(p as AuthAnswer);
-        return {};
+        return { already_answered: false };
       case M.HOSTS_AUTH_CANCEL:
         c.cancelAuth(p as AuthCancel);
-        return {};
+        return { already_answered: false };
       case M.HOSTS_WSL_DISTROS:
         return {
           available: true,

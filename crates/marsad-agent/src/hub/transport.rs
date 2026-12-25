@@ -350,11 +350,10 @@ pub fn control_socket(dir: &Path, id: &str, kind: &HostKind) -> PathBuf {
     dir.join(name)
 }
 
-/// What a bootstrap is for: the host's id and the hub's build (the helper directory it looks in
-/// and installs into).
+/// What a bootstrap is for: the hub's build (the helper directory it looks in and installs
+/// into). It names no host id: the host's daemon keeps its own (see [`BOOT_ARGS`]).
 #[derive(Debug, Clone, Copy)]
 pub struct BootTarget<'a> {
-    pub host_id: &'a str,
     pub build: &'a str,
 }
 
@@ -412,10 +411,9 @@ pub fn universal_command(t: BootTarget<'_>) -> String {
     format!("exec sh -c '{SH_STARTER}' ; rem '& cmd.exe /d /v:on /s /c \"{win}\" & rem ' ; cmd.exe --% /d /v:on /s /c \"{win}\"")
 }
 
-/// The helper's arguments after `boot`.
-fn boot_args(t: BootTarget<'_>) -> String {
-    format!("boot --host-id {}", t.host_id)
-}
+/// The helper's arguments after `boot`. No `--host-id`: the host's daemon keeps the id it has
+/// (Wasl's `node.json`); the hub learns it from the link's hello.
+const BOOT_ARGS: &str = "boot";
 
 /// The POSIX bootstrap, one line, sent after `MARSAD-SH`. A helper of the hub's build in
 /// `~/.marsad/bin/<build>/<uname -s>-<uname -m>/` takes over (`exec … boot`). Without one, it
@@ -431,7 +429,7 @@ fn boot_args(t: BootTarget<'_>) -> String {
 /// says so, and the Windows bootstrap runs instead (its path translation off).
 pub fn posix_script(t: BootTarget<'_>) -> String {
     let build = build_dir(t.build);
-    let args = boot_args(t);
+    let args = BOOT_ARGS;
     // `sh` runs this copy inside its double quotes: its `$` must reach cmd.exe as it is, and the
     // `"` of the path quotes are escaped for it (the line's own `"` are never preceded by `\`).
     let win = windows_line(t).replace('$', "\\$").replace('"', "\\\"");
@@ -528,7 +526,7 @@ pub fn windows_line(t: BootTarget<'_>) -> String {
     let source = miniz_oxide::deflate::compress_to_vec(code.as_bytes(), 10);
     let script = POWERSHELL_BOOTSTRAP.replace("@HASH@", &hash);
     let p = format!("{}\\Windows-%PROCESSOR_ARCHITECTURE%", build_dir(t.build));
-    let args = boot_args(t);
+    let args = BOOT_ARGS;
     // PowerShell's script travels as UTF-8 base64 in an environment variable too (a third of
     // `-EncodedCommand`'s UTF-16 size); `^(`/`^)`: parentheses inside cmd.exe's block.
     let ps = "powershell -NoProfile -NonInteractive -Command iex^([Text.Encoding]::UTF8.GetString^([Convert]::FromBase64String^($env:MARSAD_PS^)^)^) <NUL";
@@ -542,7 +540,7 @@ pub fn windows_line(t: BootTarget<'_>) -> String {
 /// Full argv of one link step or connect attempt by `route`: the transport of the route and the
 /// starter of the bootstrap (for an ssh host the [`universal_command`], for a WSL host `sh`
 /// running [`SH_STARTER`]). For [`SshRoute::SignIn`] there is no remote command (the sign-in step
-/// runs none). `None` for the local host, or a host or hub id that is not [`safe_host_id`].
+/// runs none). `None` for the local host, or a host whose alias is not [`safe_host_id`].
 pub fn bootstrap_argv_via(
     entry: &HostEntry,
     switch: Option<&NodeInfo>,
@@ -557,7 +555,7 @@ pub fn bootstrap_argv_via(
         Cow::Borrowed(_) => None,
     };
     let mut argv = transport_prefix_via(&kind, route, jump.as_deref())?;
-    if !safe_host_id(entry.id.as_str()) || !safe_host_id(t.host_id) {
+    if !safe_host_id(entry.id.as_str()) {
         return None;
     }
     if matches!(route, SshRoute::SignIn { .. }) {
@@ -656,11 +654,11 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         }
     }
 
     const T: BootTarget<'static> = BootTarget {
-        host_id: "h",
         build: "0.2.0+abc.dirty",
     };
 
@@ -924,11 +922,6 @@ mod tests {
         let mut bad = e.clone();
         bad.id = "a b;c".into();
         assert!(bootstrap_argv_via(&bad, None, T, SshRoute::Plain).is_none());
-        let bad_host = BootTarget {
-            host_id: "x;y",
-            ..T
-        };
-        assert!(bootstrap_argv_via(&e, None, bad_host, SshRoute::Plain).is_none());
         assert!(bootstrap_argv_via(&entry(HostKind::Local), None, T, SshRoute::Plain).is_none());
     }
 
@@ -952,14 +945,10 @@ mod tests {
     /// The one command line holds a part for every default shell, and the parts cannot break
     /// out of each other's quoting: the Windows line has no `'`, its `"` balance around paths
     /// (cmd.exe's outer parse keeps every `&` in its quotes), and the POSIX starter no single
-    /// quote; cmd.exe parses the whole line, which must fit its limit with the longest host id.
+    /// quote; cmd.exe parses the whole line, which must fit its limit.
     #[test]
     fn the_universal_command_fits_cmd_and_keeps_its_parts_quoted() {
-        let long = "h".repeat(64);
-        let t = BootTarget {
-            host_id: &long,
-            ..T
-        };
+        let t = T;
         let win = windows_line(t);
         assert!(!win.contains('\''), "{win}");
         assert!(cmd_outer_parse_is_safe(&win), "{win}");
@@ -979,17 +968,15 @@ mod tests {
         )));
         assert!(line.ends_with(&format!("cmd.exe --% /d /v:on /s /c \"{win}\"")));
         // The helper of the hub's build, else the boot program and then the new helper.
-        assert!(win.contains(&format!(
-            "(if exist 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe (set MARSAD_BOOT_CS=&& set MARSAD_PS=&& 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe boot --host-id {long}) else (powershell -NoProfile "
-        )), "{win}");
-        assert!(win.ends_with(&format!(
-            "marsad-agent.exe boot --host-id {long} --installed))"
-        )));
+        assert!(win.contains(
+            "(if exist 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe (set MARSAD_BOOT_CS=&& set MARSAD_PS=&& 0.2.0+abc.dirty\\Windows-%PROCESSOR_ARCHITECTURE%\\marsad-agent.exe boot) else (powershell -NoProfile "
+        ), "{win}");
+        assert!(win.ends_with("marsad-agent.exe boot --installed))"));
         // The POSIX script is sent on the connection: one line.
         let script = posix_script(t);
         assert!(!script.contains('\n'));
         assert!(script.contains("$HOME/.marsad/bin/0.2.0+abc.dirty/$(uname -s)-$(uname -m)"));
-        assert!(script.ends_with(&format!("exec \"$a\" boot --host-id {long} --installed")));
+        assert!(script.ends_with("exec \"$a\" boot --installed"));
         // Both parse in every POSIX shell at hand (`-n`: parse only).
         #[cfg(unix)]
         for shell in ["sh", "bash", "zsh", "dash"] {

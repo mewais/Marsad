@@ -61,4 +61,12 @@ ask_before_connecting: boolean,
  * The nodes (machines) this host's route has reached: a cluster's login alias lands on one
  * of several. Recorded by the hub after each successful connect, by machine key.
  */
-nodes?: Array<NodeInfo>, };
+nodes?: Array<NodeInfo>, 
+/**
+ * The host id the host's daemon knows itself by (Wasl's `node.json`), learned from its
+ * link's hello; `None` until a link has come up. `id` is this hub's alias for the host and
+ * stays what the user chose: every Wasl boundary (topologies, agent ids, spawns) speaks the
+ * daemon's id instead, translated by the hub (`hub::ids`). Two aliases of one machine have
+ * the same daemon host id.
+ */
+daemon_host_id?: string | null, };

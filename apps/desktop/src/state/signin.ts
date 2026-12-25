@@ -35,8 +35,6 @@ export function signInRepeatWords(r: SignInRepeat | string | null | undefined): 
       return null;
     case "helper_restart":
       return "The host asks again because Marsad had to reconnect after updating its helper there.";
-    case "id_restart":
-      return "The host asks again because Marsad had to reconnect after the host answered under a different identity.";
     case "windows_shell":
       return "The host asks again because Marsad had to reconnect after switching to the shell Windows hosts need.";
     default:

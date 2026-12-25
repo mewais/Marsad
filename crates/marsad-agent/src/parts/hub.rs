@@ -161,6 +161,7 @@ impl DaemonPart for MarsadHub {
         // over its own links, and its node (and through it every other host's) asks the hub's
         // `workstreams.spawn.*` methods.
         let build = version::build_id();
+        let install = version::install_id(&ctx.layout).map_err(|e| own_error("client_id", &e))?;
         ctx.supervision
             .claim(SupervisionClaim {
                 uplink: Uplink::via_hub(hub.clone()),
@@ -168,6 +169,7 @@ impl DaemonPart for MarsadHub {
                     top.clone(),
                     &build,
                     &ctx.host_id,
+                    &install,
                 ))),
             })
             .map_err(|e| own_error("supervision", &e))?;
@@ -228,8 +230,15 @@ async fn start_hub(
         diag_dir: ctx.diag_dir.clone(),
     };
     // The hello the hub's links carry into the hosts' daemons, which admit it by its features.
-    let mut hcfg =
-        HubConfig::new(version::client_hello(host_id, "hub").with_machine(machine.clone()));
+    // They carry this installation's client id: the hosts' daemons trust the client a request
+    // names only on a link whose hello names one, and keep per-client state (terminals,
+    // answered commands) by it.
+    let install = version::install_id(&ctx.layout).map_err(|e| format!("client id: {e}"))?;
+    let mut hcfg = HubConfig::new(
+        version::client_hello(host_id, "hub")
+            .with_machine(machine.clone())
+            .with_client(install.clone()),
+    );
     // No bound on an attempt as a whole (U3/G9): `None` arms no timer. Its steps are bounded by
     // progress (each waits for the host's next line or the connection's end, which ssh's
     // keep-alives detect), its prompts by the user's deadline. A slow login, helper start or
@@ -238,6 +247,8 @@ async fn start_hub(
     // A daemon of another build is restarted inside the attempt (the bootstrap's decision):
     // no provisioning round after the hello.
     let hub = Hub::new(hcfg, Arc::new(connector), None);
+    // A request may name a host by its alias (the link id) or by its daemon's host id: Wasit's
+    // router resolves both.
     let routing: Arc<dyn Service> = Arc::new(RoutingService::new(hub.clone(), local));
     // A remote daemon's link may call only the Wasl routes it needs (see `remote_link_allows`):
     // the gate sits on the link slot only, so this host's own clients keep the full service.
@@ -272,6 +283,8 @@ async fn start_hub(
         signed_out: false,
         disconnected: false,
         machine: Some(machine.clone()),
+        // This daemon is the local host: its id is its own.
+        daemon_host_id: Some(host_id.to_string()),
     };
     let registry = Registry::start(
         RegistryParts {
@@ -292,7 +305,7 @@ async fn start_hub(
     // feed of a host it does not know (the feed's first event, the full session list, would
     // be lost and the fleet would show the host without sessions until one changed).
     fleet.feed_local(local_id.clone(), ctx.sessions.clone());
-    let link = loopback(routing.clone(), &build, host_id);
+    let link = loopback(routing.clone(), &build, host_id, &install);
     let git = GitWatch::spawn(link.clone(), fleet.clone());
     let drivers = ctx.drivers.clone();
     let envs = crate::hub::hostenv::HostEnvs::start(
@@ -358,13 +371,20 @@ async fn start_hub(
 
 /// An in-process supervised connection to `routing`: the hub's actors talk to every host's
 /// services (local or remote) through it, with `host` on each request.
-pub(crate) fn loopback(routing: Arc<dyn Service>, build: &str, host_id: &str) -> Supervised {
+///
+/// It speaks for `install` (this installation's client id), like the hub's links.
+pub(crate) fn loopback(
+    routing: Arc<dyn Service>,
+    build: &str,
+    host_id: &str,
+    install: &wasit_control::ClientId,
+) -> Supervised {
     let server = ControlServer::in_process(
         routing,
-        Hello::new(build, host_id, "hub"),
+        Hello::new(build, host_id, "hub").with_client(install.clone()),
         ConnConfig::default(),
     );
-    let hello = Hello::new(build, host_id, "hub-internal");
+    let hello = Hello::new(build, host_id, "hub-internal").with_client(install.clone());
     let conn = connector(move || {
         let server = server.clone();
         let hello = hello.clone();

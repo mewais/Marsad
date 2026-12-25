@@ -25,10 +25,15 @@
 //! 4. the daemon shuts down ([`Ptys::shutdown`]): every shell is ended and reaped before the
 //!    daemon exits.
 //!
-//! Terminals started for a directory instead of a session have no owner but their creator:
-//! each `start` makes a new one (live or exited, until closed), and the host refuses the start
-//! beyond [`MAX_DIRECTORY_TERMINALS`] with `limit_reached`. Only tests and other clients use
-//! them; the desktop app opens session terminals.
+//! Every terminal has an owner: the client installation (`ClientId`, from the request's
+//! [`CallContext::client`](wasit_control::CallContext)) that started it. Only its owner lists,
+//! drives, reads or closes it; to anyone else it does not exist (`not_found`), and a request
+//! without a client id is refused with `client_required`. The caps count per owner: a session's
+//! [`MAX_SESSION_TERMINALS`] per (session, owner), and [`MAX_DIRECTORY_TERMINALS`] per owner for
+//! terminals started for a directory instead of a session (each such `start` makes a new one).
+//! So two desktops sharing a host never see, use or crowd out each other's shells, while one
+//! desktop's terminals survive its reconnects (the id is its installation's, not its
+//! connection's). Session deletion and shutdown end every owner's terminals.
 //!
 //! # Environment and shell
 //!
@@ -60,6 +65,7 @@ use marsad_proto::pty::{PtyEvent, PtyInfo, PtyStarted, MAX_SESSION_TERMINALS};
 use marsad_proto::MarsadError;
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use tokio::sync::{broadcast, mpsc, watch};
+use wasit_control::ClientId;
 use wasit_control::{CloseReason, Cursor, EventStream};
 use wasit_runtime::wire::HostEvent;
 use wasit_runtime::{SessionManager, StreamEnd};
@@ -104,6 +110,7 @@ type Live = (u64, PtyEvent);
 
 struct Pty {
     id: String,
+    owner: ClientId,
     cwd: String,
     session: Option<String>,
     /// Wall-clock start time, ms since the Unix epoch (what the wire reports).
@@ -139,6 +146,7 @@ impl Pty {
             exited: s.exited.is_some(),
             exit_code: s.exited.flatten(),
             created_at_ms: self.created_at_ms,
+            owner: self.owner.clone(),
         }
     }
 
@@ -212,7 +220,7 @@ struct Table {
 }
 
 impl Table {
-    /// The terminals of `session`, oldest first.
+    /// The terminals of `session` (every owner's), oldest first.
     fn of_session(&self, session: &str) -> Vec<Arc<Pty>> {
         let mut v: Vec<Arc<Pty>> = self
             .by_id
@@ -224,18 +232,35 @@ impl Table {
         v
     }
 
-    /// The session's oldest live terminal, if it has one.
-    fn oldest_live(&self, session: &str) -> Option<Arc<Pty>> {
-        self.of_session(session).into_iter().find(|p| p.is_live())
+    /// The terminals of `session` that `owner` started, oldest first.
+    fn owned_of_session(&self, session: &str, owner: &ClientId) -> Vec<Arc<Pty>> {
+        let mut v = self.of_session(session);
+        v.retain(|p| &p.owner == owner);
+        v
     }
 
-    fn directory_terminals(&self) -> usize {
-        self.by_id.values().filter(|p| p.session.is_none()).count()
+    /// `owner`'s oldest live terminal of the session, if it has one.
+    fn oldest_live(&self, session: &str, owner: &ClientId) -> Option<Arc<Pty>> {
+        self.owned_of_session(session, owner)
+            .into_iter()
+            .find(|p| p.is_live())
     }
 
-    /// Every terminal, in the order they were started.
-    fn in_order(&self) -> Vec<Arc<Pty>> {
-        let mut v: Vec<Arc<Pty>> = self.by_id.values().cloned().collect();
+    fn directory_terminals(&self, owner: &ClientId) -> usize {
+        self.by_id
+            .values()
+            .filter(|p| p.session.is_none() && &p.owner == owner)
+            .count()
+    }
+
+    /// `owner`'s terminals, in the order they were started.
+    fn in_order(&self, owner: &ClientId) -> Vec<Arc<Pty>> {
+        let mut v: Vec<Arc<Pty>> = self
+            .by_id
+            .values()
+            .filter(|p| &p.owner == owner)
+            .cloned()
+            .collect();
         v.sort_by_key(|p| p.order());
         v
     }
@@ -303,32 +328,36 @@ fn not_found(id: &str) -> MarsadError {
 }
 
 impl Ptys {
-    fn get(&self, id: &str) -> Result<Arc<Pty>, MarsadError> {
+    /// `owner`'s terminal `id`; another owner's is `not_found`, as if it did not exist.
+    fn get(&self, id: &str, owner: &ClientId) -> Result<Arc<Pty>, MarsadError> {
         lock(&self.inner.table)
             .by_id
             .get(id)
+            .filter(|p| &p.owner == owner)
             .cloned()
             .ok_or_else(|| not_found(id))
     }
 
-    /// Every terminal of this host, in the order they were started (a session's terminals are
-    /// its tabs, in that order).
-    pub fn list(&self) -> Vec<PtyInfo> {
+    /// `owner`'s terminals on this host, in the order they were started (a session's terminals
+    /// are its tabs, in that order).
+    pub fn list(&self, owner: &ClientId) -> Vec<PtyInfo> {
         lock(&self.inner.table)
-            .in_order()
+            .in_order(owner)
             .iter()
             .map(|p| p.info())
             .collect()
     }
 
-    /// The terminal of `session` (or, without one, a new shell in `cwd`).
+    /// `owner`'s terminal of `session` (or, without one, a new shell in `cwd`).
     ///
-    /// With a session and not `new`: its oldest live terminal, or a new shell when it has none.
-    /// With `new`: a new shell, refused with `limit_reached` beyond [`MAX_SESSION_TERMINALS`]
-    /// terminals (exited ones included) for the session. Without a session: a new shell, within
-    /// [`MAX_DIRECTORY_TERMINALS`].
+    /// With a session and not `new`: the owner's oldest live terminal of it, or a new shell when
+    /// it has none. With `new`: a new shell, refused with `limit_reached` beyond
+    /// [`MAX_SESSION_TERMINALS`] terminals (exited ones included) of the owner for the session.
+    /// Without a session: a new shell, within [`MAX_DIRECTORY_TERMINALS`] of the owner.
+    #[allow(clippy::too_many_arguments)]
     pub async fn start(
         &self,
+        owner: &ClientId,
         cwd: &Path,
         session: Option<String>,
         cols: u16,
@@ -347,14 +376,14 @@ impl Ptys {
             }
             match &session {
                 Some(s) if !new => {
-                    if let Some(p) = t.oldest_live(s) {
+                    if let Some(p) = t.oldest_live(s, owner) {
                         return Ok(PtyStarted {
                             pty: p.info(),
                             created: false,
                         });
                     }
                 }
-                Some(s) if t.of_session(s).len() >= MAX_SESSION_TERMINALS => {
+                Some(s) if t.owned_of_session(s, owner).len() >= MAX_SESSION_TERMINALS => {
                     return Err(MarsadError::LimitReached {
                         message: format!(
                             "this session already has {MAX_SESSION_TERMINALS} terminals; \
@@ -363,7 +392,7 @@ impl Ptys {
                     });
                 }
                 Some(_) => {}
-                None if t.directory_terminals() >= MAX_DIRECTORY_TERMINALS => {
+                None if t.directory_terminals(owner) >= MAX_DIRECTORY_TERMINALS => {
                     return Err(MarsadError::LimitReached {
                         message: format!(
                             "this host keeps at most {MAX_DIRECTORY_TERMINALS} terminals that \
@@ -383,7 +412,9 @@ impl Ptys {
                 what: format!("directory {}", cwd.display()),
             });
         }
-        let pty = self.spawn(cwd, session, cols, rows, shell).await?;
+        let pty = self
+            .spawn(owner.clone(), cwd, session, cols, rows, shell)
+            .await?;
         let info = pty.info();
         let mut t = lock(&self.inner.table);
         if t.shut {
@@ -402,6 +433,7 @@ impl Ptys {
     /// Open a pty, start the shell on it and the threads serving it.
     async fn spawn(
         &self,
+        owner: ClientId,
         cwd: &Path,
         session: Option<String>,
         cols: u16,
@@ -485,6 +517,7 @@ impl Ptys {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let pty = Arc::new(Pty {
             id: id.clone(),
+            owner,
             cwd: cwd_s,
             session,
             created_at_ms,
@@ -565,8 +598,8 @@ impl Ptys {
         Ok(pty)
     }
 
-    pub async fn input(&self, id: &str, data: String) -> Result<(), MarsadError> {
-        let p = self.get(id)?;
+    pub async fn input(&self, owner: &ClientId, id: &str, data: String) -> Result<(), MarsadError> {
+        let p = self.get(id, owner)?;
         let tx = lock(&p.input)
             .clone()
             .ok_or_else(|| MarsadError::invalid(format!("terminal {id} has exited")))?;
@@ -579,11 +612,17 @@ impl Ptys {
         }
     }
 
-    pub async fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), MarsadError> {
+    pub async fn resize(
+        &self,
+        owner: &ClientId,
+        id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), MarsadError> {
         if cols == 0 || rows == 0 {
             return Err(MarsadError::invalid("cols and rows must be positive"));
         }
-        let p = self.get(id)?;
+        let p = self.get(id, owner)?;
         let p2 = p.clone();
         tokio::task::spawn_blocking(move || {
             lock(&p2.master)
@@ -605,11 +644,14 @@ impl Ptys {
 
     /// End the terminal: forget it, end the shell (see [`Pty::end`]) and return once it has been
     /// reaped, so the caller knows it is gone. Subscribers see `exited`.
-    pub async fn close(&self, id: &str) -> Result<(), MarsadError> {
-        let p = lock(&self.inner.table)
-            .by_id
-            .remove(id)
-            .ok_or_else(|| not_found(id))?;
+    pub async fn close(&self, owner: &ClientId, id: &str) -> Result<(), MarsadError> {
+        let p = {
+            let mut t = lock(&self.inner.table);
+            if t.by_id.get(id).is_none_or(|p| &p.owner != owner) {
+                return Err(not_found(id));
+            }
+            t.by_id.remove(id).ok_or_else(|| not_found(id))?
+        };
         if p.end().await {
             Ok(())
         } else {
@@ -619,7 +661,7 @@ impl Ptys {
         }
     }
 
-    /// Forget all terminals of `session` and end their shells in the background. Needs the
+    /// Forget all terminals of `session` (every owner's) and end their shells in the background. Needs the
     /// runtime.
     pub fn close_session(&self, session: &str) {
         let ps: Vec<Arc<Pty>> = {
@@ -714,8 +756,13 @@ impl Ptys {
     }
 
     /// The output topic: replay after `from` (from the scrollback), then live, then `exited`.
-    pub fn subscribe(&self, id: &str, from: Option<u64>) -> Result<EventStream, MarsadError> {
-        let p = self.get(id)?;
+    pub fn subscribe(
+        &self,
+        owner: &ClientId,
+        id: &str,
+        from: Option<u64>,
+    ) -> Result<EventStream, MarsadError> {
+        let p = self.get(id, owner)?;
         let (initial, rx, done, mut last) = {
             let s = lock(&p.scroll);
             let from = from.unwrap_or(0);

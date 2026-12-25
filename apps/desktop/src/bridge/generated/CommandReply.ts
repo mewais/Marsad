@@ -4,4 +4,9 @@ import type { CommandOutcome } from "./CommandOutcome";
 /**
  * Result of `session.command`.
  */
-export type CommandReply = { outcome: CommandOutcome, };
+export type CommandReply = { outcome: CommandOutcome, 
+/**
+ * The command repeated a `(client, command_id)` the session had already applied: this is
+ * that first outcome, and nothing was applied again.
+ */
+replayed?: boolean, };

@@ -9,4 +9,9 @@ export type ContinueReply = {
  * Set when the session was another node's and was continued here as a new session (the
  * old one is closed, see [`SessionSnapshot::moved_to`]); absent when it continued in place.
  */
-moved_to?: MovedTo | null, };
+moved_to?: MovedTo | null, 
+/**
+ * The session's process was already running: nothing was started (a retried continue
+ * is harmless).
+ */
+already?: boolean, };

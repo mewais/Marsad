@@ -182,6 +182,68 @@ pub struct SpawnSettings {
     /// Drivers that may be spawned (empty = any installed one).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_drivers: Vec<DriverId>,
+    /// Set: the workstream's agents spawn workers on their own node, which decides and launches
+    /// them (Wasl's node spawn authority, [`wasl_proto::launch`]) under this document's policy,
+    /// limits and driver list plus these settings; the hub plans and launches nothing for it and
+    /// adopts what the nodes launched. `None`: the hub is the spawn authority (see `hub::spawn`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<NodeLaunchSettings>,
+}
+
+/// What a node checks a spawn against besides [`SpawnSettings`]' policy, limits and drivers
+/// (see [`SpawnSettings::launch`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct NodeLaunchSettings {
+    /// Models a spawn may ask for (empty = any).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_models: Vec<String>,
+    /// Directories a worker's working directory must lie under (empty = any).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_cwd_roots: Vec<String>,
+    /// What a spawn request leaves open (driver, model, cwd, mode).
+    #[serde(default)]
+    pub defaults: wasl_proto::launch::MemberDefaults,
+}
+
+impl From<SpawnPolicy> for wasl_proto::launch::SpawnPolicy {
+    fn from(p: SpawnPolicy) -> Self {
+        use wasl_proto::launch::SpawnPolicy as W;
+        match p {
+            SpawnPolicy::Ask => W::Ask,
+            SpawnPolicy::AlwaysAllow => W::Always,
+            SpawnPolicy::Never => W::Deny,
+        }
+    }
+}
+
+impl From<wasl_proto::launch::SpawnPolicy> for SpawnPolicy {
+    fn from(p: wasl_proto::launch::SpawnPolicy) -> Self {
+        use wasl_proto::launch::SpawnPolicy as W;
+        match p {
+            W::Ask => SpawnPolicy::Ask,
+            W::Always => SpawnPolicy::AlwaysAllow,
+            W::Deny => SpawnPolicy::Never,
+        }
+    }
+}
+
+impl SpawnSettings {
+    /// The Wasl launch settings these stand for, when the nodes launch (see [`Self::launch`]).
+    pub fn wasl_launch(&self) -> Option<wasl_proto::launch::LaunchSettings> {
+        let l = self.launch.as_ref()?;
+        Some(wasl_proto::launch::LaunchSettings {
+            spawn_policy: self.policy.into(),
+            handoffs_always_allow: self.handoffs_always_allow,
+            max_agents: self.max_agents,
+            max_depth: self.max_depth,
+            allowed_drivers: self.allowed_drivers.iter().map(|d| d.to_string()).collect(),
+            allowed_models: l.allowed_models.clone(),
+            allowed_cwd_roots: l.allowed_cwd_roots.clone(),
+            defaults: l.defaults.clone(),
+            allow_from: Vec::new(),
+        })
+    }
 }
 
 fn default_max_spawned() -> u32 {
@@ -201,6 +263,7 @@ impl Default for SpawnSettings {
             max_depth: default_spawn_depth(),
             allowed_hosts: Vec::new(),
             allowed_drivers: Vec::new(),
+            launch: None,
         }
     }
 }

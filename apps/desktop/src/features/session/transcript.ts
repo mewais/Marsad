@@ -87,6 +87,10 @@ function deliveryOf(s: CommandStatus): Delivery {
       return { state: "not_sent", cause: s.status, detail: s.reason };
     case "withdrawn":
       return { state: "not_sent", cause: "withdrawn" };
+    // Already done by an earlier command (another client's answer, a resend): nothing failed.
+    case "already_answered":
+    case "already":
+      return SENT;
   }
 }
 

@@ -68,6 +68,8 @@ pub struct PtyInfo {
     /// When the terminal was started, in milliseconds since the Unix epoch. A session's terminals
     /// are listed oldest first by this (the tabs' order).
     pub created_at_ms: u64,
+    /// The client installation that opened it: only that client sees and drives it.
+    pub owner: wasit_control::ClientId,
 }
 
 /// Result of `pty.list`.

@@ -952,8 +952,11 @@ async fn a_prompt_of_an_ended_attempt_is_withdrawn_and_cannot_be_answered() {
     )
     .await;
     assert!(
-        r.c.answer_auth(&id, p1.id, PASSPHRASE).await.is_err(),
-        "a prompt of an ended attempt cannot be answered"
+        r.c.answer_auth(&id, p1.id, PASSPHRASE)
+            .await
+            .unwrap()
+            .already_answered,
+        "a prompt of an ended attempt cannot be answered: it is already resolved"
     );
     let end = r
         .tail
@@ -967,7 +970,13 @@ async fn a_prompt_of_an_ended_attempt_is_withdrawn_and_cannot_be_answered() {
     r.c.reconnect_host(&id).await.unwrap();
     let p2 = prompt(&mut r.fleet, "pp").await;
     assert_ne!(p2.id, p1.id);
-    assert!(r.c.answer_auth(&id, p1.id, "x").await.is_err());
+    // The old prompt's id does not answer the new one: it is already resolved.
+    assert!(
+        r.c.answer_auth(&id, p1.id, "x")
+            .await
+            .unwrap()
+            .already_answered
+    );
     r.c.answer_auth(&id, p2.id, PASSPHRASE).await.unwrap();
     until(&mut r.fleet, "pp connected", |e| connected(e, "pp")).await;
 }

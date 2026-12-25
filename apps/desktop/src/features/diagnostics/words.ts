@@ -352,7 +352,7 @@ const CLOSED: Record<string, string> = {
 const WHY: Record<string, string> = { mingw_sh: "a POSIX shell answered on Windows", no_report: "the first try gave no report" };
 const PROMPT_CANCEL: Record<string, string> = { user: "you cancelled it", timeout: "it timed out", superseded: "a newer prompt replaced it", helper_gone: "the ssh helper went away", attempt_ended: "the connect attempt it belonged to ended" };
 /** Why a prompt is a second approval within one sign-in (`auth.prompt.repeat`). */
-const PROMPT_REPEAT: Record<string, string> = { helper_restart: "the helper on the host was updated and restarted", id_restart: "the host's daemon was restarted under this host's id", windows_shell: "the host was connected again as a Windows machine" };
+const PROMPT_REPEAT: Record<string, string> = { helper_restart: "the helper on the host was updated and restarted", windows_shell: "the host was connected again as a Windows machine" };
 /** What `ssh -O check` found (`ssh.master_check.state`). */
 const MASTER_STATE: Record<string, string> = { alive: "it is open", absent: "none is open", stale: "none is open (its socket was left behind and removed)", unanswered: "it did not answer" };
 /** Why the hub ended a shared connection (`ssh.master_exit.why`) and how it went (`outcome`). */
@@ -364,6 +364,7 @@ const LEARNED: Record<string, string> = {
   machine: "machine identity",
   interactive: "sign-in: it asks you for something, so Marsad does not reconnect it on its own unless its shared connection is still open",
   not_interactive: "sign-in: it no longer asks you for anything, so Marsad reconnects it on its own again",
+  daemon_host: "daemon host id (the id its daemon knows itself by)",
 };
 const BRIDGE: Record<string, string> = { running: "found the daemon already running", started: "started the daemon", start_failed: "could not start the daemon", unavailable: "could not reach the daemon" };
 const SHUTDOWN: Record<string, string> = { signal: "a signal", request: "a request to stop", serve_ended: "it stopped serving", serve_failed: "serving failed" };
@@ -395,7 +396,7 @@ const RECORD_WORDS: Record<string, (f: F) => string> = {
   "boot.action": (f) => say(`Helper: ${str(f, "action") ?? "?"}`, typeof f.bytes === "number" && ` (${sizeWords(f.bytes)})`, str(f, "target") && ` → ${str(f, "target")}`),
   "boot.uploaded": (f) => `Uploaded the helper (${bytes(f)}) in ${ms(f)}`,
   "boot.ok": (f) => `The helper started on the host in ${ms(f)}`,
-  "boot.hello": (f) => say(`The helper answered (build ${str(f, "build") ?? "?"}) in ${ms(f)}`, f.host_id_matches === false && ", but under another host id", str(f, "machine") && `, machine ${str(f, "machine")}`),
+  "boot.hello": (f) => say(`The helper answered (build ${str(f, "build") ?? "?"}) in ${ms(f)}`, str(f, "daemon_host") && `, its daemon is host ${str(f, "daemon_host")}`, str(f, "machine") && `, machine ${str(f, "machine")}`),
   "boot.failed": (f) => say(`Bootstrap failed at ${str(f, "stage") ?? "?"}`, str(f, "kind") && ` (${str(f, "kind")})`, exit(f) && `, ${exit(f)}`, tail(str(f, "stderr") ?? ""), tail(err(f))),
   // The shared ssh connection of a host (Linux and macOS hubs)
   "ssh.master_check": (f) => say(`Looked for the shared ssh connection of ${str(f, "host") ?? "a host"}: ${MASTER_STATE[str(f, "state") ?? ""] ?? str(f, "state") ?? "?"}`, typeof f.n === "number" && ` (attempt ${f.n})`, tail(str(f, "error") ?? "")),
@@ -404,7 +405,6 @@ const RECORD_WORDS: Record<string, (f: F) => string> = {
   "ssh.master_ended": (f) => say(`The shared ssh connection of ${str(f, "host") ?? "a host"} has ended`, tail(str(f, "reason") ?? "")),
   "ssh.master_exit": (f) => say(`Ended the shared ssh connection of ${str(f, "host") ?? "a host"} (${MASTER_EXIT_WHY[str(f, "why") ?? ""] ?? str(f, "why") ?? "?"}): ${MASTER_EXIT_OUTCOME[str(f, "outcome") ?? ""] ?? str(f, "outcome") ?? "?"}`, exit(f) && `, ${exit(f)}`, tail(str(f, "stderr") ?? "")),
   "boot.twin": (f) => `This host reaches the same machine as ${str(f, "twin") ?? "another host"}`,
-  "boot.id_mismatch": (f) => `The machine answered as host ${str(f, "theirs") ?? "?"}, not as this one`,
   "boot.build_mismatch": (f) => `The helper is build ${str(f, "found") ?? "?"}; ${str(f, "expected") ?? "?"} is expected`,
   // Sign-in, host registry, host settings, session feed
   "auth.prompt": (f) => say(`Sign-in prompt ${f.prompt ?? "?"} (${str(f, "kind") ?? "?"}), attempt ${f.attempt ?? "?"}`, str(f, "repeat") && `, a second approval within the same sign-in: ${PROMPT_REPEAT[str(f, "repeat")!] ?? str(f, "repeat")}`),

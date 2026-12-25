@@ -312,6 +312,7 @@ impl Registry {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let mut entry = entry;
         entry.derive_local_files();
@@ -349,10 +350,12 @@ impl Registry {
             entry.interactive_auth = false;
             entry.machine = None;
             entry.nodes = Vec::new();
+            entry.daemon_host_id = None;
         } else {
             entry.platform = old.platform.clone();
             entry.interactive_auth = old.interactive_auth;
             entry.machine = old.machine.clone();
+            entry.daemon_host_id = old.daemon_host_id.clone();
             // Learned by the hub.
             entry.nodes = old.nodes.clone();
         }
@@ -673,6 +676,12 @@ impl Registry {
                 }
                 LearnedWord::Node
             }
+            // The connector has already put it into the entries (see `BootstrapConnector`), so
+            // the entry cannot tell whether it is stored yet: it is stored on each connect.
+            Learned::DaemonHost { id, .. } => {
+                entry.daemon_host_id = Some(id);
+                LearnedWord::DaemonHost
+            }
         };
         self.inner.store.put_host(entry.clone()).await?;
         // Recorded once stored, before the fleet is told: whoever sees the fleet's event can
@@ -787,6 +796,7 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let n = |key: &str, address: Option<&str>| marsad_proto::hosts::NodeInfo {
             key: key.into(),
@@ -917,6 +927,7 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         };
         let (_learned_tx, learned_rx) = mpsc::channel(8);
         let registry = Registry::start(

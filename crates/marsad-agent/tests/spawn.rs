@@ -384,7 +384,16 @@ async fn spawn_across_local_and_ssh_host() {
         .unwrap()
         .expect("spawned");
     assert_eq!(r1.name, "calc");
-    assert_eq!(r1.agent.host, "box");
+    // Wasl names the agent by its host's daemon host id, not the hub's alias.
+    let box_daemon = c
+        .hosts()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|h| h.id.as_str() == "box")
+        .and_then(|h| h.daemon_host_id)
+        .expect("box's daemon host id learned");
+    assert_eq!(r1.agent.host, box_daemon);
     assert_eq!(r1.workstream, ws.id);
     // The connection asks: allow once does not extend to handoffs.
     let task = r1.task.expect("first task");
@@ -468,7 +477,7 @@ async fn spawn_across_local_and_ssh_host() {
         .unwrap()
         .unwrap()
         .expect("helper spawned");
-    assert_eq!(r2.agent.host, "box");
+    assert_eq!(r2.agent.host, box_daemon, "named by its daemon host id");
     let w = c.workstream(&ws.id).await.unwrap();
     assert_eq!(w.spawn.policy, SpawnPolicy::AlwaysAllow);
     assert!(w.spawn.handoffs_always_allow);

@@ -55,7 +55,7 @@ describe("composer: ! shell mode", () => {
     await user.type(native.box, "!git status");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(calls(native.backend, "session.command")).toHaveLength(1));
-    expect(calls(native.backend, "session.command")[0].params).toEqual({ id: expect.any(String), command: { command: "run_shell", line: "git status" } });
+    expect(calls(native.backend, "session.command")[0].params).toEqual({ id: expect.any(String), command: { command: "run_shell", line: "git status" }, command_id: expect.any(String) });
     expect(native.box).toHaveValue("");
     cleanup();
 
@@ -63,7 +63,7 @@ describe("composer: ! shell mode", () => {
     await user.type(runtime.box, "!make test");
     await user.keyboard("{Enter}");
     await waitFor(() => expect(calls(runtime.backend, "session.command")).toHaveLength(1));
-    expect(calls(runtime.backend, "session.command")[0].params).toEqual({ id: expect.any(String), command: { command: "run_shell", line: "make test" } });
+    expect(calls(runtime.backend, "session.command")[0].params).toEqual({ id: expect.any(String), command: { command: "run_shell", line: "make test" }, command_id: expect.any(String) });
     expect(runtime.box).toHaveValue("");
     // Wasit journals the host's output as the session's own event (origin host), shown in the conversation.
     expect(await screen.findByText("make test")).toBeInTheDocument();

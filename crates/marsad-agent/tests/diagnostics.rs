@@ -1263,7 +1263,7 @@ mod connect {
         assert!(uploaded["ms"].is_u64());
         let hello = step(&trail, "boot.hello");
         assert_eq!(hello["build"], our_build());
-        assert_eq!(hello["host_id_matches"], true);
+        assert!(hello["daemon_host"].is_string());
         assert!(hello["machine"].is_string());
         // The timeline grows along the attempt.
         let ms = |r: &Value| r["ms"].as_u64().unwrap();
@@ -2598,6 +2598,7 @@ async fn a_session_feed_that_ends_on_a_refusal_is_recorded() {
                 signed_out: false,
                 disconnected: false,
                 machine: None,
+                daemon_host_id: None,
             },
             marsad_proto::fleet::FleetLink::Remote {
                 state: marsad_proto::LinkState::Connecting {

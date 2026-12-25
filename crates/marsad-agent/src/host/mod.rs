@@ -100,9 +100,15 @@ impl HostServices {
     }
 }
 
+/// The client installation a terminal request is made for: terminals are per client (see
+/// [`pty`]), so a request without one cannot be served.
+fn owner(ctx: &CallContext) -> Result<&wasit_control::ClientId, MarsadError> {
+    ctx.client.as_ref().ok_or(MarsadError::ClientRequired)
+}
+
 #[async_trait]
 impl Service for HostServices {
-    async fn call(&self, _ctx: CallContext, method: &str, p: Value) -> Result<Value, RpcError> {
+    async fn call(&self, ctx: CallContext, method: &str, p: Value) -> Result<Value, RpcError> {
         let r: Result<Value, MarsadError> = async {
             Ok(match method {
                 methods::GIT_STATUS => {
@@ -131,11 +137,20 @@ impl Service for HostServices {
                     ok(Ack {}).map_err(rpc_to)?
                 }
                 methods::PTY_START => {
+                    let client = owner(&ctx)?;
                     let r: PtyStartRequest = params(p).map_err(rpc_to)?;
                     let (dir, session) = self.resolve(&r.target)?;
                     let started = self
                         .ptys
-                        .start(&dir, session.clone(), r.cols, r.rows, r.shell, r.new)
+                        .start(
+                            client,
+                            &dir,
+                            session.clone(),
+                            r.cols,
+                            r.rows,
+                            r.shell,
+                            r.new,
+                        )
                         .await?;
                     // The session may have been deleted between resolving it and the terminal
                     // entering the table, after which no `Removed` event is coming for it: this
@@ -153,24 +168,30 @@ impl Service for HostServices {
                     ok(started).map_err(rpc_to)?
                 }
                 methods::PTY_INPUT => {
+                    let client = owner(&ctx)?;
                     let r: PtyInputRequest = params(p).map_err(rpc_to)?;
-                    self.ptys.input(&r.id, r.data).await?;
+                    self.ptys.input(client, &r.id, r.data).await?;
                     ok(Ack {}).map_err(rpc_to)?
                 }
                 methods::PTY_RESIZE => {
+                    let client = owner(&ctx)?;
                     let r: PtyResizeRequest = params(p).map_err(rpc_to)?;
-                    self.ptys.resize(&r.id, r.cols, r.rows).await?;
+                    self.ptys.resize(client, &r.id, r.cols, r.rows).await?;
                     ok(Ack {}).map_err(rpc_to)?
                 }
                 methods::PTY_CLOSE => {
+                    let client = owner(&ctx)?;
                     let r: PtyRef = params(p).map_err(rpc_to)?;
-                    self.ptys.close(&r.id).await?;
+                    self.ptys.close(client, &r.id).await?;
                     ok(Ack {}).map_err(rpc_to)?
                 }
-                methods::PTY_LIST => ok(PtyList {
-                    ptys: self.ptys.list(),
-                })
-                .map_err(rpc_to)?,
+                methods::PTY_LIST => {
+                    let client = owner(&ctx)?;
+                    ok(PtyList {
+                        ptys: self.ptys.list(client),
+                    })
+                    .map_err(rpc_to)?
+                }
                 methods::EXEC_START => {
                     let r: ExecStartRequest = params(p).map_err(rpc_to)?;
                     ok(self.execs.start(&r.cwd, &r.line).await?).map_err(rpc_to)?
@@ -220,7 +241,7 @@ impl Service for HostServices {
 
     async fn subscribe(
         &self,
-        _ctx: CallContext,
+        ctx: CallContext,
         topic: &str,
         _params: Value,
         from: Option<Cursor>,
@@ -228,7 +249,11 @@ impl Service for HostServices {
         if let Some(id) = topic.strip_prefix(topics::PTY_OUTPUT_PREFIX) {
             return self
                 .ptys
-                .subscribe(id, cursor_of(&from)?)
+                .subscribe(
+                    owner(&ctx).map_err(MarsadError::into_rpc)?,
+                    id,
+                    cursor_of(&from)?,
+                )
                 .map_err(MarsadError::into_rpc);
         }
         if let Some(id) = topic.strip_prefix(topics::EXEC_OUTPUT_PREFIX) {
@@ -255,4 +280,119 @@ fn cursor_of(from: &Option<Cursor>) -> Result<Option<u64>, RpcError> {
 /// An `RpcError` from parameter decoding, carried through a `MarsadError` path.
 fn rpc_to(e: RpcError) -> MarsadError {
     MarsadError::from_rpc(&e).unwrap_or_else(|| MarsadError::invalid(e.message))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use marsad_proto::codes;
+    use serde_json::json;
+    use wasit_control::{
+        memory_pair, CallError, ClientOptions, ConnConfig, ControlClient, ControlServer, Hello,
+        RequestOpts, RpcError,
+    };
+    use wasit_runtime::{Discovery, DiscoveryConfig, RuntimeConfig, SessionManager, ShimLauncher};
+
+    use super::*;
+
+    const DEADLINE: Duration = Duration::from_secs(10);
+
+    /// Host services over a throwaway data directory, served to a client whose hello names no
+    /// client installation: its requests reach the handlers with `ctx.client` unset.
+    async fn clientless_host() -> (ControlClient, std::path::PathBuf) {
+        let root = std::env::temp_dir().join(format!("marsad-host-{}", fastrand::u64(..)));
+        let cfg = RuntimeConfig::new(
+            root.clone(),
+            ShimLauncher::subcommand("/nonexistent", "shim"),
+        );
+        let discovery = Discovery::new(DiscoveryConfig::from_runtime(&cfg));
+        let manager = SessionManager::new(cfg).await.expect("session manager");
+        let host = HostServices {
+            manager,
+            discovery,
+            ptys: pty::Ptys::default(),
+            execs: exec::Execs::default(),
+        };
+        let server = ControlServer::new(
+            Arc::new(host),
+            Hello::new("test-build", "host", "daemon"),
+            ConnConfig::default(),
+        );
+        let (a, b) = memory_pair(64 * 1024);
+        server.serve_connection(b);
+        let client = ControlClient::connect(
+            a,
+            ClientOptions::new(Hello::new("test-build", "plain", "gui")),
+        )
+        .await
+        .expect("connect");
+        (client, root)
+    }
+
+    fn refusal(e: CallError) -> RpcError {
+        match e {
+            CallError::Rpc(r) => r,
+            other => panic!("expected a typed refusal, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn pty_start_without_client_is_refused_before_the_cwd_is_looked_up() {
+        let (client, root) = clientless_host().await;
+        let missing = root.join("no-such-directory");
+        let e = refusal(
+            client
+                .call(
+                    methods::PTY_START,
+                    json!({
+                        "target": { "cwd": missing.to_string_lossy() },
+                        "cols": 80,
+                        "rows": 24,
+                    }),
+                    RequestOpts::new(DEADLINE),
+                )
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(e.code, codes::CLIENT_REQUIRED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A session the daemon does not hold is `not_found` for a client, but a clientless request
+    /// must be refused as `client_required` before the session is looked up.
+    #[tokio::test]
+    async fn pty_start_for_unknown_session_without_client_is_refused() {
+        let (client, root) = clientless_host().await;
+        let e = refusal(
+            client
+                .call(
+                    methods::PTY_START,
+                    json!({
+                        "target": { "session": SessionId::random().to_string() },
+                        "cols": 80,
+                        "rows": 24,
+                    }),
+                    RequestOpts::new(DEADLINE),
+                )
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(e.code, codes::CLIENT_REQUIRED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn pty_output_subscription_without_client_is_refused() {
+        let (client, root) = clientless_host().await;
+        let e = client
+            .subscribe(&format!("{}missing", topics::PTY_OUTPUT_PREFIX), None)
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        let e = refusal(e);
+        assert_eq!(e.code, codes::CLIENT_REQUIRED);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

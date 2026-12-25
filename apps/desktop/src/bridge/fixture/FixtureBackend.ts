@@ -5,7 +5,7 @@ import type {
   FileReadRequest,
   FilesStatRequest,
   AuthAnswer, AuthCancel, AuthPrompt, BaseRequest, HostEntry, FleetEvent, FleetHost, FsListRequest, FsPathRequest, GateReason, GateRequest, GitCommitRequest, GitDiffRequest,
-  GitDiscardRequest, GitRefresh, GitStatus, GitStatusRequest, GitSummary, GitTarget, HistoryRequest, RenameSession, SearchRequest, HostId, InventoryRequest, LinkState, SessionRef, SignInRepeat, SessionSnapshot, CommandRequest,
+  GitDiscardRequest, GitRefresh, GitStatus, GitStatusRequest, GitSummary, GitTarget, HistoryRequest, RenameSession, SearchRequest, HostId, InventoryRequest, LinkState, SessionRef, SignInRepeat, SessionSnapshot, CommandRequest, CommandReply,
   HostEnvironment, HostEnvSettings, HostRef, UiEvent, ExportRequest, DiagTailParams, TrailItem, TrailRequest, LaunchRequest, LaunchReply,
   PtyInputRequest, PtyRef, PtyResizeRequest, PtyStartRequest, PtyEvent,
   SessionExportRequest, ExportRef, ExportReadRequest, ContinueReply, ContinueRequest,
@@ -113,6 +113,8 @@ export class FixtureBackend implements Backend {
   private navigators = new Set<(t: { host: HostId; session?: string }) => void>();
   /** The app's link to its local daemon (what the desktop shell reports); starts connected. */
   private hubLink: HubLinkInfo = { state: "connected" };
+  /** The replies of the commands sent with an id, by host, session and id. */
+  private commandReplies = new Map<string, CommandReply>();
   private hubWatchers = new Set<(l: HubLinkInfo) => void>();
   /** Every open subscription with its end callback, so a test can end one the way the shell does. */
   private openSubs = new Set<{ topic: string; host?: HostId; params?: unknown; onEnd?: (e: SubscriptionEnd) => void; off: () => void }>();
@@ -506,10 +508,15 @@ export class FixtureBackend implements Backend {
       case M.SESSION_COMMAND: {
         const r = p as CommandRequest;
         const e = this.entry(host, r);
+        // Like the session: a command id it already applied answers with the first outcome.
+        const key = r.command_id != null ? `${host}/${r.id}/${r.command_id}` : null;
+        const first = key != null ? this.commandReplies.get(key) : undefined;
+        if (first) return { ...first, replayed: true };
         // Spawn answers are applied while the gate is still pending (the hub launches, then the agent hears back).
         if (r.command.command === "answer_gate" && e.snap.pending_gates.some((g) => g.gate.request_id === (r.command as { request_id: string }).request_id && g.gate.gate_type === "spawn")) this.hub.ws.onSpawnAnswer(r.command.request_id, r.command.decision.choice);
         const reply = this.sim.command(e, r.command, this.requestTrace);
         if (r.command.command === "answer_gate") this.hub.ws.onHandoffAnswer(r.command.request_id, r.command.decision.choice === "deny");
+        if (key != null) this.commandReplies.set(key, reply);
         return reply;
       }
       case M.SESSIONS_CONTINUE: {

@@ -297,7 +297,7 @@ export function connectedAttempt(log: FixtureLog, host: string, n: number, t: nu
   log.emit("boot.report", { host, n, os, arch, installed: build, ms: 372 }, "info", t + 392);
   log.emit("boot.action", { host, n, action: "run", target: build }, "info", t + 393);
   log.emit("boot.ok", { host, n, ms: 38 }, "info", t + 431);
-  log.emit("boot.hello", { host, n, build, host_id_matches: true, machine: `m-${host}`, ms: 44 }, "info", t + 475);
+  log.emit("boot.hello", { host, n, build, daemon_host: `d-${host}`, machine: `m-${host}`, ms: 44 }, "info", t + 475);
   log.emit("link.attempt_end", { link: link(host), n, outcome: "connected", ms: 482 }, "info", t + 482);
   log.emit("link.state", { link: link(host), from: "connecting", to: "connected" }, "info", t + 483);
   log.emit("fleet.feed", { host, event: "started" }, "info", t + 490);

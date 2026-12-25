@@ -189,7 +189,7 @@ const RECORDS: Record<string, [Record<string, unknown>, string]> = {
   "boot.action": [{ host: "pi", n: 1, action: "upload", bytes: 4_300_000, target: "0.7.3" }, "Helper: upload (4.1 MB) → 0.7.3"],
   "boot.uploaded": [{ host: "pi", n: 1, bytes: 4_300_000, ms: 2_000 }, "Uploaded the helper (4.1 MB) in 2.0 s"],
   "boot.ok": [{ host: "hz", n: 1, ms: 38 }, "The helper started on the host in 38 ms"],
-  "boot.hello": [{ host: "hz", n: 1, build: "0.7.3", host_id_matches: false, machine: "m-1", ms: 44 }, "The helper answered (build 0.7.3) in 44 ms, but under another host id, machine m-1"],
+  "boot.hello": [{ host: "hz", n: 1, build: "0.7.3", daemon_host: "box-7", machine: "m-1", ms: 44 }, "The helper answered (build 0.7.3) in 44 ms, its daemon is host box-7, machine m-1"],
   "boot.failed": [{ host: "gpu", n: 1, stage: "hello", kind: "unreachable", exit: 255, stderr: "ssh: connect to host gpu port 22: Connection timed out", error: { code: "unreachable", text: "could not reach the host" } }, "Bootstrap failed at hello (unreachable), exit code 255 — ssh: connect to host gpu port 22: Connection timed out — unreachable: could not reach the host"],
   "ssh.master_check": [{ host: "gpu", n: 3, state: "stale", ms: 4 }, "Looked for the shared ssh connection of gpu: none is open (its socket was left behind and removed) (attempt 3)"],
   "ssh.signin_started": [{ host: "gpu", n: 3, armed: true }, "Signing in to gpu: opening its shared ssh connection (attempt 3, you asked for it)"],
@@ -197,7 +197,6 @@ const RECORDS: Record<string, [Record<string, unknown>, string]> = {
   "ssh.master_ended": [{ host: "gpu", reason: "Timeout, server 10.0.4.21 not responding." }, "The shared ssh connection of gpu has ended — Timeout, server 10.0.4.21 not responding."],
   "ssh.master_exit": [{ host: "gpu", why: "signed_out", outcome: "ended", exit: 0 }, "Ended the shared ssh connection of gpu (you signed out): it ended, exit code 0"],
   "boot.twin": [{ host: "a", n: 1, twin: "b" }, "This host reaches the same machine as b"],
-  "boot.id_mismatch": [{ host: "a", n: 1, theirs: "z" }, "The machine answered as host z, not as this one"],
   "boot.build_mismatch": [{ host: "pi", expected: "0.7.3", found: "0.7.1" }, "The helper is build 0.7.1; 0.7.3 is expected"],
   "auth.prompt": [{ host: "gpu", prompt: 4, kind: "secret", attempt: 2 }, "Sign-in prompt 4 (secret), attempt 2"],
   "auth.answered": [{ host: "gpu", prompt: 4, ms: 5300 }, "Sign-in prompt 4 was answered after 5.3 s"],
@@ -270,7 +269,6 @@ describe("log record words", () => {
     const prompt = (repeat?: string) => recordWords(rec("auth.prompt", { host: "gpu", prompt: 7, kind: "secret", attempt: 1, ...(repeat ? { repeat } : {}) }));
     expect(prompt()).toBe("Sign-in prompt 7 (secret), attempt 1");
     expect(prompt("helper_restart")).toBe("Sign-in prompt 7 (secret), attempt 1, a second approval within the same sign-in: the helper on the host was updated and restarted");
-    expect(prompt("id_restart")).toContain("the host's daemon was restarted under this host's id");
     expect(prompt("windows_shell")).toContain("the host was connected again as a Windows machine");
     expect(prompt("something_new")).toContain("a second approval within the same sign-in: something_new");
     const learned = (what: string) => recordWords(rec("hosts.learned", { host: "gpu", what }));

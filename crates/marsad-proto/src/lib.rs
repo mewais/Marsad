@@ -135,6 +135,14 @@ pub mod pty;
 pub mod store;
 pub mod workstream;
 
+/// Where this installation's client id lives: `<layout.part_dir(INSTALL_PART)>/INSTALL_ID_FILE`
+/// (created once by `wasit_control::client_id::load_or_create`). The desktop, its hub and every
+/// link the hub opens carry this one id, so a daemon tells installations apart (terminals,
+/// command de-duplication) and an installation stays the same across reconnects and restarts.
+pub const INSTALL_PART: &str = "marsad";
+/// See [`INSTALL_PART`].
+pub const INSTALL_ID_FILE: &str = "client_id";
+
 /// Wasl's wire types (tasks, topology, edge policies).
 pub use wasl_proto as wasl;
 
@@ -352,6 +360,9 @@ pub mod codes {
     pub const STORE: &str = "store";
     pub const CONFLICT: &str = "conflict";
     pub const LIMIT_REACHED: &str = "limit_reached";
+    /// The request needs to know which client installation makes it (its hello carried no
+    /// client id): per-client state such as terminals cannot be served anonymously.
+    pub const CLIENT_REQUIRED: &str = "client_required";
 }
 
 /// A failed Marsad operation (carried as `RpcError.data`).
@@ -379,6 +390,8 @@ pub enum MarsadError {
     Unsupported { message: String },
     #[error("this daemon is not the hub (start it with `serve --hub`)")]
     NotHub,
+    #[error("this request needs a client id (the connection's hello carried none)")]
+    ClientRequired,
     /// A call this operation made to another service failed.
     #[error("{message}")]
     Upstream {
@@ -425,6 +438,7 @@ impl MarsadError {
             MarsadError::Timeout { .. } => codes::TIMEOUT,
             MarsadError::Unsupported { .. } => codes::UNSUPPORTED,
             MarsadError::NotHub => codes::NOT_HUB,
+            MarsadError::ClientRequired => codes::CLIENT_REQUIRED,
             MarsadError::Upstream { .. } => codes::UPSTREAM,
             MarsadError::Store { .. } => codes::STORE,
             MarsadError::LimitReached { .. } => codes::LIMIT_REACHED,

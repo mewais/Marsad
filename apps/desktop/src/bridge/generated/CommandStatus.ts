@@ -4,4 +4,4 @@ import type { GateReason } from "./GateReason";
 /**
  * What a command did when the session applied it (journal order).
  */
-export type CommandStatus = { "status": "sent" } | { "status": "queued" } | { "status": "unsupported", operation: string, } | { "status": "rejected", reason: string, } | { "status": "not_running", reason: string, } | { "status": "withdrawn", request_id: string, reason?: GateReason | null, };
+export type CommandStatus = { "status": "sent" } | { "status": "queued" } | { "status": "unsupported", operation: string, } | { "status": "rejected", reason: string, } | { "status": "not_running", reason: string, } | { "status": "already_answered", request_id: string, } | { "status": "already" } | { "status": "withdrawn", request_id: string, reason?: GateReason | null, };

@@ -25,7 +25,7 @@
 //! user's click, spent when an attempt asks them something or connects; a failure before
 //! that (no network) keeps it, because nothing was asked of anybody.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -84,6 +84,10 @@ struct HostState {
     cancelled: bool,
     /// The prompt waiting for the user (always one of `attempt`).
     pending: Option<Pending>,
+    /// The latest prompts that stopped waiting (answered, cancelled or withdrawn), newest last,
+    /// at most [`RESOLVED_MEMORY`]: a second answer to one of them (another window, a resend
+    /// after a reconnect) is told it was already answered instead of `not_found`.
+    resolved: VecDeque<u64>,
     /// The user asked for the next attempt.
     armed: bool,
     /// What `attempt`'s prompts have come to, for whoever learns from it as it happens (see
@@ -102,11 +106,33 @@ pub enum Asking {
     Ended,
 }
 
+/// How many resolved prompt ids each host remembers (see [`HostState::resolved`]).
+const RESOLVED_MEMORY: usize = 256;
+
 impl HostState {
+    /// Take the waiting prompt, remembering it as resolved.
+    fn take_pending(&mut self) -> Option<Pending> {
+        let p = self.pending.take()?;
+        self.resolved.push_back(p.prompt.id);
+        if self.resolved.len() > RESOLVED_MEMORY {
+            self.resolved.pop_front();
+        }
+        Some(p)
+    }
+
+    /// Take the waiting prompt if it is `id`.
+    fn take_pending_if(&mut self, id: u64) -> Option<Pending> {
+        if self.pending.as_ref().is_some_and(|p| p.prompt.id == id) {
+            self.take_pending()
+        } else {
+            None
+        }
+    }
+
     /// Resolve the waiting prompt (if any) as cancelled for `why`. The `ask` that raised it
     /// wakes, records its end and takes it off the fleet.
     fn withdraw(&mut self, why: CancelWhy) {
-        if let Some(p) = self.pending.take() {
+        if let Some(p) = self.take_pending() {
             // The helper may have timed out a moment ago.
             let _ = p.answer.send(Resolution::Cancelled(why));
         }
@@ -294,9 +320,7 @@ impl Prompts {
         {
             let mut s = lock(&self.state);
             if let Some(h) = s.hosts.get_mut(&host) {
-                if h.pending.as_ref().is_some_and(|p| p.prompt.id == id) {
-                    h.pending = None;
-                }
+                h.take_pending_if(id);
             }
         }
         // This prompt's end, whoever caused it. A newer prompt of the host is not touched.
@@ -334,36 +358,45 @@ impl Prompts {
         }
     }
 
-    fn resolve(&self, host: &HostId, id: u64, answer: Option<String>) -> Result<(), MarsadError> {
+    /// Resolve prompt `id` of `host` with `answer` (`None`: cancel). `Ok(false)`: it was waiting
+    /// and is now resolved; `Ok(true)`: it already was (by another client, or this one before
+    /// a reconnect), nothing changes; `not_found` for a prompt this hub does not remember.
+    fn resolve(&self, host: &HostId, id: u64, answer: Option<String>) -> Result<bool, MarsadError> {
         let mut s = lock(&self.state);
         let Some(h) = s.hosts.get_mut(host) else {
             return Err(not_found(host, id));
         };
-        match &h.pending {
-            Some(p) if p.prompt.id == id => {}
-            _ => return Err(not_found(host, id)),
+        if h.pending.as_ref().is_none_or(|p| p.prompt.id != id) {
+            return if h.resolved.contains(&id) {
+                Ok(true)
+            } else {
+                Err(not_found(host, id))
+            };
         }
         if answer.is_none() {
             h.cancelled = true;
         }
-        if let Some(p) = h.pending.take() {
+        if let Some(p) = h.take_pending() {
             // The helper may have timed out a moment ago.
             let _ = p.answer.send(match answer {
                 Some(a) => Resolution::Answer(a),
                 None => Resolution::Cancelled(CancelWhy::User),
             });
         }
-        Ok(())
+        Ok(false)
     }
 
-    pub fn answer(&self, host: &HostId, id: u64, answer: String) -> Result<(), MarsadError> {
+    /// Answer prompt `id`; see [`Self::resolve`] for the reply.
+    pub fn answer(&self, host: &HostId, id: u64, answer: String) -> Result<bool, MarsadError> {
         // First, before anything else can see it: a text that echoes the answer is masked from
-        // now on, in every record of this process.
+        // now on, in every record of this process (also when the prompt was already answered:
+        // the text is a secret either way).
         wasit_diag::scrub::register_secret(&answer);
         self.resolve(host, id, Some(answer))
     }
 
-    pub fn cancel(&self, host: &HostId, id: u64) -> Result<(), MarsadError> {
+    /// Cancel prompt `id`; see [`Self::resolve`] for the reply.
+    pub fn cancel(&self, host: &HostId, id: u64) -> Result<bool, MarsadError> {
         self.resolve(host, id, None)
     }
 }
@@ -527,9 +560,7 @@ impl Drop for Waiting {
         {
             let mut s = lock(&self.prompts.state);
             if let Some(h) = s.hosts.get_mut(&self.host) {
-                if h.pending.as_ref().is_some_and(|p| p.prompt.id == self.id) {
-                    h.pending = None;
-                }
+                h.take_pending_if(self.id);
             }
         }
         let (fleet, host, id) = (self.prompts.fleet.clone(), self.host.clone(), self.id);
@@ -566,6 +597,7 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         }
     }
 
@@ -634,7 +666,9 @@ mod tests {
         let r = tokio::time::timeout(T, asking).await.unwrap().unwrap();
         assert!(r.is_err());
         until_showing(&fleet, &host, Option::is_none).await;
-        assert!(prompts.answer(&host, shown.id, "x".into()).is_err());
+        // An answer to it changes nothing: the prompt is remembered as resolved (withdrawn).
+        assert!(prompts.answer(&host, shown.id, "x".into()).unwrap());
+        assert!(prompts.answer(&host, shown.id + 100, "x".into()).is_err());
 
         // A new attempt is not touched by the old one's helper, however it asks.
         let second = prompts.begin_attempt(&host, None);
@@ -645,8 +679,8 @@ mod tests {
         let asking = tokio::spawn(async move { p3.ask(h3, t2, "password:".into()).await });
         let shown2 = until_showing(&fleet, &host, Option::is_some).await.unwrap();
         assert_ne!(shown2.id, shown.id);
-        // The old prompt's id cannot answer the new attempt's prompt.
-        assert!(prompts.answer(&host, shown.id, "x".into()).is_err());
+        // The old prompt's id cannot answer the new attempt's prompt: it is already resolved.
+        assert!(prompts.answer(&host, shown.id, "x".into()).unwrap());
         prompts.answer(&host, shown2.id, "pw".into()).unwrap();
         assert_eq!(asking.await.unwrap().unwrap(), "pw");
         assert!(second.needed_user());

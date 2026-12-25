@@ -24,8 +24,6 @@ wasit_diag::diag_enum! {
     pub enum RestartReason {
         /// The daemon is of another build.
         Build,
-        /// The daemon knows itself by another host id.
-        Host,
         /// The daemon holds its lock but does not answer.
         Unreachable,
     }
@@ -195,6 +193,8 @@ wasit_diag::diag_enum! {
         Machine,
         /// A node the host reached was recorded or refreshed.
         Node,
+        /// The host id the host's daemon knows itself by (from its link's hello) was recorded.
+        DaemonHost,
     }
 }
 
@@ -271,8 +271,6 @@ wasit_diag::diag_enum! {
     pub enum RepeatWord {
         /// The helper on the host is being replaced or restarted.
         HelperRestart,
-        /// The host's daemon is being restarted under this host's id.
-        IdRestart,
         /// The host is a Windows machine and is connected again as one.
         WindowsShell,
     }
@@ -282,7 +280,6 @@ impl From<SignInRepeat> for RepeatWord {
     fn from(r: SignInRepeat) -> Self {
         match r {
             SignInRepeat::HelperRestart => RepeatWord::HelperRestart,
-            SignInRepeat::IdRestart => RepeatWord::IdRestart,
             SignInRepeat::WindowsShell => RepeatWord::WindowsShell,
         }
     }
@@ -451,14 +448,14 @@ wasit_diag::diag_events! {
         /// `ms` since this attempt began.
         #[diag(ev = "boot.ok", budget = 300)]
         BootOk { host: Ident, n: u64, ms: Ms },
-        /// The helper answered the control handshake. `host_id_matches`: its daemon knows
-        /// itself by this host's id. `ms` since this attempt began.
+        /// The helper answered the control handshake. `daemon_host`: the host id its daemon knows
+        /// itself by (the hub keeps it beside the alias `host`). `ms` since this attempt began.
         #[diag(ev = "boot.hello", budget = 300)]
         BootHello {
             host: Ident,
             n: u64,
             build: Ident,
-            host_id_matches: bool,
+            daemon_host: Ident,
             machine: Option<Ident>,
             ms: Ms,
         },
@@ -525,14 +522,6 @@ wasit_diag::diag_events! {
             outcome: MasterExitOutcome,
             exit: Option<i32>,
             stderr: Option<DiagText>,
-        },
-        /// The host's daemon runs under another id than this host's; the next attempt
-        /// restarts it under this one.
-        #[diag(ev = "boot.id_mismatch", budget = 120)]
-        BootIdMismatch {
-            host: Ident,
-            n: u64,
-            theirs: Ident,
         },
         /// The host's daemon is another build than the hub's; the next attempt restarts it.
         #[diag(ev = "boot.build_mismatch", budget = 120)]

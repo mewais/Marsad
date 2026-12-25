@@ -199,6 +199,20 @@ impl ClientConfig {
         Ok(layout.with_socket(self.socket.clone()))
     }
 
+    /// The hello this client connects with: the configured one, carrying this installation's
+    /// client id ([`marsad_proto::INSTALL_PART`]) unless it names one itself.
+    fn hello(&self) -> std::io::Result<Hello> {
+        if self.hello.client_id().is_some() {
+            return Ok(self.hello.clone());
+        }
+        let file = self
+            .layout()?
+            .part_dir(marsad_proto::INSTALL_PART)
+            .join(marsad_proto::INSTALL_ID_FILE);
+        let id = wasit_control::client_id::load_or_create(&file)?;
+        Ok(self.hello.clone().with_client(id))
+    }
+
     pub fn endpoint(&self) -> Endpoint {
         wasit_control::local_endpoint(&self.socket_path())
     }
@@ -302,7 +316,12 @@ async fn dial(
             .await
             .map_err(|e| ConnectError::Io(format!("endpoint: {e}")))?
     };
-    let opts = ClientOptions::new(cfg.hello.clone());
+    let hello_cfg = cfg.clone();
+    let hello = tokio::task::spawn_blocking(move || hello_cfg.hello())
+        .await
+        .map_err(|e| ConnectError::Io(format!("client id: {e}")))?
+        .map_err(|e| ConnectError::Io(format!("client id: {e}")))?;
+    let opts = ClientOptions::new(hello);
     ControlClient::connect_endpoint(&wasit_control::local_endpoint(&socket), opts).await
 }
 
@@ -753,40 +772,41 @@ impl MarsadClient {
         Ok(())
     }
 
-    /// Answer a sign-in prompt (the answer goes to ssh only; never logged or stored).
+    /// Answer a sign-in prompt (the answer goes to ssh only; never logged or stored). A prompt
+    /// that already stopped waiting is a success with `already_answered`.
     pub async fn answer_auth(
         &self,
         host: &HostId,
         id: u64,
         answer: &str,
-    ) -> Result<(), ClientError> {
-        let _: Ack = self
-            .call(
-                None,
-                methods::HOSTS_AUTH_ANSWER,
-                marsad_proto::hosts::AuthAnswer {
-                    host: host.clone(),
-                    id,
-                    answer: answer.into(),
-                },
-            )
-            .await?;
-        Ok(())
+    ) -> Result<marsad_proto::hosts::AuthAnswered, ClientError> {
+        self.call(
+            None,
+            methods::HOSTS_AUTH_ANSWER,
+            marsad_proto::hosts::AuthAnswer {
+                host: host.clone(),
+                id,
+                answer: answer.into(),
+            },
+        )
+        .await
     }
 
-    /// Give up a sign-in prompt (the link goes `auth_needed`).
-    pub async fn cancel_auth(&self, host: &HostId, id: u64) -> Result<(), ClientError> {
-        let _: Ack = self
-            .call(
-                None,
-                methods::HOSTS_AUTH_CANCEL,
-                marsad_proto::hosts::AuthCancel {
-                    host: host.clone(),
-                    id,
-                },
-            )
-            .await?;
-        Ok(())
+    /// Give up a sign-in prompt (the link goes `auth_needed`); see [`Self::answer_auth`].
+    pub async fn cancel_auth(
+        &self,
+        host: &HostId,
+        id: u64,
+    ) -> Result<marsad_proto::hosts::AuthAnswered, ClientError> {
+        self.call(
+            None,
+            methods::HOSTS_AUTH_CANCEL,
+            marsad_proto::hosts::AuthCancel {
+                host: host.clone(),
+                id,
+            },
+        )
+        .await
     }
 
     /// A host's environment settings (secret values left out).

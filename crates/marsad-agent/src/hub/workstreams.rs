@@ -35,8 +35,8 @@ use futures::StreamExt;
 use marsad_proto::fleet::{FleetEvent, FleetLink};
 use marsad_proto::workstream::{
     EdgeView, HandoffGateView, NodeLaunch, NodeSession, NodeView, SpawnGateView, SpawnOutcomeView,
-    TopologySync, Workstream, WorkstreamCost, WorkstreamState, WorkstreamView, WorkstreamsEvent,
-    RECENT_SPAWNS,
+    TopologySync, Workstream, WorkstreamCost, WorkstreamEdge, WorkstreamNode, WorkstreamState,
+    WorkstreamView, WorkstreamsEvent, RECENT_SPAWNS,
 };
 use marsad_proto::{HostId, LinkState, MarsadError, SessionSnapshot};
 use marsad_store::Store;
@@ -48,11 +48,12 @@ use wasit_control::{
 use wasit_core::GateRequest;
 use wasl_proto::{
     methods as wasl_methods, spawn_request_id, topics as wasl_topics, AgentId, Edge,
-    EdgeChangeCause, EdgeEvent, EdgePolicy, PeerCard, PeerStatus, Side, SpawnEnded, TaskEvent,
-    TaskId, TaskState, TaskView, Topology, TopologyApplied,
+    EdgeChangeCause, EdgeEvent, EdgePolicy, NodeMember, PeerCard, PeerStatus, Side, SpawnEnded,
+    TaskEvent, TaskId, TaskState, TaskView, Topology, TopologyApplied, TopologyList,
 };
 
 use super::fleet::{Ending, Fleet, Follow, Resubscribe, Resume, Step, NO_EVENTS};
+use super::ids::HostIds;
 use super::ring::{self, Joined, Ring};
 use crate::hub_events;
 use crate::util::now_ms;
@@ -86,6 +87,8 @@ enum Input {
     Task(TaskEvent),
     Edge(EdgeEvent),
     Spawn(SpawnEnded),
+    /// A host's node answered `wasl.topology.get` after its link came up.
+    Members(HostId, TopologyList),
     Pushed {
         ws: String,
         host: HostId,
@@ -108,8 +111,29 @@ fn link_is_up(link: &FleetLink) -> bool {
     }
 }
 
-/// The Wasl topology a document stands for (`version` included).
-pub fn topology(ws: &Workstream) -> Topology {
+/// The Wasl topology a document stands for (`version` included), its agents named by their
+/// hosts' daemon host ids ([`HostIds`]). Refused when a node's host has not been reached yet
+/// (its id is unknown) or two of its hosts report the same daemon host id.
+pub fn topology(ws: &Workstream, ids: &HostIds) -> Result<Topology, MarsadError> {
+    ids.check_distinct(involved(ws).iter())?;
+    topology_by(ws, |s| ids.agent(s))
+}
+
+/// The topology with agents named by alias: what changes it is the document alone, so it is
+/// what [`Actor::commit`] compares to tell whether the topology changed.
+fn topology_key(ws: &Workstream) -> Topology {
+    let mut t = topology_by(ws, |s| {
+        Ok(AgentId::new(s.host.as_str(), s.session.as_str()))
+    })
+    .expect("naming agents by alias cannot fail");
+    t.version = 0;
+    t
+}
+
+fn topology_by(
+    ws: &Workstream,
+    agent: impl Fn(&NodeSession) -> Result<AgentId, MarsadError>,
+) -> Result<Topology, MarsadError> {
     let mut t = Topology {
         workstream: ws.id.clone(),
         version: ws.topology_version,
@@ -117,23 +141,21 @@ pub fn topology(ws: &Workstream) -> Topology {
         edges: Vec::new(),
         limits: ws.limits.clone(),
         paused: false,
+        // Set: the nodes decide and launch spawns themselves (Wasl's node spawn authority).
+        launch: ws.spawn.wasl_launch(),
+        // A node owns what it launched; a pushed topology's members are ignored.
+        node_members: Default::default(),
     };
     if matches!(ws.state, WorkstreamState::Draft | WorkstreamState::Archived) {
-        return t;
+        return Ok(t);
     }
     t.paused = ws.state == WorkstreamState::Paused;
-    let agents: HashMap<&str, AgentId> = ws
-        .nodes
-        .iter()
-        .filter_map(|n| {
-            n.session.as_ref().map(|s| {
-                (
-                    n.id.as_str(),
-                    AgentId::new(s.host.as_str(), s.session.as_str()),
-                )
-            })
-        })
-        .collect();
+    let mut agents: HashMap<&str, AgentId> = HashMap::new();
+    for n in &ws.nodes {
+        if let Some(s) = &n.session {
+            agents.insert(n.id.as_str(), agent(s)?);
+        }
+    }
     for n in &ws.nodes {
         let Some(agent) = agents.get(n.id.as_str()) else {
             continue;
@@ -160,7 +182,64 @@ pub fn topology(ws: &Workstream) -> Topology {
             });
         }
     }
-    t
+    Ok(t)
+}
+
+/// A node id not used in `ws`, derived from `name`.
+pub fn free_node_id(ws: &Workstream, name: &str) -> String {
+    let base = slug(name);
+    if ws.node(&base).is_none() {
+        return base;
+    }
+    (2..)
+        .map(|i| format!("{base}-{i}"))
+        .find(|id| ws.node(id).is_none())
+        .unwrap_or(base)
+}
+
+/// Add the node member `m` (reported by the node on `host`) to `w` as a node, with the edge
+/// from the node that spawned it. A member whose session id is not one is skipped.
+fn adopt(w: &mut Workstream, ids: &HostIds, host: &HostId, m: NodeMember) {
+    let Some(session) = marsad_proto::SessionId::parse(&m.card.agent.session) else {
+        return;
+    };
+    let alias = ids
+        .alias_of(&m.card.agent.host)
+        .unwrap_or_else(|_| host.clone());
+    let spawner = w
+        .nodes
+        .iter()
+        .find(|n| {
+            n.session
+                .as_ref()
+                .is_some_and(|s| ids.is_agent(s, &m.spawned_by))
+        })
+        .map(|n| n.id.clone());
+    let id = free_node_id(w, &m.card.name);
+    let mut name = m.card.name.clone();
+    if w.nodes.iter().any(|n| n.name.eq_ignore_ascii_case(&name)) {
+        name = id.clone();
+    }
+    w.nodes.push(WorkstreamNode {
+        id: id.clone(),
+        name,
+        role: m.card.role,
+        description: m.card.description,
+        session: Some(NodeSession {
+            host: alias,
+            session,
+        }),
+        launch: None,
+        spawned_by: spawner.clone(),
+        spawn_request: Some(m.request_id),
+    });
+    if let Some(from) = spawner {
+        w.edges.push(WorkstreamEdge {
+            from,
+            to: id,
+            policy: m.edge_policy,
+        });
+    }
 }
 
 /// The hosts a document's nodes run on (sessions only).
@@ -272,6 +351,9 @@ fn not_found(id: &str) -> MarsadError {
 
 struct Actor {
     store: Store,
+    /// The hosts' aliases and daemon host ids, as the fleet reports them: the agents of a
+    /// pushed topology and of the nodes' feeds are named by daemon host id.
+    ids: HostIds,
     link: Supervised,
     local: HostId,
     inputs: mpsc::Sender<Input>,
@@ -306,8 +388,9 @@ impl Workstreams {
             .map(|w| (w.id.clone(), w))
             .collect();
         let (tx, rx) = mpsc::channel(MAILBOX);
-        let mut actor = Actor {
+        let actor = Actor {
             store,
+            ids: HostIds::default(),
             link,
             local,
             inputs: tx.clone(),
@@ -322,10 +405,8 @@ impl Workstreams {
             last: HashMap::new(),
             ring: Ring::new(),
         };
-        let ids: Vec<String> = actor.docs.keys().cloned().collect();
-        for id in &ids {
-            actor.push(id, None);
-        }
+        // Every topology in force is pushed once the fleet's first `Reset` names the hosts'
+        // daemon host ids (see `on_fleet`).
         tokio::spawn(actor.run(rx));
         let ws = Workstreams { tx };
         ws.feed_fleet(fleet);
@@ -534,6 +615,7 @@ impl Actor {
             }
             Input::Edge(e) => self.on_edge(e).await,
             Input::Spawn(e) => self.on_spawn_ended(e),
+            Input::Members(host, list) => self.adopt_members(&host, list).await,
             Input::Pushed {
                 ws,
                 host,
@@ -626,16 +708,16 @@ impl Actor {
         old: Option<Workstream>,
         mut next: Workstream,
     ) -> Result<Workstream, MarsadError> {
-        let mut key = topology(&next);
-        key.version = 0;
+        let key = topology_key(&next);
         let changed = match &old {
             None => !key.peers.is_empty(),
-            Some(o) => {
-                let mut before = topology(o);
-                before.version = 0;
-                before != key
-            }
+            Some(o) => topology_key(o) != key,
         };
+        if changed {
+            // What is pushed must name every host by its daemon's id: refused before it is
+            // stored when one cannot be.
+            topology(&next, &self.ids)?;
+        }
         if changed {
             next.topology_version += 1;
             for h in involved(&next) {
@@ -711,6 +793,8 @@ impl Actor {
                 edges: Vec::new(),
                 limits: cur.limits.clone(),
                 paused: false,
+                launch: None,
+                node_members: Default::default(),
             };
             for h in &cur.topology_hosts {
                 self.spawn_push(removal.clone(), h.clone());
@@ -729,6 +813,19 @@ impl Actor {
         if cur.state == WorkstreamState::Archived {
             return Err(MarsadError::invalid(format!("workstream {id} is archived")));
         }
+        // The hosts the nodes are on, or will be: two aliases of one daemon would be one host
+        // to Wasl.
+        let hosts: Vec<HostId> = cur
+            .nodes
+            .iter()
+            .filter_map(|n| {
+                n.session
+                    .as_ref()
+                    .map(|s| s.host.clone())
+                    .or_else(|| n.launch.as_ref().and_then(|l| l.host.clone()))
+            })
+            .collect();
+        self.ids.check_distinct(hosts.iter())?;
         let todo: Vec<(String, NodeLaunch)> = cur
             .nodes
             .iter()
@@ -795,7 +892,28 @@ impl Actor {
         if ws.topology_version == 0 {
             return;
         }
-        let t = topology(ws);
+        let t = match topology(ws, &self.ids) {
+            Ok(t) => t,
+            Err(e) => {
+                // Pushed once the fleet has the missing host id (see `on_fleet`).
+                let id = id.to_string();
+                for h in ws.topology_hosts.clone() {
+                    if only.is_none_or(|o| *o == h) {
+                        let s = self
+                            .sync
+                            .entry((id.clone(), h.clone()))
+                            .or_insert(TopologySync {
+                                host: h,
+                                applied: 0,
+                                error: None,
+                            });
+                        s.error = Some(e.to_string());
+                    }
+                }
+                self.refresh(&id);
+                return;
+            }
+        };
         let hosts: Vec<HostId> = ws
             .topology_hosts
             .iter()
@@ -827,6 +945,69 @@ impl Actor {
         });
     }
 
+    // ── node members (launch settings) ──────────────────────────────────────
+
+    /// Ask `host`'s node for its workstreams' effective graphs: the agents it launched under
+    /// launch settings (`node_members`) while this hub was away come back as nodes.
+    fn fetch_members(&self, host: HostId) {
+        let link = self.link.clone();
+        let tx = self.inputs.clone();
+        tokio::spawn(async move {
+            let opts = RequestOpts::new(PUSH_DEADLINE).host(host.clone());
+            match link
+                .request::<TopologyList>(wasl_methods::TOPOLOGY_GET, (), opts, PUSH_WAIT)
+                .await
+            {
+                // The actor may be gone (shutdown).
+                Ok(list) => drop(tx.send(Input::Members(host, list)).await),
+                Err(e) => hub_events::members_failed(&host, &e),
+            }
+        });
+    }
+
+    /// Record each node member of a workstream with launch settings that is not a node yet, as
+    /// a node (`spawned_by`, `spawn_request` = its request id, its session) with the edge from
+    /// its spawner; the edit bumps the topology version and pushes it.
+    async fn adopt_members(&mut self, host: &HostId, list: TopologyList) {
+        for t in list.workstreams {
+            let Some(ws) = self.docs.get(&t.workstream) else {
+                continue;
+            };
+            if ws.spawn.launch.is_none() {
+                continue;
+            }
+            let fresh: Vec<NodeMember> = t
+                .node_members
+                .into_values()
+                .filter(|m| {
+                    !ws.nodes
+                        .iter()
+                        .any(|n| n.spawn_request.as_deref() == Some(m.request_id.as_str()))
+                })
+                .collect();
+            if fresh.is_empty() {
+                continue;
+            }
+            let ids = self.ids.clone();
+            let fallback = host.clone();
+            let res = self
+                .edit(
+                    &t.workstream,
+                    None,
+                    Box::new(move |w| {
+                        for m in fresh {
+                            adopt(w, &ids, &fallback, m);
+                        }
+                        Ok(())
+                    }),
+                )
+                .await;
+            if let Err(e) = res {
+                hub_events::members_failed(host, &e);
+            }
+        }
+    }
+
     // ── feeds ───────────────────────────────────────────────────────────────
 
     fn on_fleet(&mut self, e: FleetEvent) {
@@ -834,6 +1015,11 @@ impl Actor {
         match e {
             FleetEvent::Reset { hosts } => {
                 self.sessions.clear();
+                self.ids = HostIds::from_entries(hosts.iter().map(|h| &h.host));
+                let all: Vec<String> = self.docs.keys().cloned().collect();
+                for id in &all {
+                    self.push(id, None);
+                }
                 let ids: HashSet<HostId> = hosts.iter().map(|h| h.host.id.clone()).collect();
                 let gone: Vec<HostId> = self
                     .feeds
@@ -863,8 +1049,25 @@ impl Actor {
                 }
                 return;
             }
-            FleetEvent::HostUpserted { host } => self.ensure_feeds(&host.id),
+            FleetEvent::HostUpserted { host } => {
+                let before = self.ids.clone();
+                self.ids.set(&host);
+                self.ensure_feeds(&host.id);
+                if before != self.ids {
+                    // Its daemon host id was learned (or changed): what names it is pushed again.
+                    let ids: Vec<String> = self
+                        .docs
+                        .values()
+                        .filter(|w| involved(w).contains(&host.id))
+                        .map(|w| w.id.clone())
+                        .collect();
+                    for id in ids {
+                        self.push(&id, None);
+                    }
+                }
+            }
             FleetEvent::HostRemoved { id } => {
+                self.ids.remove(&id);
                 self.unfeed(&id);
                 self.links.remove(&id);
                 self.sessions.retain(|k, _| k.host != id);
@@ -879,8 +1082,12 @@ impl Actor {
                         .filter(|w| w.topology_hosts.contains(&host))
                         .map(|w| w.id.clone())
                         .collect();
+                    let launching = ids.iter().any(|id| self.docs[id].spawn.launch.is_some());
                     for id in ids {
                         self.push(&id, Some(&host));
+                    }
+                    if launching {
+                        self.fetch_members(host);
                     }
                 }
             }
@@ -1050,9 +1257,9 @@ impl Actor {
             .values()
             .filter(|w| {
                 w.nodes.iter().any(|n| {
-                    n.session.as_ref().is_some_and(|s| {
-                        s.host.as_str() == asker.host && s.session.as_str() == asker.session
-                    })
+                    n.session
+                        .as_ref()
+                        .is_some_and(|s| self.ids.is_agent(s, &asker))
                 })
             })
             .map(|w| w.id.clone())
@@ -1072,14 +1279,11 @@ impl Actor {
         if ws.topology_version != e.version {
             return;
         }
+        let ids = &self.ids;
         let node_of = |a: &AgentId| {
             ws.nodes
                 .iter()
-                .find(|n| {
-                    n.session.as_ref().is_some_and(|s| {
-                        s.host.as_str() == a.host && s.session.as_str() == a.session
-                    })
-                })
+                .find(|n| n.session.as_ref().is_some_and(|s| ids.is_agent(s, a)))
                 .map(|n| n.id.clone())
         };
         let (Some(from), Some(to)) = (node_of(&e.from), node_of(&e.to)) else {
@@ -1139,11 +1343,13 @@ impl Actor {
                 .as_ref()
                 .and_then(|s| self.sessions.get(s))
                 .cloned();
-            if let Some(s) = &n.session {
-                agents.insert(
-                    n.id.clone(),
-                    (AgentId::new(s.host.as_str(), s.session.as_str()), s.clone()),
-                );
+            // Wasl's tasks name agents by daemon host id; a host not reached yet has none.
+            if let Some((s, a)) = n
+                .session
+                .as_ref()
+                .and_then(|s| self.ids.agent(s).ok().map(|a| (s, a)))
+            {
+                agents.insert(n.id.clone(), (a, s.clone()));
             }
             nodes.push(NodeView {
                 node: n.id.clone(),
@@ -1228,7 +1434,9 @@ impl Actor {
             let Some(snap) = self.sessions.get(s) else {
                 continue;
             };
-            let asker = AgentId::new(s.host.as_str(), s.session.as_str());
+            let Ok(asker) = self.ids.agent(s) else {
+                continue;
+            };
             let ended = self.ended_spawns.get(&asker);
             for g in &snap.pending_gates {
                 // The two feeds (the session's snapshot, the node's endings) are not in step:
@@ -1251,7 +1459,9 @@ impl Actor {
         let mut recent_spawns = Vec::new();
         for n in &ws.nodes {
             let Some(s) = &n.session else { continue };
-            let asker = AgentId::new(s.host.as_str(), s.session.as_str());
+            let Ok(asker) = self.ids.agent(s) else {
+                continue;
+            };
             for e in self.ended_spawns.get(&asker).into_iter().flatten() {
                 recent_spawns.push(SpawnOutcomeView {
                     request_id: e.request_id.clone(),
@@ -1388,14 +1598,42 @@ mod tests {
             },
         ];
         validate(&ws).unwrap();
-        assert!(topology(&ws).peers.is_empty(), "a draft pushes nothing");
+        let ids = HostIds::default()
+            .with("hub", Some("d-hub"))
+            .with("box", Some("d-box"));
+        assert!(
+            topology(&ws, &ids).unwrap().peers.is_empty(),
+            "a draft pushes nothing"
+        );
         ws.state = WorkstreamState::Running;
-        let t = topology(&ws);
+        let t = topology(&ws, &ids).unwrap();
         assert_eq!(t.peers.len(), 2);
         assert_eq!(t.edges.len(), 1, "edges to unlaunched nodes wait");
-        assert_eq!(t.edges[0].to, AgentId::new("box", "bbbbbbbbbbbb"));
+        // Agents are named by their hosts' daemon host ids, not the hub's aliases.
+        assert_eq!(t.edges[0].to, AgentId::new("d-box", "bbbbbbbbbbbb"));
+        assert_eq!(
+            t.launch, None,
+            "no launch settings: the hub is the authority"
+        );
+        // A host not reached yet cannot be named to Wasl.
+        let unlearned = HostIds::default()
+            .with("hub", Some("d-hub"))
+            .with("box", None);
+        assert!(topology(&ws, &unlearned).is_err());
+        // Two aliases of one daemon in one workstream are refused.
+        let same = HostIds::default()
+            .with("hub", Some("d"))
+            .with("box", Some("d"));
+        let err = topology(&ws, &same).unwrap_err().to_string();
+        assert!(err.contains("report the same host id d"), "{err}");
+        // Launch settings go to the nodes, with the policy mapped to Wasl's words.
+        ws.spawn.policy = marsad_proto::workstream::SpawnPolicy::Never;
+        ws.spawn.launch = Some(Default::default());
+        let l = topology(&ws, &ids).unwrap().launch.unwrap();
+        assert_eq!(l.spawn_policy, wasl_proto::SpawnPolicy::Deny);
+        assert_eq!(l.max_agents, ws.spawn.max_agents);
         ws.state = WorkstreamState::Paused;
-        assert!(topology(&ws).paused);
+        assert!(topology(&ws, &ids).unwrap().paused);
         assert_eq!(
             involved(&ws).into_iter().collect::<Vec<_>>(),
             vec![HostId::new("box"), HostId::new("hub")]

@@ -84,6 +84,7 @@ fn run(dir: &Path) -> Result<usize, String> {
         p::hosts::LinkStates,
         p::hosts::AuthAnswer,
         p::hosts::AuthCancel,
+        p::hosts::AuthAnswered,
         p::hosts::AuthPrompt,
         p::hosts::HostEnvSettings,
         p::hosts::HostVar,

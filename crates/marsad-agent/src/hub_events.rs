@@ -87,6 +87,10 @@ wasit_diag::diag_events! {
         /// An always-allow decision on an edge could not be recorded in the workstream.
         #[diag(ev = "workstreams.always_allow_failed", lvl = error)]
         AlwaysAllowFailed { workstream: Ident, error: ErrorInfo },
+        /// A host node's workstream members (agents it launched under launch settings) could
+        /// not be read or recorded; they are read again when its link next comes up.
+        #[diag(ev = "workstreams.members_failed", lvl = warn)]
+        MembersFailed { host: Ident, error: ErrorInfo },
         /// A topology push failed with a retryable error; it is tried again on a backoff.
         #[diag(ev = "workstreams.topology_push_retry", lvl = debug)]
         TopologyPushRetry { host: Ident, error: ErrorInfo },
@@ -255,6 +259,14 @@ pub fn always_allow_failed(workstream: &impl Display, e: &impl Display) {
     record(HubEvent::AlwaysAllowFailed {
         workstream: ident(workstream),
         error: foreign("always_allow", e),
+    });
+}
+
+/// `host`'s node members could not be read or recorded.
+pub fn members_failed(host: &impl Display, e: &impl Display) {
+    record(HubEvent::MembersFailed {
+        host: ident(host),
+        error: foreign("members", e),
     });
 }
 
@@ -454,6 +466,15 @@ mod tests {
                 "workstreams.always_allow_failed",
                 "error",
                 &["workstream", "error"],
+            ),
+            (
+                HubEvent::MembersFailed {
+                    host: Ident::st("host-1"),
+                    error: foreign_text(),
+                },
+                "workstreams.members_failed",
+                "warn",
+                &["host", "error"],
             ),
             (
                 HubEvent::TopologyPushRetry {

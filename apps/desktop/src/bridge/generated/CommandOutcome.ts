@@ -3,4 +3,4 @@
 /**
  * A command the session accepted.
  */
-export type CommandOutcome = "sent" | "queued";
+export type CommandOutcome = "sent" | "queued" | "already_answered" | "already";

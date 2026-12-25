@@ -1015,6 +1015,7 @@ mod tests {
             signed_out: false,
             disconnected: false,
             machine: None,
+            daemon_host_id: None,
         }
     }
 

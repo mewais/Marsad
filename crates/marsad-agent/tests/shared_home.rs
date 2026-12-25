@@ -247,7 +247,8 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
         snap.phase
     );
 
-    // The same machine added under a second name is recognised, not fought over.
+    // The same machine added under a second name reaches the same daemon, not fought over: the
+    // second alias learns the daemon's own host id, which is a's.
     let a2 = HostId::new("a2");
     c.add_host(HostDraft {
         name: "a2".into(),
@@ -256,13 +257,18 @@ async fn two_machines_sharing_a_home_keep_their_own_daemons_and_sessions() {
     })
     .await
     .unwrap();
-    until(&mut fleet, "a2 refused as a twin", |e| {
-        link_is(e, "a2", |s| {
-            // Parked with its reason: connecting again on a timer cannot change it.
-            matches!(s, LinkState::Failed { reason, .. } if reason.contains("same machine as the host \"a\""))
-        })
+    until(&mut fleet, "a2 connected to a's daemon", |e| {
+        link_is(e, "a2", LinkState::is_connected)
     })
     .await;
+    let daemon_id = |id: &HostId, hs: &[marsad_proto::hosts::HostEntry]| {
+        hs.iter()
+            .find(|h| &h.id == id)
+            .and_then(|h| h.daemon_host_id.clone())
+    };
+    let hs = c.hosts().await.unwrap();
+    assert!(daemon_id(&ha, &hs).is_some());
+    assert_eq!(daemon_id(&a2, &hs), daemon_id(&ha, &hs));
     assert_eq!(
         c.daemon_info(Some(&ha)).await.unwrap().pid,
         ia2.pid,

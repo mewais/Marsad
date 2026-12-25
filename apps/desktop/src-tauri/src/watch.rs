@@ -438,6 +438,7 @@ mod tests {
             disconnected: false,
             machine: None,
             nodes: Vec::new(),
+            daemon_host_id: None,
         };
         let mut hosts = Vec::new();
         apply(&mut hosts, &FleetEvent::HostUpserted { host: entry("gpu") });

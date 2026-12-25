@@ -66,6 +66,9 @@ export interface PtyTarget {
   session: string | null;
 }
 
+/** The one client installation of the fixture (the real host keeps terminals per client). */
+const FIXTURE_CLIENT = "c-fixture";
+
 export class FixturePtys {
   private terms = new Map<string, Term>();
   private n = 0;
@@ -79,7 +82,7 @@ export class FixturePtys {
   }
 
   private info(t: Term): PtyInfo {
-    return { id: t.id, cwd: t.cwd, session: t.session, cols: t.cols, rows: t.rows, offset: t.start + t.data.length, exited: t.exit != null, created_at_ms: t.created_at_ms, ...(t.exit?.code != null ? { exit_code: t.exit.code } : {}) };
+    return { id: t.id, cwd: t.cwd, session: t.session, cols: t.cols, rows: t.rows, offset: t.start + t.data.length, exited: t.exit != null, created_at_ms: t.created_at_ms, owner: FIXTURE_CLIENT, ...(t.exit?.code != null ? { exit_code: t.exit.code } : {}) };
   }
 
   list(host: HostId): PtyInfo[] {

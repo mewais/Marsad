@@ -75,7 +75,7 @@ fn extra(cmd: &str, rest: &[String]) -> Option<ExitCode> {
         }
         _ => {
             eprintln!(
-                "usage: marsad-agent serve [--hub] [options] | bridge | stop | identity | boot --host-id <id> [--installed] | diagnostics export [options] | hold-sessions | ask-mcp | --version"
+                "usage: marsad-agent serve [--hub] [options] | bridge | stop | identity | boot [--installed] | diagnostics export [options] | hold-sessions | ask-mcp | --version"
             );
             ExitCode::from(2)
         }
