@@ -513,7 +513,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1029,7 +1029,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1388,7 +1388,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1648,7 +1648,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1701,7 +1701,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1920,7 +1920,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1944,7 +1944,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 [[package]]
 name = "wasit-claude"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "serde_json",
  "wasit-core",
@@ -1953,7 +1953,7 @@ dependencies = [
 [[package]]
 name = "wasit-codex"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "serde_json",
  "wasit-core",
@@ -1962,7 +1962,7 @@ dependencies = [
 [[package]]
 name = "wasit-control"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "async-trait",
  "fastrand",
@@ -1983,7 +1983,7 @@ dependencies = [
 [[package]]
 name = "wasit-core"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "base64",
  "fastrand",
@@ -1996,7 +1996,7 @@ dependencies = [
 [[package]]
 name = "wasit-diag"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "serde",
  "serde_json",
@@ -2010,7 +2010,7 @@ dependencies = [
 [[package]]
 name = "wasit-fake-cli"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "base64",
  "libc",
@@ -2026,7 +2026,7 @@ dependencies = [
 [[package]]
 name = "wasit-opencode"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "getrandom 0.4.3",
  "serde_json",
@@ -2037,7 +2037,7 @@ dependencies = [
 [[package]]
 name = "wasit-process"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "libc",
  "tokio",
@@ -2047,7 +2047,7 @@ dependencies = [
 [[package]]
 name = "wasit-runtime"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "async-trait",
  "base64",
@@ -2074,7 +2074,7 @@ dependencies = [
 [[package]]
 name = "wasit-shim"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 dependencies = [
  "futures-core",
  "libc",
@@ -2090,12 +2090,12 @@ dependencies = [
 [[package]]
 name = "wasit-testkit"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasit?branch=direct-links#d25d0306022480294e52c1006d568ece570248a6"
+source = "git+https://github.com/mewais/Wasit?branch=direct-links#5979a2393362e58d04741aa5e82b6f20ee7d6c37"
 
 [[package]]
 name = "wasl-audit"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasl?branch=direct-links#66d0de0598483f32fc475606268b577fa340c0c1"
+source = "git+https://github.com/mewais/Wasl?branch=direct-links#4e8bd3f73310f79a34f6429b7172698cb0b41810"
 dependencies = [
  "serde",
  "serde_json",
@@ -2107,7 +2107,7 @@ dependencies = [
 [[package]]
 name = "wasl-daemon"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasl?branch=direct-links#66d0de0598483f32fc475606268b577fa340c0c1"
+source = "git+https://github.com/mewais/Wasl?branch=direct-links#4e8bd3f73310f79a34f6429b7172698cb0b41810"
 dependencies = [
  "async-trait",
  "fastrand",
@@ -2131,7 +2131,7 @@ dependencies = [
 [[package]]
 name = "wasl-mcp"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasl?branch=direct-links#66d0de0598483f32fc475606268b577fa340c0c1"
+source = "git+https://github.com/mewais/Wasl?branch=direct-links#4e8bd3f73310f79a34f6429b7172698cb0b41810"
 dependencies = [
  "rmcp",
  "serde",
@@ -2147,13 +2147,15 @@ dependencies = [
 [[package]]
 name = "wasl-node"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasl?branch=direct-links#66d0de0598483f32fc475606268b577fa340c0c1"
+source = "git+https://github.com/mewais/Wasl?branch=direct-links#4e8bd3f73310f79a34f6429b7172698cb0b41810"
 dependencies = [
  "async-trait",
+ "fastrand",
  "futures",
  "serde",
  "serde_json",
  "tokio",
+ "tokio-util",
  "wasit-control",
  "wasit-core",
  "wasit-diag",
@@ -2165,7 +2167,7 @@ dependencies = [
 [[package]]
 name = "wasl-proto"
 version = "0.2.0"
-source = "git+https://github.com/mewais/Wasl?branch=direct-links#66d0de0598483f32fc475606268b577fa340c0c1"
+source = "git+https://github.com/mewais/Wasl?branch=direct-links#4e8bd3f73310f79a34f6429b7172698cb0b41810"
 dependencies = [
  "fastrand",
  "semver",
@@ -2242,7 +2244,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
